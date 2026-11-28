@@ -9,6 +9,9 @@
   is a debt (+ idempotent flip of old positive ones in `finCardOpeningFix`); Money CSV Dr/Cr/(brackets), US dates
   (`csvDateOrder` shared), account-aware counted duplicates; `hnotesAt` in ENTRY_META (my v281 ghost-day bug);
   You vs you / Calendar count only days with content; History/Calendar habit counts via hVal.
+- Deep check after the sync changes (hnotesAt, cfg stamps, chapters list): strict fuzz seeds 1–300 and 1001–2800
+  (2,100 runs, ~58k operations) — every invariant held. (One 2,000-seed process ran out of memory on the 8 GB Mac;
+  run it in chunks of 300.)
 - **Open, needs Kishore:** (a) linking a Sheet writes `timeSummary` into days that only have timer blocks, and
   `timeSummary` counts as content, so the streak and awards change with the sync setting. Fix = put
   `timeSummary` in ENTRY_META (timer-only days stop counting as logged) — his streak may drop, so asked first.
