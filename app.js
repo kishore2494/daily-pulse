@@ -1083,6 +1083,8 @@ function entryHasContent(en) {
   }
   return false;
 }
+// a day a share card may count: something logged, and not a sample (as drawInvite's contentDates)
+function cardDayOk(en) { return !!en && !en.sample && entryHasContent(en); }
 function contentDates(ents) {
   const e = ents || DB.entriesRO();
   return Object.keys(e).filter(d => entryHasContent(e[d])).sort();
@@ -1370,6 +1372,7 @@ async function syncEntry(date, data) {
 async function resyncAll() {
   const url = DB.settings().syncUrl;
   if (!url) { toast('Add your Sheet link in More first', true); return; }
+  localStorage.removeItem(PULL_FIRST);   // "Push all" is the person choosing this phone's copy
   const e = DB.entries(); const dates = Object.keys(e).sort();
   let ok = 0;
   for (const d of dates) { if (await syncEntry(d, e[d])) ok++; }
@@ -1436,8 +1439,15 @@ async function pisPush() {
    and merges rather than replaces: days and habits by date and habit, lists item by item
    (v253), so changes made on two devices both survive; the newer change wins per item. */
 let pushTimer;
+/* A link just set (onboarding restore or Settings) must be READ once before this phone writes
+   to it: the Sheet's saveState_ replaces _State whole, so a fresh phone whose first pull timed out
+   pushed its empty lists over the very data it came to restore (audit 3). Existing links never
+   get the flag, so nothing changes for them. "Push all" is an explicit choice and clears it. */
+const PULL_FIRST = 'dp.pullFirst';
+function pullFirstSet(url) { if (url) safeSet(PULL_FIRST, url); else localStorage.removeItem(PULL_FIRST); }
 function pushState(now) {
   const url = DB.settings().syncUrl; if (!url) return;
+  if (localStorage.getItem(PULL_FIRST) === url) return;
   const touched = Date.now();
   localStorage.setItem('dp.touched', String(touched));
   clearTimeout(pushTimer);
@@ -1508,8 +1518,10 @@ function pullState(done) {
   };
   window[cb] = (remote, meta) => {   // finish() swaps this out, so it never runs after settling
     sheetScriptSeen(url, meta);
+    const first = localStorage.getItem(PULL_FIRST) === url;
+    if (first) localStorage.removeItem(PULL_FIRST);   // read once: pushes may go (apply's own included)
     try { applyRemoteState(remote); }
-    catch (e) { reportCrash('sync pull: ' + (e && e.message || e), 'applyRemoteState'); finish(false, 'unreadable'); return; }
+    catch (e) { if (first) pullFirstSet(url); reportCrash('sync pull: ' + (e && e.message || e), 'applyRemoteState'); finish(false, 'unreadable'); return; }
     finish(true);
   };
   script.onerror = () => finish(false, navigator.onLine === false ? 'offline' : 'unreachable');
@@ -8662,15 +8674,20 @@ function pomoStart(ph) {
   schedulePomoAlarm(endsAt, phaseName(ph));
   renderFocus();
 }
-function pomoAdvance(silent) {
+function pomoAdvance(silent, skipped) {
   const p = pomoState();
   if (!p.run) return;
   const wasFocus = p.run.phase === 'focus', endedAt = p.run.endsAt;
   let round = p.run.round;
-  if (wasFocus) {
-    p.done = { d: todayStr(), n: pomoDoneToday(p) + 1 };
+  if (wasFocus && !skipped) {   // ⏭ Skip is not a finished session (audit 3)
+    /* Credit the day the session ENDED: one that ended at 23:55 and was only processed the next
+       morning belongs to the evening, not to the new day. */
+    const d = todayStr(new Date(Math.min(endedAt, Date.now())));
+    if (d === todayStr()) p.done = { d, n: pomoDoneToday(p) + 1 };
     // keep a per-day history (p.done only remembers today) so Stats can chart focus sessions
-    try { const ph = safeParse(localStorage.getItem('dp.pomohist'), {}); ph[todayStr()] = p.done.n; safeSet('dp.pomohist', JSON.stringify(ph)); } catch (_) {}
+    try { const ph = safeParse(localStorage.getItem('dp.pomohist'), {}); ph[d] = d === todayStr() ? p.done.n : (+ph[d] || 0) + 1; safeSet('dp.pomohist', JSON.stringify(ph)); } catch (_) {}
+  }
+  if (wasFocus) {
     const next = (round >= p.cfg.rounds) ? 'long' : 'short';
     if (next === 'long') round = 1; else round = round + 1;
     p.run = { phase: next, endsAt: Date.now() + phaseMin(p.cfg, next) * 60000, round };
@@ -8678,10 +8695,13 @@ function pomoAdvance(silent) {
     p.run = { phase: 'focus', endsAt: Date.now() + p.cfg.focus * 60000, round };
   }
   DB.savePomo(p);
+  /* The linked time block ends when the focus phase ended, not when the app next looked: closed
+     "now", a phone unlocked 20 min after the alarm logged 45 min of Work for a 25-min focus. */
+  if (wasFocus && p.cfg.act) stopRunningAt(p.cfg.act, endedAt);
   if (silent) {   // catch-up: just fix state, no side effects/recursion
-    // ...except the linked time block. The focus phase ended at its own end time, not when the app
-    // was next opened; left running, Work counted every break and the hours after it.
-    if (wasFocus && p.cfg.act) stopRunningAt(p.cfg.act, endedAt);
+    // A break that ran out while away hands over to a focus phase that is running from now
+    // (auto mode): it must be tracked like one started on screen.
+    if (!wasFocus && p.cfg.act && p.cfg.auto) { const r = runningSeg(); if (!r || r.act !== p.cfg.act) startAct(p.cfg.act); }
     if (!p.cfg.auto) pomoPause();
     return;
   }
@@ -8694,14 +8714,16 @@ function pomoAdvance(silent) {
   if (navigator.vibrate) navigator.vibrate([300, 120, 300]);
   toast(p.run.phase === 'focus' ? '💪 Focus time!' : '☕ Break time!');
   if (!p.cfg.auto) { pomoPause(); return; }   // if not auto, land paused on the new phase
-  renderFocus();
+  focusRerender();
 }
+// The phase can now change while another screen is open; renderFocus would retitle that screen.
+function focusRerender() { const sf = document.getElementById('s-focus'); if (sf && sf.classList.contains('on')) renderFocus(); }
 function pomoPause() {
   const p = pomoState(); if (!p.run) return;
   p.run.paused = true; p.run.remain = Math.max(0, p.run.endsAt - Date.now());
   DB.savePomo(p); cancelPomoAlarm();
   if (p.cfg.act) { const r = runningSeg(); if (r && r.act === p.cfg.act) startAct(r.act, r.pid || ''); }
-  renderFocus();
+  focusRerender();
 }
 function pomoResume() {
   const p = pomoState(); if (!p.run || !p.run.paused) return;
@@ -8725,13 +8747,17 @@ function pomoChime() {
     o.connect(g); g.connect(_pomoAC.destination); o.start(t); o.stop(t + 0.42); });
 }
 
+/* Silent bounded catch-up of phases that ran out while nobody was looking. Returns whether it moved. */
+function pomoCatchUp() {
+  let rp = pomoState(), guard = 0, advanced = false;
+  while (rp.run && !rp.run.paused && Date.now() >= rp.run.endsAt && guard++ < 1000) { pomoAdvance(true); rp = pomoState(); advanced = true; }
+  return advanced;
+}
 function renderFocus() {
   document.getElementById('screen-title').textContent = 'Focus';
   // Reconcile phases that elapsed while away — a SILENT bounded loop (no per-phase
   // chime/toast/segments and, crucially, no recursion back into renderFocus).
-  let rp = pomoState(), guard = 0, advanced = false;
-  while (rp.run && !rp.run.paused && Date.now() >= rp.run.endsAt && guard++ < 1000) { pomoAdvance(true); rp = pomoState(); advanced = true; }
-  if (advanced) {
+  if (pomoCatchUp()) {
     const fp = pomoState();
     if (fp.run && !fp.run.paused) schedulePomoAlarm(fp.run.endsAt, phaseName(fp.run.phase));   // one alarm for the final phase
     try { pomoChime(); } catch (e) {}
@@ -8887,15 +8913,19 @@ async function scheduleTimeboxAlarms() {
        first: with tomorrow planned (or copied) as well there can be more future blocks than
        the 31 ids, and the ones that miss out must be the furthest away, not whichever was
        added last. */
-    DB.timebox().filter(b => b.alarm && b.start)
+    /* One awaited call, and only with notifications allowed: an un-awaited schedule() per block
+       rejected ("Notifications not enabled") outside this try and showed the crash sheet on
+       every app open for people who refused notifications (audit 3). */
+    const perm = LN.checkPermissions ? await LN.checkPermissions() : null;
+    if (perm && perm.display !== 'granted') return;
+    const notifs = DB.timebox().filter(b => b.alarm && b.start)
       .map(b => ({ b, at: new Date(b.date + 'T' + b.start + ':00') }))
       .filter(x => !isNaN(x.at.getTime()) && x.at.getTime() > now)
       .sort((x, y) => x.at - y.at)
-      .forEach(({ b, at }) => {
-        if (id > 830) return;
-        LN.schedule({ notifications: [{ id: id++, smallIcon: NOTIF_ICON, title: '📦 ' + b.label, body: 'Time-box starting (' + b.start + ')',
-          schedule: { at, allowWhileIdle: true }, sound: 'default' }] });
-      });
+      .slice(0, 31)
+      .map(({ b, at }) => ({ id: id++, smallIcon: NOTIF_ICON, title: '📦 ' + b.label, body: 'Time-box starting (' + b.start + ')',
+          schedule: { at, allowWhileIdle: true }, sound: 'default' }));
+    if (notifs.length) await LN.schedule({ notifications: notifs });
   } catch (e) {}
 }
 
@@ -8909,7 +8939,7 @@ document.addEventListener('click', (ev) => {
     if (a === 'start-focus') pomoStart('focus');
     else if (a === 'pause') pomoPause();
     else if (a === 'resume') pomoResume();
-    else if (a === 'skip') pomoAdvance();
+    else if (a === 'skip') pomoAdvance(false, true);
     else if (a === 'reset') {
       /* A running session ends on a second tap: one stray tap on ⏹ threw it away. */
       const p = pomoState();
@@ -8989,12 +9019,19 @@ document.addEventListener('change', (ev) => {
     if (k !== 'auto' && String(pcfg.value) !== String(p.cfg[k])) pcfg.value = p.cfg[k];   // show what was saved, not what was typed
     DB.savePomo(p); return; }
 });
-/* 1-second tick to update the countdown while the Focus screen is open */
+/* 1-second tick. It moves the phase on whatever screen is open (left to the Focus screen, a focus
+   phase linked to Work ran on until Focus was next opened), then updates the countdown there. */
 setInterval(() => {
+  const p = pomoState(); if (!p.run || p.run.paused) return;
+  if (Date.now() >= p.run.endsAt) {
+    // On time: chime and move on. Late (the app was asleep): the silent catch-up, which ends the
+    // tracked block at the phase's own end time.
+    if (Date.now() - p.run.endsAt < 5000) pomoAdvance();
+    else if (pomoCatchUp()) { const fp = pomoState(); if (fp.run && !fp.run.paused) schedulePomoAlarm(fp.run.endsAt, phaseName(fp.run.phase)); focusRerender(); }
+    return;
+  }
   const sf = document.getElementById('s-focus');
   if (!sf || !sf.classList.contains('on') || focusMode !== 'pomo') return;
-  const p = pomoState(); if (!p.run || p.run.paused) return;
-  if (Date.now() >= p.run.endsAt) { pomoAdvance(); return; }
   const remain = Math.max(0, p.run.endsAt - Date.now());
   const el = sf.querySelector('.pomo-time');
   if (el) el.textContent = String(Math.floor(remain / 60000)).padStart(2, '0') + ':' + String(Math.floor(remain % 60000 / 1000)).padStart(2, '0');
@@ -10189,7 +10226,9 @@ document.addEventListener('click', async (ev) => {
     return;
   }
   if (ev.target.id === 'save-sync') {
+    const was = s.syncUrl;
     s.syncUrl = document.getElementById('sync-url').value.trim(); DB.saveSettings(s);
+    if (s.syncUrl !== was) pullFirstSet(s.syncUrl);
     if (s.syncUrl) { toast('Connected — loading your data…'); pullState((ok, why) => { renderSettings(); toast(ok ? 'Logged in & synced ✅' : syncFailMsg(why), !ok); }); }
     else { renderSettings(); toast('Link cleared'); }
   }
@@ -10450,7 +10489,7 @@ async function generatePdfReport() {
   // at all. A blanket "Report PDF ready 📄" on top of that was a flat contradiction, and the
   // notification promised a file that did not exist.
   if (!saveOk(rr)) return;
-  if (nativeShell()) { try { window.Capacitor.Plugins.LocalNotifications.schedule({ notifications: [{ id: 780, smallIcon: NOTIF_ICON, title: 'Daylog', body: 'Your report PDF is ready to save/share', schedule: { at: new Date(Date.now() + 400) } }] }); } catch (e) {} }
+  if (nativeShell()) { try { window.Capacitor.Plugins.LocalNotifications.schedule({ notifications: [{ id: 780, smallIcon: NOTIF_ICON, title: 'Daylog', body: 'Your report PDF is ready to save/share', schedule: { at: new Date(Date.now() + 400) } }] }).catch(() => {}); } catch (e) {} }
 }
 function downloadReport() {
   const e = DB.entries();
@@ -12050,7 +12089,12 @@ async function recMove(id, day) {
   const n = recMoved(r, day);
   if (!n) { toast('Pick a day up to today', true); recRefresh(); return false; }
   if (n.day === r.day) return true;
+  /* Its transcript moves with it: left behind, day A kept the paragraph and later edits went to
+     day B, and clearing it could never take A's copy out (audit 3). */
+  const moveTr = !!(r.trBlock && r.trDay === r.day);
+  if (moveTr) n.trDay = n.day;
   try { await recPut(n); } catch (e) { toast('Could not move it — try again', true); return false; }
+  if (moveTr) { recJournalSet(r.day, r.trBlock, ''); recJournalSet(n.day, '', r.trBlock); }
   toast('Moved to ' + (n.day === todayStr() ? 'today' : prettyDate(n.day)));
   recRefresh();
   return true;
@@ -12095,21 +12139,28 @@ async function recHardDelete(id) {
 }
 /* The transcript into that day's journal, through the Log's own save path, so streaks, sync,
    the widget and the stamps all see an ordinary edit. Synchronous; the record is saved after. */
+/* Swap one transcript block in a day's journal. false = the phone is full (safeSet said so). */
+function recJournalSet(day, oldBlock, newBlock) {
+  flushAutosave();   // typing still waiting on the Log lands first, so it is merged, not lost
+  const cur = DB.entry(day);
+  const j0 = (cur && cur.journal) || '', j1 = recJournalMerge(j0, oldBlock, newBlock);
+  if (j1 === j0) return null;
+  const nd = cur ? JSON.parse(JSON.stringify(cur)) : { habits: {} };
+  nd.journal = j1;
+  if (saveDraftNow(day, nd) === false) return false;
+  if (logDate === day) loadDraft();
+  return true;
+}
 function recTranscriptToDay(r, text) {
   text = String(text || '').replace(/\r\n?/g, '\n').trim().slice(0, REC_TR_MAX);
   const day = r.day;
-  flushAutosave();   // typing still waiting on the Log lands first, so it is merged, not lost
-  const cur = DB.entry(day);
+  // a block left on another day (a recording moved before this fix) comes out of that journal
+  if (r.trBlock && r.trDay && r.trDay !== day) recJournalSet(r.trDay, r.trBlock, '');
   const oldBlock = r.trDay === day ? r.trBlock || '' : '';
   const newBlock = recTrBlock(r, text);
-  const j0 = (cur && cur.journal) || '', j1 = recJournalMerge(j0, oldBlock, newBlock);
-  if (j1 !== j0) {
-    const nd = cur ? JSON.parse(JSON.stringify(cur)) : { habits: {} };
-    nd.journal = j1;
-    if (saveDraftNow(day, nd) === false) return { ok: false };
-    if (logDate === day) loadDraft();
-  }
-  return { ok: true, text, block: newBlock, day, changed: j1 !== j0 };
+  const res = recJournalSet(day, oldBlock, newBlock);
+  if (res === false) return { ok: false };
+  return { ok: true, text, block: newBlock, day, changed: !!res };
 }
 async function recSaveTranscript(id, text) {
   const r = _recs.get(id); if (!r) return false;
@@ -12470,6 +12521,7 @@ const BACKUP_FLAG_KEYS = ['hapticsOff', 'ringOff', 'throwbackOff', 'moodMeterOff
    must appear in exactly one of BACKUP_KEYS or this one. A key in neither fails the release,
    which is what would have caught the eleven missing in v230, and 'settings' here. */
 const BACKUP_EXCLUDED = [
+  'pullFirst',                         // a just-set sync link waiting for its first read — about this install
   // how many times the support ask has been shown here — not data, and a donation buys
   // nothing, so there is deliberately nothing about a donor worth restoring
   'tip',
@@ -14721,13 +14773,14 @@ const GOAL_PERIODS = {
    single entry rather than a new branch in three places. */
 const GOAL_METRICS = [
   { k: 'logged',  label: 'Days logged',   emoji: '📘', unit: 'days',
-    sum: (c, ds) => ds.filter(d => c.e[d]).length },
+    sum: (c, ds) => ds.filter(d => entryHasContent(c.e[d])).length },   // not a habit tapped and untapped
   { k: 'habits',  label: 'Habits ticked', emoji: '✅', unit: '',
     sum: (c, ds) => ds.reduce((n, d) => n + (c.e[d]
       ? c.hkeys.filter(k => hVal(c.e[d], k) === H_DONE).length : 0), 0) },
   { k: 'perfect', label: 'Perfect days',  emoji: '⭐', unit: 'days',
-    sum: (c, ds) => ds.filter(d => c.e[d] && c.hkeys.length &&
-      c.hkeys.every(k => hVal(c.e[d], k) === H_DONE)).length },
+    // the Awards' rule: nothing due missed and at least one done (skips and rest days are not misses)
+    sum: (c, ds) => ds.filter(d => { if (!c.e[d] || !c.hkeys.length) return false;
+      const v = c.hkeys.map(k => hVal(c.e[d], k, d, c.e)); return !v.includes(H_MISS) && v.includes(H_DONE); }).length },
   { k: 'deep',    label: 'Deep work',     emoji: '🎯', unit: 'h', dec: 1,
     sum: (c, ds) => ds.reduce((n, d) => n + (c.num(d, 'deepWorkHours') || 0), 0) },
   { k: 'workout', label: 'Workout days',  emoji: '💪', unit: 'days',
@@ -14741,9 +14794,9 @@ const GOAL_METRICS = [
     sum: (c, ds) => { if (!ds.length) return 0;
       const t0 = new Date(ds[0] + 'T00:00:00').getTime();
       const t1 = new Date(addDays(ds[ds.length - 1], 1) + 'T00:00:00').getTime();
-      return c.log.reduce((s, x) => { if (!x || x.start == null) return s;
-        const a = Math.max(x.start, t0), b = Math.min(x.end == null ? Date.now() : x.end, t1);
-        return s + Math.max(0, b - a); }, 0) / 3600000; } },
+      // the union, like the day summary: two phones timing the same hour count it once
+      const clips = c.log.filter(x => x && x.start != null).map(x => ({ a: x.start, b: x.end == null ? Date.now() : x.end }));
+      return coveredMs(clips, t0, t1) / 3600000; } },
   { k: 'weeks',   label: 'Weeks in a row', emoji: '📅', unit: 'weeks',
     sum: () => weekStreak().live },
 ];
@@ -14991,14 +15044,14 @@ function monthReview(ym) {
   const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
   const hv = k => upto.map(d => (hs[d] || {})[k]).filter(x => x != null && !isNaN(+x)).map(Number);
 
-  const logged = upto.filter(d => e[d]).length;
+  const logged = upto.filter(d => entryHasContent(e[d])).length;
   const hkeys = habitCfg().filter(h => !h.hidden).map(h => h.key);
   let ticks = 0, perfect = 0;
   upto.forEach(d => {
     if (!e[d]) return;
-    const done = hkeys.filter(k => hVal(e[d], k) === H_DONE).length;
-    ticks += done;
-    if (hkeys.length && done === hkeys.length) perfect++;
+    const v = hkeys.map(k => hVal(e[d], k, d, e));
+    ticks += v.filter(x => x === H_DONE).length;
+    if (v.length && !v.includes(H_MISS) && v.includes(H_DONE)) perfect++;   // the Awards' rule
   });
 
   // per-habit completion over the days that were logged
@@ -15211,6 +15264,7 @@ function yrOwnText(j) {
   return own.join(' ');
 }
 function yearReview(y) {
+  y = /^\d{4}$/.test(String(y)) ? String(y) : todayStr().slice(0, 4);   // a bad year looped forever (NaN dates)
   const e = DB.entriesRO(), hs = healthStore(), today = todayStr();
   const partial = y === today.slice(0, 4), last = partial ? today : y + '-12-31';
   const days = [];
@@ -15923,7 +15977,9 @@ function awardSeries(grp, ents, health) {
     return out;
   }
   if (grp === 'streak')  { let run = 0, prev = null;
-      dates.forEach(d => { run = (prev && addDays(prev, 1) === d) ? run + 1 : 1; prev = d; out.push([d, run]); });
+      // only days with something logged, like 'days' and loggedStreak: a habit tapped and untapped
+      // left a ghost entry that joined the run and wrote a permanent award (audit 3)
+      dates.filter(d => entryHasContent(e[d])).forEach(d => { run = (prev && addDays(prev, 1) === d) ? run + 1 : 1; prev = d; out.push([d, run]); });
       return out; }
   return [];
 }
@@ -16481,7 +16537,7 @@ function drawStreak(g, H) {
   for (let i = 0; i < 90; i++) {
     const d = addDays(todayStr(), -(89 - i));
     const cx = gx + (i % cols) * (cell + gap), cy = gy + Math.floor(i / cols) * (cell + gap);
-    const en = e[d];
+    const en = cardDayOk(e[d]) ? e[d] : null;   // a ghost or sample day is not a logged dot
     const mv = en && en.mood != null && en.mood !== '' ? +en.mood : null;
     g.fillStyle = en ? (mv != null ? moodColour(mv) : CARD_NOMOOD) : '#1d2436';
     roundRect(g, cx, cy, cell, cell, 12); g.fill();
@@ -16491,7 +16547,7 @@ function drawStreak(g, H) {
   g.fillText('the last 90 days · colour is mood', CARD_W / 2, gy);
 
   // Two supporting numbers, no more. Four numbers on a card is a dashboard.
-  const days = Object.keys(e).length;
+  const days = Object.keys(e).filter(d => cardDayOk(e[d])).length;
   const done = Object.keys(e).reduce((n, d) => n + (e[d].habits
     ? Object.keys(e[d].habits).filter(k => hVal(e[d], k) === H_DONE).length : 0), 0);
   const sy = gy + 130;
@@ -16530,7 +16586,7 @@ function drawPixels(g, H) {
     for (let day = 1; day <= 31; day++) {
       if (new Date(yr, mon, day).getMonth() !== mon) continue;
       const ds = yr + '-' + String(mon + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
-      const en = e[ds];
+      const en = cardDayOk(e[ds]) ? e[ds] : null;
       const m = en && en.mood != null && en.mood !== '' ? +en.mood : null;
       if (en) logged++;
       if (m != null) { sum += m; moodDays++; }
@@ -16554,7 +16610,7 @@ function drawPixels(g, H) {
 /* v281: "My 2026" — the Your year deck as one card: average mood month by month, days logged,
    longest run, habits ticked. Numbers only: no #tags, no quotes, nothing from the journal. */
 function drawYear(g, H, arg) {
-  const y = String(arg || yrY || new Date().getFullYear()), r = yearReview(y);
+  const y = /^\d{4}$/.test(String(arg)) ? String(arg) : String(yrY || new Date().getFullYear()), r = yearReview(y);
   cardChrome(g, H, y);
   const sh = bodyTop(H);
   g.textAlign = 'center'; g.fillStyle = CARD_INK; g.font = cardFont(66, 800);
@@ -16795,6 +16851,7 @@ async function deliverCard(blob, fname) {
 function shareSheetOpen(kind, arg) {
   cardState.kind = kind || 'streak';
   cardState.arg = arg || null;
+  cardState.argKind = cardState.kind;               // the arg belongs to this kind only (audit 3: an award's 'streak:3' reached drawYear and looped forever)
   cardState.hint = '';                              // never show a stale instruction
   cardState.sending = false;
   let el = document.getElementById('sharesheet');
@@ -16875,7 +16932,7 @@ async function cardPreview() {
   if (my !== cardSeq) return;
 
   let blob = null;
-  try { blob = await buildCardBlob(cardState.kind, cardState.ratio, cardState.arg); } catch (e) {}
+  try { blob = await buildCardBlob(cardState.kind, cardState.ratio, cardState.kind === cardState.argKind ? cardState.arg : null); } catch (e) {}
   if (my !== cardSeq) return;                       // superseded — drop this result entirely
 
   const el = document.getElementById('sharesheet');
@@ -20032,7 +20089,14 @@ function mealShopClear() {
   const shop = before.map(x => Object.assign({}, x)).filter(x => !(x.manual && done.has(x.id)));
   shop.forEach(x => { if (!x.manual && done.has(x.id)) x.cleared = true; });
   mealSaveShop(mealShopPrune(shop));
-  return { n: done.size, before };
+  return { n: done.size, before, done };
+}
+/* Undo of a clear brings back only what that clear took: a whole-list snapshot also reverted
+   ticks made meanwhile and recorded a sync pull's new items as deleted (audit 3). */
+function mealShopUnclear(r) {
+  const cur = mealShop().map(x => Object.assign({}, x));
+  cur.forEach(x => { if (r.done.has(x.id)) delete x.cleared; });
+  mealSaveShop(restoreItems(cur, r.before, r.done));
 }
 function mealShopText() {
   const rows = mealShopRows().filter(r => !r.done);
@@ -20400,7 +20464,8 @@ document.addEventListener('click', (ev) => {
       if (act === 'remove') {
         const before = plan.slice();
         mealSavePlan(plan.filter(x => x.id !== p.id)); mealSheetClose(); mealsRefresh();
-        undoToast(`Removed ${p.name}`, () => { mealSavePlan(before); mealsRefresh(); });
+        // only this meal comes back: a whole-plan snapshot also undid ticks made in the Undo window
+        undoToast(`Removed ${p.name}`, () => { mealSavePlan(restoreItems(mealPlan(), before, new Set([p.id]))); mealsRefresh(); });
         return;
       }
     }
@@ -20474,9 +20539,10 @@ document.addEventListener('click', (ev) => {
     renderMeals(); buzz(8); toast(`${src.name} · ${mealDayLabel(day)} ${mealSlotLabel(slot).toLowerCase()}`); return;
   }
   if (t.closest('#ml-copy')) {
-    const before = mealPlan(), n = mealCopyWeek(mlWeek);
+    const was = new Set(mealPlan().map(x => x.id)), n = mealCopyWeek(mlWeek);
+    const added = new Set(mealPlan().filter(x => !was.has(x.id)).map(x => x.id));
     renderMeals();
-    if (n) undoToast(`Copied ${n} meal${n > 1 ? 's' : ''} from last week`, () => { mealSavePlan(before); renderMeals(); });
+    if (n) undoToast(`Copied ${n} meal${n > 1 ? 's' : ''} from last week`, () => { mealSavePlan(mealPlan().filter(x => !added.has(x.id))); renderMeals(); });
     else toast('Nothing to copy: every slot that was planned last week is already planned');
     return;
   }
@@ -20484,7 +20550,7 @@ document.addEventListener('click', (ev) => {
   if (t.closest('#ml-shop-add')) { mealShopAddFromInput(); return; }
   if (t.closest('#ml-shop-clear')) {
     const r = mealShopClear(); renderMeals();
-    if (r.n) undoToast(`Cleared ${r.n} item${r.n > 1 ? 's' : ''}`, () => { mealSaveShop(r.before); renderMeals(); });
+    if (r.n) undoToast(`Cleared ${r.n} item${r.n > 1 ? 's' : ''}`, () => { mealShopUnclear(r); renderMeals(); });
     return;
   }
   if (t.closest('#ml-shop-copy')) {
@@ -21752,15 +21818,17 @@ let obRestore = false;   // the welcome-back panel is open instead of the step
    than none), and an empty sheet is reported as empty, never as a restore. */
 function syncLinkRestore(raw, onOutcome) {
   if (!/^https:\/\/script\.google(usercontent)?\.com\/.+\/exec/.test(raw || '')) { onOutcome('bad-url', 0); return; }
-  const st = DB.settings(); st.syncUrl = raw; DB.saveSettings(st);
+  const st = DB.settings(); st.syncUrl = raw; DB.saveSettings(st); pullFirstSet(raw);
   pullState((ok, why) => {
     const days = ok ? contentDates().length : 0;
     if (ok && days) return onOutcome('restored', days);
     if (ok) return onOutcome('empty', 0);
-    // A link that did not answer in time is not a dead link: Apps Script can take a while to
-    // wake. Keep it, so a second tap retries; a link that did not load or made no sense goes.
+    /* A link that did not answer in time is not a dead link: Apps Script can take a while to
+       wake. A second tap retries from the box, which still holds it. It is NOT kept in Settings:
+       "Start fresh" after a timeout then stamped fresh defaults (deep log, reminders) that later
+       won over the Sheet's real copy (audit 3). */
+    const s2 = DB.settings(); s2.syncUrl = ''; DB.saveSettings(s2); pullFirstSet('');
     if (why === 'timeout') return onOutcome('timeout', 0);
-    const s2 = DB.settings(); s2.syncUrl = ''; DB.saveSettings(s2);
     onOutcome(why === 'unreadable' ? 'unreadable' : 'unreachable', 0);
   });
 }

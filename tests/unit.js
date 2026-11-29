@@ -1499,6 +1499,90 @@
     } finally { Object.keys(snaps).forEach(k => { if (snaps[k] == null) localStorage.removeItem(k); else localStorage.setItem(k, snaps[k]); }); }
   }
 
+  // ---- Third audit (2026-11-29): Focus, goals, awards, share cards, meals, sync link ----
+  {
+    const keys = ['dp.entries', 'dp.pomo', 'dp.timelog', 'dp.pomohist', 'dp.settings', 'dp.pullFirst', 'dp.meals', 'dp.mealshop'];
+    const snaps = {}; keys.forEach(k => { snaps[k] = localStorage.getItem(k); });
+    const fSnap = window.fetch;
+    try {
+      const T = todayStr(), Y = addDays(T, -1), H = 3600000;
+      // share sheet: a year that is not a year can no longer loop forever
+      const t0 = Date.now(), yr = yearReview('streak:3');
+      ok('yearReview with a non-year falls back to this year instead of looping', Date.now() - t0 < 3000 && !!yr, Date.now() - t0);
+      shareSheetOpen('award', 'streak:3');
+      ok('an award card\'s arg belongs to the award kind only', cardState.argKind === 'award' && cardState.arg === 'streak:3');
+      shareSheetClose && shareSheetClose();
+      // pomodoro: skip is not a finished session
+      const cfg = Object.assign({}, POMO_DEFAULTS, { act: 'work', auto: true });
+      localStorage.setItem('dp.pomohist', '{}'); localStorage.setItem('dp.timelog', '[]');
+      localStorage.setItem('dp.pomo', JSON.stringify({ cfg, run: { phase: 'focus', endsAt: Date.now() + 20 * 60000, round: 1 }, done: { d: T, n: 2 } }));
+      pomoAdvance(false, true);
+      ok('pomodoro: ⏭ Skip does not count a session', pomoDoneToday(pomoState()) === 2 && !safeParse(localStorage.getItem('dp.pomohist'), {})[T]);
+      // pomodoro: a focus end noticed a little late closes the block at the end, not now
+      const endsAt = Date.now() - 3000;
+      localStorage.setItem('dp.timelog', JSON.stringify([{ id: 'tA', act: 'work', start: endsAt - 25 * 60000, end: null, upd: 1 }]));
+      localStorage.setItem('dp.pomo', JSON.stringify({ cfg, run: { phase: 'focus', endsAt, round: 1 }, done: { d: T, n: 0 } }));
+      pomoAdvance();
+      const blk = DB.timelog().find(x => x.id === 'tA');
+      ok('pomodoro: the tracked block ends when the focus phase ended', blk.end === endsAt, (blk.end - endsAt) / 1000);
+      ok('…and that session counts', pomoDoneToday(pomoState()) === 1);
+      // pomodoro: credited to the day it ended
+      const late = new Date(Y + 'T23:55:00').getTime();
+      localStorage.setItem('dp.timelog', '[]'); localStorage.setItem('dp.pomohist', '{}');
+      localStorage.setItem('dp.pomo', JSON.stringify({ cfg, run: { phase: 'focus', endsAt: late, round: 1 }, done: { d: T, n: 0 } }));
+      pomoAdvance(true);
+      const ph = safeParse(localStorage.getItem('dp.pomohist'), {});
+      ok('pomodoro: a session that ended at 23:55 counts for that evening, not the next day', ph[Y] === 1 && !ph[T] && pomoDoneToday(pomoState()) === 0, ph);
+      stopRunning && stopRunning();
+      localStorage.setItem('dp.pomo', JSON.stringify({ cfg: POMO_DEFAULTS, run: null }));
+      // a new sync link is read before this phone writes to it
+      let posts = 0; window.fetch = () => { posts++; return Promise.resolve(); };
+      const URL1 = 'https://script.google.com/macros/s/NEW/exec';
+      localStorage.setItem('dp.settings', JSON.stringify({ syncUrl: URL1 }));
+      pullFirstSet(URL1); pushState(true);
+      ok('sync: a just-set link gets no push before its first pull', posts === 0);
+      pullState(() => {});
+      const sc = [...document.querySelectorAll('script[src*="type=pull"]')].pop(), cb = sc && (/callback=([^&]+)/.exec(sc.src) || [])[1];
+      if (cb && window[cb]) window[cb]({}, {});
+      ok('…a successful pull clears the hold', !localStorage.getItem('dp.pullFirst'), cb);
+      posts = 0; pushState(true);
+      ok('…and pushes go again', posts === 1, posts);
+      pullFirstSet('https://script.google.com/macros/s/OTHER/exec'); posts = 0; pushState(true);
+      ok('…a hold for another link does not block this one', posts === 1);
+      localStorage.removeItem('dp.pullFirst'); localStorage.setItem('dp.settings', JSON.stringify({ syncUrl: '' }));
+      // awards: the days-in-a-row series counts only logged days
+      const ghostE = { [addDays(T, -3)]: { mood: 6 }, [addDays(T, -2)]: { habits: {} }, [addDays(T, -1)]: { habits: {} }, [T]: { mood: 7 } };
+      const runMax = Math.max(...awardSeries('streak', ghostE).map(x => x[1]));
+      ok('awards: ghost days do not join a days-in-a-row run', runMax === 1, awardSeries('streak', ghostE));
+      // goals
+      const gm = k => goalMetric(k);
+      const c = { e: { [Y]: { mood: 5, habits: { a: true, b: 0 } }, [T]: { habits: {} } }, hkeys: ['a', 'b'], log: [], num: () => null, hs: {} };
+      ok('goal "Days logged": a ghost day does not count', gm('logged').sum(c, [Y, T]) === 1);
+      ok('goal "Perfect days": a skipped habit does not break the day (the Awards\' rule)', gm('perfect').sum(c, [Y, T]) === 1);
+      const D0 = new Date(Y + 'T00:00:00').getTime();
+      c.log = [{ start: D0 + 9 * H, end: D0 + 10 * H }, { start: D0 + 9.5 * H, end: D0 + 10.5 * H }];
+      ok('goal "Time tracked": overlapping blocks count once', Math.abs(gm('tracked').sum(c, [Y]) - 1.5) < 1e-9, gm('tracked').sum(c, [Y]));
+      // share cards
+      ok('share cards count a logged day, not a ghost or a sample', cardDayOk({ mood: 5 }) && !cardDayOk({ habits: {} }) && !cardDayOk({ mood: 5, sample: true }) && !cardDayOk(null));
+      // meals: Undo brings back only what was undone
+      const wk = T;
+      localStorage.setItem('dp.meals', JSON.stringify([{ id: 'm1', day: wk, slot: 'lunch', name: 'Dal' }, { id: 'm2', day: wk, slot: 'dinner', name: 'Rice' }]));
+      const before = mealPlan();
+      mealSavePlan(mealPlan().filter(x => x.id !== 'm1'));
+      const p2 = mealPlan(); p2[0].eaten = true; mealSavePlan(p2);
+      mealSavePlan(restoreItems(mealPlan(), before, new Set(['m1'])));
+      ok('meals: undoing a removal keeps a tick made meanwhile', mealPlan().length === 2 && mealPlan().find(x => x.id === 'm2').eaten === true);
+      localStorage.setItem('dp.mealshop', JSON.stringify([{ id: 's1', name: 'Milk', manual: true }, { id: 's2', name: 'Eggs', manual: true }]));
+      const r = { n: 1, before: mealShop(), done: new Set(['s1']) };
+      mealSaveShop(mealShop().filter(x => x.id !== 's1').concat([{ id: 's3', name: 'Bread', manual: true }]));
+      mealShopUnclear(r);
+      ok('meals: undoing a clear restores the cleared item and keeps one added since', mealShop().some(x => x.id === 's1') && mealShop().some(x => x.id === 's3'), mealShop().map(x => x.id));
+    } finally {
+      window.fetch = fSnap;
+      keys.forEach(k => { if (snaps[k] == null) localStorage.removeItem(k); else localStorage.setItem(k, snaps[k]); });
+    }
+  }
+
   // ---- Custom goals ----
   const gSnapG = localStorage.getItem('dp.goals'), gSnapE2 = localStorage.getItem('dp.entries');
   ok('goals join BACKUP_KEYS', BACKUP_KEYS.includes('goals'));
@@ -5127,7 +5211,8 @@
       ok('…and from one that does not load, as "unreachable"', out === 'unreachable', out);
       out = null; window.setTimeout = (fn, ms) => { if (ms === PULL_WAIT) { fired = fn; return 0; } return stSnap(fn, ms); };
       syncLinkRestore('https://script.google.com/macros/s/SLOW/exec', (status) => { out = status; }); window.setTimeout = stSnap; fired();
-      ok('…and from one that does not answer in time, as "timeout", keeping the link for a retry', out === 'timeout' && DB.settings().syncUrl === 'https://script.google.com/macros/s/SLOW/exec', out);
+      // audit 3: not kept in Settings (a "Start fresh" after it stamped defaults that later beat the Sheet); the box keeps it for the retry
+      ok('…and from one that does not answer in time, as "timeout", with the link not kept in Settings', out === 'timeout' && DB.settings().syncUrl === '' && !localStorage.getItem('dp.pullFirst'), out);
       ok('every failure has its own words', new Set(['offline', 'timeout', 'unreadable', 'unreachable'].map(syncFailMsg)).size === 4);
       ok('no pull is left open', _pullsOpen === open0, _pullsOpen);
     } finally {

@@ -971,6 +971,13 @@
       ok('add transcript: kept on the recording and in that day\'s journal', _recs.get('rK').transcript === 'Went for a run.' && /Morning pages\nWent for a run\./.test((DB.entry(Dm) || {}).journal || ''), DB.entry(Dm));
       await recSaveTranscript('rK', 'Went for a long run.');
       ok('…saved again, it replaces its paragraph', (DB.entry(Dm).journal.match(/Morning pages/g) || []).length === 1 && /long run/.test(DB.entry(Dm).journal));
+      // audit 3: moving it takes its transcript paragraph along, and a later clear removes it from the new day
+      const Dm2 = addDays(todayStr(), -2), e2 = DB.entries(); delete e2[Dm2]; DB.saveEntries(e2);
+      await recMove('rK', Dm2);
+      ok('move: the transcript paragraph leaves the old day and lands on the new one', !/long run/.test((DB.entry(Dm) || {}).journal || '') && /long run/.test((DB.entry(Dm2) || {}).journal || '') && _recs.get('rK').trDay === Dm2, [DB.entry(Dm), DB.entry(Dm2)]);
+      await recSaveTranscript('rK', '');
+      ok('…and clearing it then takes it out of the new day', !/long run/.test((DB.entry(Dm2) || {}).journal || '') && !_recs.get('rK').trBlock);
+      await recMove('rK', Dm); await recSaveTranscript('rK', 'Went for a long run.');
       show('recordings'); _recOpen = 'rK'; recRefresh();
       ok('the open recording shows its player, ±15 s and its actions', !!document.querySelector('[data-rec-id="rK"] [data-rec-scrub]') && document.querySelectorAll('[data-rec-id="rK"] [data-rec-skip]').length === 2
         && !!document.querySelector('[data-rec-id="rK"] [data-rec-share]') && !!document.querySelector('[data-rec-id="rK"] input[type=date][data-rec-day]'));
@@ -1226,6 +1233,32 @@
       navigateTo('today');
     }
   }
+  /* ---------- audit 3: timebox alarms with notifications refused ---------- */
+  {
+    const capSnap = window.Capacitor, tbSnap = localStorage.getItem('dp.timebox');
+    let perm = 'denied', calls = [], escaped = 0;
+    const onRej = () => { escaped++; };
+    window.addEventListener('unhandledrejection', onRej);
+    const LN = { checkPermissions: () => Promise.resolve({ display: perm }), cancel: () => Promise.resolve(),
+      schedule: (o) => { calls.push(o); return perm === 'granted' ? Promise.resolve() : Promise.reject(new Error('Notifications not enabled on this device')); } };
+    try {
+      window.Capacitor = { Plugins: { LocalNotifications: LN } };
+      const tm = d => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      const soon = new Date(Date.now() + 3 * 3600000), soon2 = new Date(Date.now() + 4 * 3600000);
+      localStorage.setItem('dp.timebox', JSON.stringify([
+        { id: 'a1', date: todayStr(soon), start: tm(soon), end: tm(soon), label: 'Write', alarm: true },
+        { id: 'a2', date: todayStr(soon2), start: tm(soon2), end: tm(soon2), label: 'Read', alarm: true }]));
+      await scheduleTimeboxAlarms(); await sleep(20);
+      ok('timebox alarms: notifications refused, nothing is scheduled and nothing escapes to the crash sheet', calls.length === 0 && escaped === 0, { calls: calls.length, escaped });
+      perm = 'granted'; await scheduleTimeboxAlarms(); await sleep(20);
+      ok('…allowed, one call carries every future block', calls.length === 1 && calls[0].notifications.length === 2, calls.map(c => c.notifications.length));
+    } finally {
+      window.removeEventListener('unhandledrejection', onRej);
+      if (capSnap === undefined) delete window.Capacitor; else window.Capacitor = capSnap;
+      if (tbSnap != null) localStorage.setItem('dp.timebox', tbSnap); else localStorage.removeItem('dp.timebox');
+    }
+  }
+
   /* ---------- v273: App lock ---------- */
   {
     const lkSnap = localStorage.getItem('dp.lock'), lfSnap = localStorage.getItem('dp.lockFail'), tSnap = window.toast;
