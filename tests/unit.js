@@ -1583,6 +1583,61 @@
     }
   }
 
+  // ---- Audit 4 (2026-11-29): Stats focus minutes come from each session's own length ----
+  {
+    const keys = ['dp.pomo', 'dp.pomohist', 'dp.pomomin', 'dp.timelog'];
+    const snaps = {}; keys.forEach(k => { snaps[k] = localStorage.getItem(k); });
+    const pDash = { tab: dashTab, range: dashRange };
+    try {
+      const T = todayStr(), D1 = addDays(T, -3), D2 = addDays(T, -2);
+      const cfg = n => Object.assign({}, POMO_DEFAULTS, { focus: n, act: '' });
+      // an old install: 3 sessions with no length, focus at 25 when the new version starts
+      localStorage.setItem('dp.pomohist', JSON.stringify({ [D1]: 2, [D2]: 1 }));
+      localStorage.removeItem('dp.pomomin');
+      localStorage.setItem('dp.pomo', JSON.stringify({ cfg: cfg(25), run: null, done: { d: T, n: 0 } }));
+      pomoMinFreeze();
+      ok('focus minutes: old sessions are fixed at the length in force on upgrade', pomoMinStore().base === 25, pomoMinStore());
+      localStorage.setItem('dp.pomo', JSON.stringify({ cfg: cfg(50), run: null, done: { d: T, n: 0 } }));
+      const sumOf = ds => ds.reduce((a, d) => a + pomoMinutes(d, safeParse(localStorage.getItem('dp.pomohist'), {})[d] || 0), 0);
+      ok('focus minutes: 25 → 50 no longer doubles history', sumOf([D1, D2]) === 75, sumOf([D1, D2]));
+      pomoMinFreeze();
+      ok('…and a second start-up keeps the first base', pomoMinStore().base === 25);
+      // a session started at 50 and finished: 50 minutes, whatever the setting is later
+      pomoStart('focus');
+      ok('a focus phase remembers its own length', pomoState().run.mins === 50, pomoState().run);
+      const p = pomoState(); p.run.endsAt = Date.now() - 1000; p.cfg.focus = 10; DB.savePomo(p);   // length changed mid-session
+      pomoAdvance(true);
+      ok('a finished session is stored with the length it ran at', (pomoMinStore().days[T] || {}).m === 50 && (pomoMinStore().days[T] || {}).n === 1, pomoMinStore().days[T]);
+      ok('…and Stats counts it at that length', pomoMinutes(T, 1) === 50, pomoMinutes(T, 1));
+      // a run started by the old code (no mins) uses the length at the time it finished
+      const p2 = pomoState(); p2.run = { phase: 'focus', endsAt: Date.now() - 1000, round: 1 }; p2.cfg.focus = 30; DB.savePomo(p2);
+      pomoAdvance(true);
+      ok('a run from before `mins` counts at the length then', pomoMinStore().days[T].m === 80 && pomoMinStore().days[T].n === 2, pomoMinStore().days[T]);
+      // the other phone's sessions in today's count (synced done.n) use the base
+      ok('sessions this phone has no length for use the base', pomoMinutes(T, 3) === 105, pomoMinutes(T, 3));
+      // a new install: nothing to fix, so no base until there is a session with no length
+      localStorage.removeItem('dp.pomomin'); localStorage.setItem('dp.pomohist', '{}');
+      pomoMinFreeze();
+      ok('a new install stores no base', !localStorage.getItem('dp.pomomin'));
+      ok('…and a day with no record uses the current length', pomoMinutes(D1, 2) === 60, pomoMinutes(D1, 2));
+      // garbage in the store does not crash or count
+      localStorage.setItem('dp.pomomin', '[1,2]');
+      ok('a damaged store reads as empty', pomoMinutes(D1, 1) === 30);
+      ok('pomomin is in the backup', BACKUP_KEYS.includes('pomomin'));
+      // the Stats card: 2 sessions at 25 + 1 at 50 = 1h 40m, not 3 × the current 30
+      stopRunning && stopRunning();
+      localStorage.setItem('dp.pomohist', JSON.stringify({ [D1]: 3 }));
+      localStorage.setItem('dp.pomomin', JSON.stringify({ base: 25, days: { [D1]: { n: 1, m: 50 } } }));
+      localStorage.setItem('dp.pomo', JSON.stringify({ cfg: cfg(30), run: null, done: { d: T, n: 0 } }));
+      dashTab = 'overview'; dashRange = 7; renderDash();
+      const h2 = [...document.querySelectorAll('#s-dash .card h2')].find(x => /Focus sessions/.test(x.textContent));
+      ok('Stats: the focus card sums each session\'s own minutes', !!h2 && h2.textContent.includes(fmtH(100 / 60)) && h2.textContent.includes('3 total'), h2 && h2.textContent);
+    } finally {
+      dashTab = pDash.tab; dashRange = pDash.range;
+      keys.forEach(k => { if (snaps[k] == null) localStorage.removeItem(k); else localStorage.setItem(k, snaps[k]); });
+    }
+  }
+
   // ---- Custom goals ----
   const gSnapG = localStorage.getItem('dp.goals'), gSnapE2 = localStorage.getItem('dp.entries');
   ok('goals join BACKUP_KEYS', BACKUP_KEYS.includes('goals'));

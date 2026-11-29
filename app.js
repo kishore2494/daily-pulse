@@ -6607,7 +6607,8 @@ function renderDash() {
   if (pNow && pNow.done && pNow.done.d && pNow.done.n) pomoHist[pNow.done.d] = Math.max(pomoHist[pNow.done.d] || 0, pNow.done.n);   // merge pre-history today count
   const pomoSeries = days.map(d => ({ x: d, y: pomoHist[d] || null }));
   const pomoTotal = days.reduce((s, d) => s + (pomoHist[d] || 0), 0);
-  const focusMin = (pNow && pNow.cfg && pNow.cfg.focus) ? pomoTotal * pNow.cfg.focus : null;
+  const pmS = pomoMinStore();   // each session's own length, not today's setting times every past one
+  const focusMin = days.reduce((s, d) => s + (pomoHist[d] ? pomoMinutes(d, pomoHist[d], pmS) : 0), 0) || null;
   const wcOf = d => { const en = e[d]; if (!en) return null;
     const t = ['journal', 'wentWell', 'improve', 'weekWins', 'weekFocus'].map(k => en[k] || '').join(' ').trim();
     return t ? t.split(/\s+/).filter(Boolean).length : null; };
@@ -8647,6 +8648,38 @@ let focusMode = 'pomo';   // 'pomo' | 'timebox'
 const POMO_NOTIF_ID = 750;
 
 function pomoDoneToday(p) { return (p.done && p.done.d === todayStr()) ? p.done.n : 0; }
+/* Focus minutes from each session's own length. Stats used to multiply every past session by the
+   CURRENT focus length, so 25 → 50 doubled all of history. dp.pomohist stays the count per day
+   (older versions read it unchanged); dp.pomomin = { base, days: { d: { n, m } } } adds, per day,
+   the n sessions finished on this phone with their length known and m their minutes. A session
+   with no length (from before this store, or counted by the other phone) uses `base`: the length
+   in force when this version first started on a phone that had such sessions. That is the number
+   the old Stats showed for them, so nothing moves on upgrade and later changes no longer rewrite
+   them; it is exact for everyone who never changed the length. No base needed yet: the current
+   length, else 25. */
+function pomoMinStore() {
+  const s = safeParse(localStorage.getItem('dp.pomomin'), null);
+  return (s && typeof s === 'object' && s.days && typeof s.days === 'object' && !Array.isArray(s.days)) ? s : { base: null, days: {} };
+}
+function pomoMinAdd(d, mins) {
+  const s = pomoMinStore(), r = s.days[d] || {};
+  s.days[d] = { n: (+r.n || 0) + 1, m: (+r.m || 0) + (+mins || 0) };
+  safeSet('dp.pomomin', JSON.stringify(s));
+}
+function pomoMinFreeze() {   // at start-up, once there are sessions with no length
+  const s = pomoMinStore(); if (+s.base) return;
+  const ph = safeParse(localStorage.getItem('dp.pomohist'), {});
+  if (!Object.keys(ph).some(d => (+ph[d] || 0) > ((s.days[d] && +s.days[d].n) || 0))) return;
+  s.base = +pomoState().cfg.focus || POMO_DEFAULTS.focus;
+  safeSet('dp.pomomin', JSON.stringify(s));
+}
+function pomoMinutes(d, count, s) {
+  s = s || pomoMinStore(); count = +count || 0;
+  const r = s.days[d], n = (r && +r.n) || 0, m = (r && +r.m) || 0;
+  const fb = +s.base || +pomoState().cfg.focus || POMO_DEFAULTS.focus;
+  if (!n) return count * fb;
+  return count >= n ? m + (count - n) * fb : m * count / n;
+}
 function phaseName(ph) { return ph === 'focus' ? 'Focus' : ph === 'long' ? 'Long break' : 'Short break'; }
 function phaseMin(cfg, ph) { return ph === 'focus' ? cfg.focus : ph === 'long' ? cfg.long : cfg.short; }
 
@@ -8667,7 +8700,7 @@ function pomoStart(ph) {
   const p = pomoState();
   const mins = phaseMin(p.cfg, ph);
   const endsAt = Date.now() + mins * 60000;
-  p.run = { phase: ph, endsAt, round: (p.run && ph !== 'focus') ? p.run.round : (p.run ? p.run.round : 1) };
+  p.run = { phase: ph, endsAt, round: (p.run && ph !== 'focus') ? p.run.round : (p.run ? p.run.round : 1), mins };   // mins: this phase's own length, for Stats
   DB.savePomo(p);
   if (ph === 'focus' && p.cfg.act) { const r = runningSeg(); if (!r || r.act !== p.cfg.act) startAct(p.cfg.act); }
   else if (p.cfg.act) { const r = runningSeg(); if (r && r.act === p.cfg.act) startAct(r.act, r.pid || ''); }   // stop timing on break
@@ -8686,13 +8719,14 @@ function pomoAdvance(silent, skipped) {
     if (d === todayStr()) p.done = { d, n: pomoDoneToday(p) + 1 };
     // keep a per-day history (p.done only remembers today) so Stats can chart focus sessions
     try { const ph = safeParse(localStorage.getItem('dp.pomohist'), {}); ph[d] = d === todayStr() ? p.done.n : (+ph[d] || 0) + 1; safeSet('dp.pomohist', JSON.stringify(ph)); } catch (_) {}
+    try { pomoMinAdd(d, +p.run.mins || +p.cfg.focus || POMO_DEFAULTS.focus); } catch (_) {}   // a run started before `mins`: the length now
   }
   if (wasFocus) {
     const next = (round >= p.cfg.rounds) ? 'long' : 'short';
     if (next === 'long') round = 1; else round = round + 1;
     p.run = { phase: next, endsAt: Date.now() + phaseMin(p.cfg, next) * 60000, round };
   } else {
-    p.run = { phase: 'focus', endsAt: Date.now() + p.cfg.focus * 60000, round };
+    p.run = { phase: 'focus', endsAt: Date.now() + p.cfg.focus * 60000, round, mins: p.cfg.focus };
   }
   DB.savePomo(p);
   /* The linked time block ends when the focus phase ended, not when the app next looked: closed
@@ -12504,6 +12538,7 @@ const BACKUP_KEYS = ['entries', 'tasks', 'notes', 'plans', 'projects', 'pjnames'
   'usageDisclosure', 'exactAsked',
   'meals', 'meallib', 'mealshop',   // Meals: the plan, your meals, the shopping list
   'letters',                        // v270: sealed letters to future you (their photos/voice ride the media section)
+  'pomomin',                        // focus minutes per day, from each session's own length (pomohist keeps the counts)
   /* Added v231, and the v231 note about it was WRONG. dp.settings — name, reminder time, sync
      URL — was never actually being lost: backupBlob() special-cased it as `{ settings:
      DB.settings() }` and importData had a matching `d.settings` branch, both there since the
@@ -22105,6 +22140,7 @@ document.addEventListener('click', (ev) => {
   } catch (_) {}
 })();
 cleanNotifiedFlags();
+try { pomoMinFreeze(); } catch (_) {}   // the length that focus sessions with none are counted at, fixed once
 applyTheme();
 renderNav();
 document.getElementById('nav').classList.add('ready');   // reveal the bar now that the correct tabs are rendered (no flash)
