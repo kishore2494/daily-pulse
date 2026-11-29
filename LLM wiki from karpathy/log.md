@@ -1,3 +1,11 @@
+## 2026-11-29 — v281 LIVE
+
+- Kishore said "deploy" at ~10:00. `tools/deploy.sh --tag` passed every check; tag `web-v281` on both remotes;
+  live URL serves v281 (app.js, sw.js, index agree); live smoke test at 360px: no console errors.
+- The overnight wait for the 02:20 usage reset never fired (zsh `[ a \> b ]` is an error), so the run
+  resumed at 09:50 with a third audit (Focus, goals, awards, widget, native bridge, onboarding, Customize, Lift,
+  Meals, Recordings, share cards). Its fixes will ship as v282.
+
 ## 2026-11-29 — overnight, part 2: Threads, Life chapters, My year card, second audit
 
 - **Threads** (tap a #tag in Stats ▸ Your topics → its page: days, since last, first/last, 12-month bars, mood /
