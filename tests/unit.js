@@ -1466,6 +1466,90 @@
     }
   }
 
+  // ---- v281 audit 4: Your year, Threads, Chapters, Rediscover, Year in pixels, the Log hero ----
+  {
+    const snaps = {}; ['dp.entries', 'dp.chapters', 'dp.listAt', 'dp.listDel', 'dp.yrSeen', 'dp.settings', 'dp.milestones', 'dp.celeb', 'dp.awards'].forEach(k => { snaps[k] = localStorage.getItem(k); });
+    const ldSnap = logDate, rangeSnap = dashRange, htSnap = histTab;
+    try {
+      const t = todayStr(), y0 = t.slice(0, 4), e = {};
+      for (let i = 1; i <= 40; i++) e[addDays(t, -i)] = { mood: i % 2 ? 6 : 7, sleepHours: 7, journal: i % 4 === 0 ? 'a slow morning, some #self-care and a #café visit' : 'ordinary day' };
+      e['2024-05-01'] = { mood: 6, journal: 'packed for the #trip' };
+      e['2024-06-01'] = { mood: 6, journal: 'home from the #trip' };
+      DB.saveEntries(e); localStorage.removeItem('dp.chapters');
+      // Back closes the sheet on top (the tag page over the year deck, a chapter), never the screen under it
+      show('dash');
+      yrOpen(y0); thOpen('#self-care');
+      const yd = document.getElementById('yrdeck'), ts = document.getElementById('thsheet'), dashOn = () => document.getElementById('s-dash').classList.contains('on');
+      handleBack();
+      ok('audit4 back: Back closes the tag page first, over the year deck', !ts.classList.contains('on') && yd.classList.contains('on') && dashOn());
+      handleBack();
+      ok('audit4 back: …then the year deck, and Stats stays', !yd.classList.contains('on') && dashOn());
+      chOpen(null, 'edit'); const cs = document.getElementById('chsheet');
+      handleBack();
+      ok('audit4 back: Back closes a chapter sheet, and Stats stays', !cs.classList.contains('on') && dashOn());
+      // a mention or Search from a tag page opened over the year deck lands on the day, not under the deck
+      yrOpen(y0); thOpen('#self-care');
+      ts.querySelector('[data-th-day]').click();
+      ok('audit4 th: a mention opened over the year deck shows the day, the deck closed', !yd.classList.contains('on') && !ts.classList.contains('on') && document.getElementById('s-history').classList.contains('on'));
+      show('dash'); chSave([{ id: 'a4c', name: 'Now', start: addDays(t, -9), end: addDays(t, 20) }]); chOpen('a4c', 'view'); thOpen('#self-care');
+      ts.querySelector('[data-th-search]').click();
+      ok('audit4 th: Search from a tag page opened over a chapter closes the chapter too', !cs.classList.contains('on') && document.getElementById('s-search').classList.contains('on'));
+      searchQ = ''; show('dash');
+      // one reading of a #tag: the counts on Your topics, Your year, a chapter and the day page all find their days on the tag page
+      const yr = yearReview(y0);
+      ok('audit4 tags: Your year keeps a tag whole (#self-care, #café — not #self, #caf)', yr.topTags.some(x => x.t === '#self-care') && yr.topTags.some(x => x.t === '#café') && !yr.topTags.some(x => x.t === '#self' || x.t === '#caf'), yr.topTags);
+      ok('audit4 tags: every Your year tag opens a page with the same number of days', yr.topTags.every(x => tagThread(x.t).n === x.n), yr.topTags.map(x => [x.t, x.n, tagThread(x.t).n]));
+      const cst = chStats({ id: 'x', name: 'x', start: addDays(t, -40), end: t });
+      ok('audit4 tags: a chapter\'s tags open pages with their days', cst.tags.length === 2 && cst.tags.every(x => tagThread(x.t).n === x.n), cst.tags);
+      ok('audit4 tags: the day page offers the whole tag', /data-th-open="#self-care"/.test(historyDayHTML(addDays(t, -4))) && /data-th-open="#café"/.test(historyDayHTML(addDays(t, -4))));
+      dashRange = 30; renderDash();
+      const chips = [...document.querySelectorAll('.tag-chip[data-searchtag]')].map(b => [b.dataset.searchtag, +b.querySelector('b').textContent]);
+      ok('audit4 tags: Your topics counts days per whole tag, and each chip\'s page finds at least those days', chips.length === 2 && chips.some(c => c[0] === '#self-care' && c[1] === 7) && chips.every(c => tagThread(c[0]).n >= c[1]), chips);
+      // the tag page dates its last mention when it was another year
+      thOpen('#trip');
+      ok('audit4 th: "last" carries its year when it is not this one', /last [^·]*2024/.test(ts.textContent.replace(/\s+/g, ' ')), ts.textContent.replace(/\s+/g, ' ').slice(0, 160));
+      thClose();
+      // a chapter that runs into the future: % of the days so far, not of days that have not happened
+      const fut = chStats({ id: 'a4c', name: 'Now', start: addDays(t, -9), end: addDays(t, 20) });
+      chOpen('a4c', 'view');
+      ok('audit4 ch: % of the chapter counts the days so far (9 of 10), not the 30 it will have', fut.logged === 9 && fut.span === 30 && /90%/.test(cs.textContent), [fut.logged, fut.span, cs.textContent.replace(/\s+/g, ' ').slice(0, 160)]);
+      chClose();
+      // Rediscover sees a photo added or removed without waiting for another save of the entries
+      const old = addDays(t, -30);
+      ok('audit4 rd: a two-word day is not in the pool', !rediscoverPool().includes(old));
+      _media.set('a4p', { id: 'a4p', day: old, ctx: 'log', kind: 'photo' });
+      ok('audit4 rd: a photo added to an older day counts at once', rediscoverPool().includes(old));
+      _media.delete('a4p');
+      ok('audit4 rd: …and a removed one stops counting at once', !rediscoverPool().includes(old));
+      const bare = addDays(t, -100);
+      _media.set('a4q', { id: 'a4q', day: bare, ctx: 'log', kind: 'photo' });
+      ok('audit4 rd: a day with only a photo (no entry) can be rediscovered', rediscoverPool().includes(bare));
+      _media.delete('a4q');
+      // On this day: a day with nothing on it (a habit tapped and untapped) is not a card
+      const g = DB.entries(); g[addDays(t, -7)] = { habits: { workout: false }, updatedAt: new Date().toISOString(), tasks: '' }; DB.saveEntries(g);
+      logDate = t;
+      ok('audit4 otd: a ghost day a week ago is not shown as "A week ago"', !/A week ago/.test(throwbackHTML()));
+      // Year in pixels: a year left behind (its moods gone in a restore) does not trap the card
+      ypYear = 2019;
+      ok('audit4 yp: a year with no moods any more falls back to this one', new RegExp(new Date().getFullYear() + ' in pixels').test(yearPixelsHTML()), yearPixelsHTML().slice(0, 200));
+      ypYear = null;
+      // the Log hero's streak follows the autosave (it was a keystroke behind, and stuck after the last one)
+      const h = {}; h[addDays(t, -1)] = { mood: 6, journal: 'y' }; h[addDays(t, -2)] = { mood: 6, journal: 'y' }; DB.saveEntries(h);
+      logDate = t; show('today');
+      const foot = () => (document.querySelector('#s-today .lh-foot') || {}).textContent || '';
+      const before = foot();
+      draft.mood = 7; autosaveDraft(); flushAutosave();
+      ok('audit4 hero: the streak in the Log hero moves when today is saved', /2-day streak/.test(before) && /3-day streak/.test(foot()), [before, foot()]);
+    } finally {
+      Object.keys(snaps).forEach(k => { if (snaps[k] == null) localStorage.removeItem(k); else localStorage.setItem(k, snaps[k]); });
+      ['yrdeck', 'thsheet', 'chsheet'].forEach(id => { const x = document.getElementById(id); if (x) x.remove(); });
+      _media.delete('a4p'); _media.delete('a4q'); ypYear = null; yrY = null; thTag = null; chId = null; searchQ = '';
+      const ms = document.getElementById('milestone'); if (ms) ms.classList.remove('on');
+      histDay = null; _dayFrom = null; histTab = htSnap;
+      logDate = ldSnap; dashRange = rangeSnap; try { loadDraft(); show('today'); } catch (er) {}
+    }
+  }
+
   // ---- v281: second audit (restore, money, ghost days) ----
   {
     const snaps = {}; ['dp.entries', 'dp.timelog', 'dp.timelogDel', 'dp.finaccts', 'dp.fintx', 'dp.listAt'].forEach(k => { snaps[k] = localStorage.getItem(k); });

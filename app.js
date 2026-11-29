@@ -2306,10 +2306,12 @@ function openToday() { loadDraft(); renderToday(); }
 const RD_MIN_AGE = 14, RD_MIN_WORDS = 8;
 let _rdMemo = null, _rdOffset = 0;
 function rediscoverPool() {
-  const e = DB.entriesRO(), today = todayStr();
-  if (_rdMemo && _rdMemo.e === e && _rdMemo.d === today) return _rdMemo.v;
-  const cut = addDays(today, -RD_MIN_AGE), v = [], photoDays = new Set();
+  const e = DB.entriesRO(), today = todayStr(), photoDays = new Set();
   _media.forEach(r => { if (r.ctx === 'log' && r.kind === 'photo') photoDays.add(r.day); });   // one pass, not one per day
+  // audit 4: photos are kept outside the entries, so their days are part of the key: a photo added or deleted counts at once
+  const pk = [...photoDays].sort().join();
+  if (_rdMemo && _rdMemo.e === e && _rdMemo.d === today && _rdMemo.pk === pk) return _rdMemo.v;
+  const cut = addDays(today, -RD_MIN_AGE), v = [];
   for (const d in e) {
     if (d > cut || !/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
     const en = e[d]; if (!en || en.sample) continue;
@@ -2317,8 +2319,9 @@ function rediscoverPool() {
     const words = yrOwnText(en.journal || en.wentWell || '').split(/\s+/).filter(Boolean).length;
     if (words >= RD_MIN_WORDS || photoDays.has(d)) v.push(d);
   }
+  photoDays.forEach(d => { if (!e[d] && d <= cut && /^\d{4}-\d{2}-\d{2}$/.test(d)) v.push(d); });   // a day with only a photo
   v.sort();
-  _rdMemo = { e, d: today, v };
+  _rdMemo = { e, d: today, pk, v };
   return v;
 }
 function rediscoverDay(skip) {
@@ -2339,7 +2342,7 @@ function throwbackHTML() {
     { d: addDays(logDate, -365), label: 'A year ago' },
   ];
   // A day with only a photo counts too: a picture from a year ago is the best "on this day".
-  const hits = marks.filter(m => e[m.d] || mediaDayCount(m.d).p || memsOn(m.d).length);
+  const hits = marks.filter(m => entryHasContent(e[m.d]) || mediaDayCount(m.d).p || memsOn(m.d).length);   // audit 4: a ghost day (a habit tapped and untapped) is not a card
   const rd = rediscoverDay(hits.map(m => m.d)), poolN = rediscoverPool().length;
   if (rd) hits.push({ d: rd, label: 'Rediscovered', rd: true });
   if (!hits.length) return '';
@@ -2389,6 +2392,15 @@ document.addEventListener('click', (ev) => {
 /* "#calm" is in the text as a tag of its own, not as the start of "#calmness" */
 function hasTag(text, tag) {
   return new RegExp('(^|[^\\p{L}\\p{N}_#-])' + tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}_-])', 'iu').test(String(text || ''));
+}
+/* The #tags in a text, read with hasTag's edges, so a tag counted on Your topics, Your year, a
+   chapter or a day page always finds its days on its Threads page (audit 4: "#self-care" was
+   counted as "#self" and "#café" as "#caf", and their pages found no day at all). Any script,
+   hyphens inside, lower case, each once. */
+function tagsIn(text) {
+  const out = new Set(), re = /(^|[^\p{L}\p{N}_#-])(#[\p{L}\p{N}_]+(?:-[\p{L}\p{N}_]+)*)(?![\p{L}\p{N}_-])/gu;
+  for (const m of String(text || '').matchAll(re)) out.add(m[2].toLowerCase());
+  return [...out];
 }
 /* ---------- Mood Meter (How We Feel / RULER's model) ----------
    Their insight: people can't name what they feel, so don't ask them to invent a word —
@@ -2754,6 +2766,7 @@ function ypNavHTML(y) {
 }
 function yearPixelsHTML(year) {
   const e = DB.entriesRO();
+  if (!year && ypYear && !ypYears().includes(ypYear)) ypYear = null;   // audit 4: its moods went (a restore, a wipe): back to this year, not a card with both arrows off
   const y = year || ypYear || new Date().getFullYear();
   const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   let logged = 0, sum = 0, rows = '';
@@ -6638,7 +6651,8 @@ function renderDash() {
 
   // ---- Top journal #tags in range ----
   const tagCount = {};
-  days.forEach(d => { const j = (e[d] && e[d].journal) || ''; (j.match(/#[\p{L}\d_]+/gu) || []).forEach(t => { tagCount[t] = (tagCount[t] || 0) + 1; }); });
+  // audit 4: days per whole tag (as Your year and the tag's Threads page count), not each mention
+  days.forEach(d => { const j = (e[d] && e[d].journal) || ''; tagsIn(j).forEach(t => { tagCount[t] = (tagCount[t] || 0) + 1; }); });
   const topTags = Object.entries(tagCount).sort((a, b) => b[1] - a[1]).slice(0, 8);
   const tagsCard = topTags.length ? `<div class="card">
       <h2>#️⃣ Your topics <span class="hint">from journal #tags · ${perLab}</span></h2>
@@ -7115,7 +7129,7 @@ function historyDayHTML(d) {
 
   // ---- hero: the date, how the day felt, and the way into editing it ----
   const allWords = Object.values(MM_QUAD).reduce((a, q) => a.concat(q.words.map(w => w.toLowerCase())), []);
-  const tags = extractTags(en && en.journal);
+  const tags = tagsIn(en && en.journal);   // audit 4: whole tags, as their Threads pages read them
   const words = tags.filter(t => allWords.includes(t.slice(1)));
   const meter = (lbl, v) => v == null ? '' : `<div class="hd-m"><span class="hd-ml">${lbl}</span><b>${v}</b><span class="hd-mbar"><i style="width:${Math.max(0, Math.min(10, v)) * 10}%"></i></span></div>`;
   const hero = `<div class="hd-hero" style="--hd-h:${hue}">
@@ -15294,7 +15308,7 @@ function yearReview(y) {
   logged.forEach(d => {
     const j = (e[d].journal || '').trim(); if (!j) return;
     written++; words += j.split(/\s+/).length;
-    extractTags(j).forEach(t => { tags[t] = (tags[t] || 0) + 1; });
+    tagsIn(j).forEach(t => { tags[t] = (tags[t] || 0) + 1; });
   });
   const topTags = Object.keys(tags).sort((a, b) => tags[b] - tags[a] || (a < b ? -1 : 1)).slice(0, 6).map(t => ({ t, n: tags[t] }));
   const ownLen = d => yrOwnText(e[d].journal).split(/\s+/).filter(Boolean).length;
@@ -15468,7 +15482,7 @@ function thRender() {
         ${big(r.n, r.n === 1 ? 'day' : 'days')}
         ${big(r.since == null ? '–' : r.since === 0 ? 'today' : r.since + 'd', 'since last')}
       </div>
-      ${r.first ? `<div class="hint mr-note">First ${escapeHtml(prettyDate(r.first))}${r.first.slice(0, 4) !== todayStr().slice(0, 4) ? ' ' + r.first.slice(0, 4) : ''} · last ${escapeHtml(prettyDate(r.last))}</div>` : ''}
+      ${r.first ? `<div class="hint mr-note">First ${escapeHtml(prettyDate(r.first))}${r.first.slice(0, 4) !== todayStr().slice(0, 4) ? ' ' + r.first.slice(0, 4) : ''} · last ${escapeHtml(prettyDate(r.last))}${r.last.slice(0, 4) !== todayStr().slice(0, 4) ? ' ' + r.last.slice(0, 4) : ''}</div>` : ''}
       <div class="yr-months th-months" role="img" aria-label="Days with ${escapeHtml(r.tag)} in each of the last 12 months">${r.months.map(m => `<div class="yr-m${m.n ? '' : ' none'}"><b>${m.n || ''}</b><i style="height:${m.n ? Math.max(8, Math.round(m.n / max * 100)) : 3}%;${m.n ? 'background:var(--accent)' : ''}"></i><span>${'JFMAMJJASOND'[m.m]}</span></div>`).join('')}</div>
     </div>
     <div class="card mr-card th-card">
@@ -15489,8 +15503,9 @@ document.addEventListener('click', ev => {
   if (t.id === 'th-close' || t.id === 'thsheet') { thClose(); return; }
   const to = t.closest('[data-th-open]'); if (to) { thOpen(to.dataset.thOpen); return; }
   const dd = t.closest('[data-th-day]');
-  if (dd) { const d = dd.dataset.thDay; thClose(); dayOpen(d); return; }
-  if (t.closest('[data-th-search]') && thTag) { searchQ = thTag; thClose(); navigateTo('search'); return; }
+  // leaving for a day or Search closes the year deck or chapter the tag page sat on, or it would cover where you went
+  if (dd) { const d = dd.dataset.thDay; thClose(); yrClose(); chClose(); dayOpen(d); return; }
+  if (t.closest('[data-th-search]') && thTag) { searchQ = thTag; thClose(); yrClose(); chClose(); navigateTo('search'); return; }
 });
 /* v281 Life chapters: name stretches of your life ("Final year", "Bangalore job") and see each one
    as a whole — days logged, mood and sleep against your overall average, top #tags and habits.
@@ -15509,10 +15524,12 @@ function chStats(c) {
   const mean = a => a.length ? a.reduce((x, z) => x + z, 0) / a.length : null;
   const avg = (list, k) => mean(list.map(d => num(d, k)).filter(v => v != null));
   const tags = {}; let words = 0;
-  ds.forEach(d => { const j = e[d].journal || ''; if (j.trim()) words += j.trim().split(/\s+/).length; extractTags(j).forEach(t => { tags[t] = (tags[t] || 0) + 1; }); });
+  ds.forEach(d => { const j = e[d].journal || ''; if (j.trim()) words += j.trim().split(/\s+/).length; tagsIn(j).forEach(t => { tags[t] = (tags[t] || 0) + 1; }); });
   const habits = habitCfg().filter(h => !h.hidden).map(h => ({ h, n: ds.filter(d => hVal(e[d], h.key) === H_DONE).length })).filter(x => x.n).sort((a, b) => b.n - a.n).slice(0, 3);
-  const span = Math.round((new Date(end + 'T12:00:00') - new Date(c.start + 'T12:00:00')) / 86400000) + 1;
-  return { days: ds, logged: ds.length, span: Math.max(1, span), words,
+  const nDays = to => Math.round((new Date(to + 'T12:00:00') - new Date(c.start + 'T12:00:00')) / 86400000) + 1;
+  const span = nDays(end), today = todayStr();
+  // audit 4: the share logged is of the days so far: a chapter that ends next year cannot have its later days logged yet
+  return { days: ds, logged: ds.length, span: Math.max(1, span), elapsed: Math.max(1, nDays(end < today ? end : today)), words,
     mood: avg(ds, 'mood'), moodAll: avg(all, 'mood'), sleep: avg(ds, 'sleepHours'), sleepAll: avg(all, 'sleepHours'),
     tags: Object.keys(tags).sort((a, b) => tags[b] - tags[a] || (a < b ? -1 : 1)).slice(0, 5).map(t => ({ t, n: tags[t] })), habits };
 }
@@ -15564,7 +15581,7 @@ function chRender() {
     <div class="ss-head"><span class="mr-title">${escapeHtml(c.name || 'Untitled')}</span><button type="button" class="ss-x" id="ch-close" aria-label="Close">✕</button></div>
     <div class="card mr-card th-card">
       <div class="hint">${escapeHtml(chRange(c))} · ${st.span} days</div>
-      <div class="mr-grid" style="margin-top:10px">${big(st.logged, st.logged === 1 ? 'day logged' : 'days logged')}${big(Math.round(st.logged / st.span * 100) + '%', 'of the chapter')}</div>
+      <div class="mr-grid" style="margin-top:10px">${big(st.logged, st.logged === 1 ? 'day logged' : 'days logged')}${big(Math.round(st.logged / st.elapsed * 100) + '%', st.elapsed < st.span ? 'of it so far' : 'of the chapter')}</div>
       ${vs('Mood', st.mood, st.moodAll, '')}${vs('Sleep', st.sleep, st.sleepAll, 'h')}
       ${st.tags.length ? `<div class="yr-tags">${st.tags.map(x => `<button type="button" data-th-open="${escapeHtml(x.t)}">${escapeHtml(x.t)} <em>${x.n}</em></button>`).join('')}</div>` : ''}
       ${st.habits.length ? `<div class="hint mr-note">Most done: ${st.habits.map(x => escapeHtml((x.h.emoji || '') + ' ' + x.h.label) + ' (' + x.n + 'd)').join(', ')}</div>` : ''}
@@ -21346,6 +21363,10 @@ function handleBack() {
   if (ssh && ssh.classList.contains('on')) { shareSheetClose(); return; }
   const svh = document.getElementById('savesheet');
   if (svh && svh.classList.contains('on')) { saveSheetClose(); return; }
+  // v281 sheets (same z-index as the share sheet): a tag page sits over the year deck or a chapter it was opened from
+  for (const [id, close] of [['thsheet', thClose], ['chsheet', chClose], ['yrdeck', yrClose]]) {
+    const x = document.getElementById(id); if (x && x.classList.contains('on')) { close(); return; }
+  }
   if (filmIsOpen()) { filmClose(); return; }   // the month film sits above the month deck
   const mrd = document.getElementById('mrdeck');
   if (mrd && mrd.classList.contains('on')) { mrClose(); return; }
@@ -21684,7 +21705,11 @@ document.addEventListener('click', (ev) => {
   if (c && document.getElementById('s-more').classList.contains('on')) navigateTo(c.dataset.screen);
 });
 
-function refreshStreak() { document.getElementById('streak-n').textContent = loggedStreak(); }
+function refreshStreak() {
+  document.getElementById('streak-n').textContent = loggedStreak();
+  // audit 4: the Log hero's streak and week line follow a save too (refreshTodayRing runs before the 700 ms autosave, so they lagged one edit, and the last edit never showed)
+  const foot = document.querySelector('#s-today .lh-foot'); if (foot) foot.innerHTML = logHeroFootHTML();
+}
 function emojiSplit(raw){ raw=(raw||'').trim(); const m=raw.match(/^(\p{Extended_Pictographic}[\u{fe0f}\u{200d}\p{Extended_Pictographic}]*)\s*(.*)$/u); return (m&&m[2])?{emoji:m[1],name:m[2]}:{emoji:'⭐',name:raw}; }
 function escapeHtml(s) { return (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 /* Clean line-icon set (Lucide-style) for app CHROME — nav, menu, headers, buttons.
