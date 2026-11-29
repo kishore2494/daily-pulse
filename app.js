@@ -203,6 +203,10 @@ function enableDrag(listEl, onReorder, opts) {
       const up = () => {
         handle.removeEventListener('pointermove', move);
         handle.removeEventListener('pointerup', up);
+        /* Redrawn under the finger (a sync pull re-renders the screen): the rows held here are the
+           old ones, and saving their order dropped every item the redraw brought, recorded as
+           deleted — so the delete synced back to the phone that had just added it. */
+        if (!listEl.isConnected) { row.classList.remove('dragging'); row.style.transform = ''; return; }
         const others = Array.from(listEl.querySelectorAll('[data-id]')).filter(r => r !== row);
         let target = others.length;
         for (let i = 0; i < others.length; i++) { const r = others[i].getBoundingClientRect(); if (dragBefore(r, lastX, lastY, grid ? listEl.clientWidth : 0)) { target = i; break; } }
@@ -3233,7 +3237,7 @@ function renderToday() {
   // Task counts are auto-derived from the Tasks list (read-only), never manual number inputs.
   const TASK_KEYS = ['tasksDone', 'tasksPlanned'];
   const coreNums = core.filter(f => f.type === 'num' && !TASK_KEYS.includes(f.key));
-  const tc = taskCounts(logDate);
+  const tc = taskCountsKept(logDate, DB.entry(logDate));
   draft.tasksDone = tc.done; draft.tasksPlanned = tc.planned;   // feed Stats/Polymath
   const numCell = f => {
     if (!f) return '<div></div>';
@@ -4008,6 +4012,16 @@ function taskCounts(d) {
   const planned = ts.filter(t => (t.created || todayStr()) <= d && (!t.done || (t.doneDate && t.doneDate >= d))).length;
   const done = ts.filter(t => t.done && t.doneDate === d).length;
   return { planned, done };
+}
+/* A past day keeps the counts it was saved with once the list has lost them: "Clear completed"
+   deletes done tasks, and re-deriving yesterday from today's list on its Log (History ▸ Edit ▸ Done)
+   rewrote its 2 done to 0, stamped as an edit, so the loss synced. A task can only be ticked for
+   today, so a past day's count only falls when tasks go; max() still picks up one ticked after the
+   day's last save. Today follows the list, where an untick must lower it. */
+function taskCountsKept(d, en) {
+  const tc = taskCounts(d);
+  if (!en || d >= todayStr()) return tc;
+  return { done: Math.max(tc.done, +en.tasksDone || 0), planned: Math.max(tc.planned, +en.tasksPlanned || 0) };
 }
 /* Keep today's Sheet row's task list fresh when tasks change. */
 async function syncTodayTasks() {
@@ -5298,9 +5312,14 @@ document.addEventListener('click', (ev) => {
     if (!sv || !ev2) { toast('Pick both times', true); return; }
     // wall-clock times on that date (d0 + minutes was an hour off on a daylight-saving day)
     const toMs = (ds, t) => new Date(ds + 'T' + t.slice(0, 5) + ':00').getTime();
-    const a = toMs(ttDate, sv); let b = toMs(ttDate, ev2);
+    let a = toMs(ttDate, sv), b = toMs(ttDate, ev2);
     if (sv === ev2) { toast('Start and end are the same', true); return; }
     if (b <= a) b = toMs(addDays(ttDate, 1), ev2);   // end earlier than start → it crosses midnight (e.g. 23:00 → 07:00 sleep)
+    /* Today, a block across midnight that has not started yet is last night's: 23:00 → 07:00 typed
+       in the morning used to be saved as TONIGHT, a block in the future. Anything else that starts
+       later than now has not happened, so it is not a block you forgot to track. */
+    if (ttDate === todayStr() && a > Date.now() && b > dayEndMs(ttDate)) { a = toMs(addDays(ttDate, -1), sv); b = toMs(ttDate, ev2); }
+    if (a > Date.now()) { toast('That time has not come yet — add a block once it has happened', true); return; }
     const log = DB.timelog(); const now = Date.now();
     let mid = 'ts' + now, mn = 0;
     while (log.some(x => x.id === mid)) mid = 'ts' + now + '-' + (++mn);
@@ -5326,7 +5345,10 @@ document.addEventListener('click', (ev) => {
   }
 });
 document.addEventListener('change', (ev) => {
-  if (ev.target.id === 'tt-date') { ttDate = ev.target.value; ttSelSeg = null; renderTime(); return; }
+  if (ev.target.id === 'tt-date') {
+    // Android's date dialog has a Clear button: '' rendered "Invalid Date" and an empty day; keep the day shown instead
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ev.target.value) || ev.target.value > todayStr()) { ev.target.value = ttDate; return; }
+    ttDate = ev.target.value; ttSelSeg = null; renderTime(); return; }
   const te = ev.target.closest('[data-segt]');
   if (te && ttSelSeg) {
     const log = DB.timelog(); const seg = log.find(s => s.id === ttSelSeg); if (!seg || !ev.target.value) return;
@@ -5558,7 +5580,7 @@ function barChart(values, color, opts) {
 /* ---------- Pattern-mining helpers (pure, unit-tested) ---------- */
 function dpMedian(a) { if (!a || !a.length) return null; const s = [...a].sort((x, y) => x - y); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
 function dpStd(a) { if (!a || a.length < 2) return null; const m = a.reduce((x, y) => x + y, 0) / a.length; return Math.sqrt(a.reduce((s, v) => s + (v - m) * (v - m), 0) / (a.length - 1)); }
-function dpSlope(ys) { const n = ys.length; if (n < 5) return null; const xm = (n - 1) / 2; const ym = ys.reduce((a, b) => a + b, 0) / n; let num = 0, den = 0; ys.forEach((y, i) => { num += (i - xm) * (y - ym); den += (i - xm) * (i - xm); }); return den ? num / den : null; }
+function dpSlope(ys, xs) { const n = ys.length; if (n < 5) return null; const X = i => xs ? xs[i] : i; const xm = xs ? xs.reduce((a, b) => a + b, 0) / n : (n - 1) / 2; const ym = ys.reduce((a, b) => a + b, 0) / n; let num = 0, den = 0; ys.forEach((y, i) => { num += (X(i) - xm) * (y - ym); den += (X(i) - xm) * (X(i) - xm); }); return den ? num / den : null; }   // xs: positions (days); default 0,1,2…
 
 /* ---------- "Your patterns" — real insights mined from the raw data.
    Every pattern has an honest minimum-sample guard; nothing is claimed
@@ -5592,6 +5614,7 @@ function computePatterns() {
   const nextDay = [];
   HABITS.forEach(h => { const after = [], other = [];
     dates.forEach(d => {
+      if (!e[d].habits) return;   // as the same-day lift: a day with no checklist says nothing about the habit
       const v = hVal(e[d], h.key, d, e); if (v === H_SKIP) return;
       const m = num(addDays(d, 1), 'mood'); if (m == null) return;   // tomorrow's mood
       (v === H_DONE ? after : other).push(m);
@@ -5621,8 +5644,11 @@ function computePatterns() {
       sub: `Across ${L.n} days, your mood runs <b>${L.lift > 0 ? '+' : '−'}${Math.abs(L.lift).toFixed(1)}</b> on ${escapeHtml(L.h.label)} days. ${L.lift > 0 ? 'Protect this habit.' : 'That can mean the habit lands on harder days, not that it causes them.'}` }); }
 
   // 3 — mood momentum (least-squares trend over the last 14 logged days)
-  const seq = dates.slice(-14).map(d => num(d, 'mood')).filter(v => v != null);
-  const sl = dpSlope(seq);
+  /* Per real DAY, not per entry: the last 14 logged days of someone who logs twice a week span
+     seven weeks, and treating them as consecutive made the "/week" figure 3.5 times too big. */
+  const mdays = dates.filter(d => d <= todayStr() && num(d, 'mood') != null).slice(-14);
+  const seq = mdays.map(d => num(d, 'mood'));
+  const sl = dpSlope(seq, mdays.map(d => Math.round((new Date(d + 'T12:00:00') - new Date(mdays[0] + 'T12:00:00')) / 864e5)));
   if (sl != null && Math.abs(sl * 7) >= 0.3) out.push({ ico: 'trending', w: 4,
     head: `Mood trending ${sl > 0 ? 'up' : 'down'} ${Math.abs(sl * 7).toFixed(1)}/week`,
     sub: sl > 0 ? 'Whatever you changed recently — it\'s working. Keep the streak.' : 'Sliding for about two weeks — check your sleep window and screen time.' });
@@ -5759,13 +5785,13 @@ function computePatterns() {
   // 7 — your logging blind spot (weekday you most often miss, last 28 days)
   if (dates.length >= 7) {
     const missByWd = Array(7).fill(0), possByWd = Array(7).fill(0);
-    for (let i = 1; i <= 28; i++) { const d = addDays(todayStr(), -i); const wd = new Date(d + 'T00:00:00').getDay(); possByWd[wd]++; if (!e[d]) missByWd[wd]++; }
+    for (let i = 1; i <= 28; i++) { const d = addDays(todayStr(), -i); const wd = new Date(d + 'T00:00:00').getDay(); possByWd[wd]++; if (!entryHasContent(e[d])) missByWd[wd]++; }   // a ghost day is a missed one
     let worst = -1, rate = 0;
     for (let w = 0; w < 7; w++) { const r = possByWd[w] ? missByWd[w] / possByWd[w] : 0; if (missByWd[w] >= 3 && r > rate) { rate = r; worst = w; } }
     const totMiss = missByWd.reduce((a, b) => a + b, 0);
     if (worst >= 0 && rate >= 0.6 && totMiss < 25) { const names = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
       out.push({ ico: 'calendar', w: 2, head: `${names[worst]} are your blind spot`,
-        sub: `You missed logging ${missByWd[worst]} of the last ${possByWd[worst]} ${names[worst]} — a weekend reminder could protect the streak.` }); } }
+        sub: `You missed logging ${missByWd[worst]} of the last ${possByWd[worst]} ${names[worst]} — a reminder on that day could protect the streak.` }); } }
 
   // 8 — sleep regularity score
   const sh = dates.map(d => num(d, 'sleepHours')).filter(v => v != null);
@@ -5834,14 +5860,16 @@ function corrRowsHTML(items) {
 }
 /* Polymath Index — one 0-100 score/day from 5 pillars. Missing metrics are skipped,
    so even a light day scores fairly (only what you logged counts). */
-function polymath(e) {
-  if (!e) return null;
+function polymath(e, day) {
+  /* A ghost day (a habit tapped and untapped) scored 0 — an all-missed Discipline — and pulled the
+     30-day average down. `day`, when known, lets a scheduled rest day count as skipped. */
+  if (!e || !entryHasContent(e)) return null;
   const num = v => (v != null && v !== '' && !isNaN(+v)) ? +v : null;
   const cl = v => Math.max(0, Math.min(100, v));
   const s10 = v => { v = num(v); return v == null ? null : cl(v / 10 * 100); };          // higher = better
   const s10i = v => { v = num(v); return v == null ? null : cl((10 - v) / 9 * 100); };    // lower = better
   const tgt = (v, t) => { v = num(v); return v == null ? null : cl(v / t * 100); };
-  const hb = k => { const v = hVal(e, k); return v === H_SKIP ? null : (e.habits && k in e.habits ? (v === H_DONE ? 100 : 0) : null); };
+  const hb = k => { const v = hVal(e, k, day); return v === H_SKIP ? null : (e.habits && k in e.habits ? (v === H_DONE ? 100 : 0) : null); };
   const mean = arr => { const a = arr.filter(x => x != null); return a.length ? a.reduce((x, y) => x + y, 0) / a.length : null; };
 
   const body = mean([tgt(e.sleepHours, 8), s10(e.sleepQuality), s10(e.energy), tgt(e.water, 8), hb('workout'), hb('faceWorkout'), hb('healthyFood')]);
@@ -5853,8 +5881,8 @@ function polymath(e) {
   const learning = mean([hb('reading'), hb('english'), hb('consumed'), hb('projectAI'), hb('projectSpace'), s10(e.retention), topicsN, tgt(e.codeLines, 100)]);
   let discipline = null;
   if (e.habits && HABITS.length) {
-    const counted = HABITS.filter(h => hVal(e, h.key) !== H_SKIP);   // a skipped habit is neither
-    if (counted.length) discipline = cl(counted.filter(h => hVal(e, h.key) === H_DONE).length / counted.length * 100);
+    const counted = HABITS.filter(h => hVal(e, h.key, day) !== H_SKIP);   // a skipped habit (or a rest day) is neither
+    if (counted.length) discipline = cl(counted.filter(h => hVal(e, h.key, day) === H_DONE).length / counted.length * 100);
   }
 
   const total = mean([body, mind, work, learning, discipline]);
@@ -5865,9 +5893,9 @@ function coachReview() {
   const e = DB.entries();
   const win = start => { const a = []; for (let i = start; i < start + 7; i++) a.push(addDays(todayStr(), -i)); return a; };
   const thisW = win(0), lastW = win(7);
-  const logged = thisW.filter(d => e[d]).length;
+  const logged = thisW.filter(d => entryHasContent(e[d])).length;   // a ghost day (habit tapped and untapped) is not logged
   if (!logged) return null;
-  const pmAvg = ds => { const v = ds.map(d => e[d] ? polymath(e[d]) : null).filter(Boolean).map(p => p.total); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
+  const pmAvg = ds => { const v = ds.map(d => e[d] ? polymath(e[d], d) : null).filter(Boolean).map(p => p.total); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
   const avgOf = (ds, k) => { const v = ds.map(d => e[d] && e[d][k] != null && e[d][k] !== '' ? +e[d][k] : null).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
   const lines = [];
   const pmT = pmAvg(thisW), pmL = pmAvg(lastW);
@@ -5877,7 +5905,7 @@ function coachReview() {
   if (pmT != null && pmL != null) { const d = pmT - pmL; head += ` <span style="color:${d>=0?'var(--good-ink)':'var(--bad-ink)'}">${d>=0?'▲ +':'▼ '}${d}</span> vs last week`; }
   lines.push({ t: head, k: 'head' });
   lines.push({ t: `Logged <b>${logged}/7</b> days · 🔥 ${loggedStreak()}-day streak`, k: 'ok' });
-  let best = null; thisW.forEach(d => { const p = e[d] ? polymath(e[d]) : null; if (p && (!best || p.total > best.s)) best = { d, s: p.total }; });
+  let best = null; thisW.forEach(d => { const p = e[d] ? polymath(e[d], d) : null; if (p && (!best || p.total > best.s)) best = { d, s: p.total }; });
   if (best) lines.push({ t: `Best day: <b>${prettyDate(best.d)}</b> (${best.s}/100)`, k: 'ok' });
   const sl = avgOf(thisW, 'sleepHours');
   if (sl != null) lines.push({ t: `😴 Sleep averaged <b>${sl.toFixed(1)}h</b>${sl < 7 ? ' — aim for 7h+' : ' — solid'}`, k: sl < 7 ? 'warn' : 'ok' });
@@ -6583,15 +6611,15 @@ function renderDash() {
   // ---- Polymath Index ----
   // The chart follows the card's own 30 days, not the Range picker: the score, the pillars and
   // the header all said "last 30 days" while the bars under them quietly showed the picker's 7.
-  const pmSeries = last30.map(d => { const p = e[d] ? polymath(e[d]) : null; return { x: d, y: p ? p.total : null }; });
-  const pm30 = last30.map(d => e[d] ? polymath(e[d]) : null).filter(Boolean);
+  const pmSeries = last30.map(d => { const p = e[d] ? polymath(e[d], d) : null; return { x: d, y: p ? p.total : null }; });
+  const pm30 = last30.map(d => e[d] ? polymath(e[d], d) : null).filter(Boolean);
   // null, not 0. A brand-new user opening Stats was shown a hard "0/100" hero, which reads
   // as "you scored zero" rather than "nothing logged yet" — the worst possible first
   // impression, and untrue.
   const pmAvg = pm30.length ? Math.round(pm30.reduce((a, p) => a + p.total, 0) / pm30.length) : null;
   const pillarAvg = key => { const v = pm30.map(p => p[key]).filter(x => x != null); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : 0; };
-  const latestDate = allDates.slice().sort().slice(-1)[0];
-  const latestPm = latestDate && polymath(e[latestDate]) ? polymath(e[latestDate]).total : '–';
+  const latestDate = contentDates(e).slice(-1)[0];   // the latest LOGGED day, not a ghost
+  const latestPm = latestDate && polymath(e[latestDate], latestDate) ? polymath(e[latestDate], latestDate).total : '–';
   const PILLARS = [
     { k: 'body', l: '💪 Body', c: '#34d399' }, { k: 'mind', l: '🧠 Mind', c: '#6d8cff' },
     { k: 'work', l: '💼 Work', c: '#fbbf24' }, { k: 'learning', l: '📚 Learning', c: '#a78bfa' },
@@ -6620,7 +6648,8 @@ function renderDash() {
   if (pNow && pNow.done && pNow.done.d && pNow.done.n) pomoHist[pNow.done.d] = Math.max(pomoHist[pNow.done.d] || 0, pNow.done.n);   // merge pre-history today count
   const pomoSeries = days.map(d => ({ x: d, y: pomoHist[d] || null }));
   const pomoTotal = days.reduce((s, d) => s + (pomoHist[d] || 0), 0);
-  const focusMin = (pNow && pNow.cfg && pNow.cfg.focus) ? pomoTotal * pNow.cfg.focus : null;
+  const pmS = pomoMinStore();   // each session's own length, not today's setting times every past one
+  const focusMin = days.reduce((s, d) => s + (pomoHist[d] ? pomoMinutes(d, pomoHist[d], pmS) : 0), 0) || null;
   const wcOf = d => { const en = e[d]; if (!en) return null;
     const t = ['journal', 'wentWell', 'improve', 'weekWins', 'weekFocus'].map(k => en[k] || '').join(' ').trim();
     return t ? t.split(/\s+/).filter(Boolean).length : null; };
@@ -6677,7 +6706,7 @@ function renderDash() {
         return out; };
       const pmSparkOf = n => { const out = [];
         for (let i = n - 1; i >= 0; i--) { const d = addDays(todayStr(), -i);
-          const pm = e[d] ? polymath(e[d]) : null; out.push(pm ? pm.total : null); }
+          const pm = e[d] ? polymath(e[d], d) : null; out.push(pm ? pm.total : null); }
         return out; };
       /* Delta = this 7 days vs the 7 before, so the number has a period attached. */
       const meanOf = a => { const v = (a || []).filter(x => x != null); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
@@ -7051,7 +7080,7 @@ function renderHistory() {
   if (histDay) { renderHistoryDay(histDay); return; }
   document.getElementById('screen-title').textContent = 'History';
   const e = DB.entries();
-  const dates = Object.keys(e).sort().reverse();
+  const dates = histDays(e).reverse();
   const tabs = mediaSupported() ? `<div class="seg-row hist-tabs">
     <button class="seg-btn ${histTab === 'days' ? 'on' : ''}" data-hist-tab="days">Days</button>
     <button class="seg-btn ${histTab === 'photos' ? 'on' : ''}" data-hist-tab="photos">Photos</button></div>` : '';
@@ -7109,8 +7138,13 @@ function fmtHours(h) {
   const t = Math.round(h * 60), hh = Math.floor(t / 60), mm = t % 60;
   return hh ? hh + 'h' + (mm ? ' ' + mm + 'm' : '') : mm + 'm';
 }
-/* The days History lists, oldest first — the ‹ › arrows step through these. */
-function histDays() { return Object.keys(DB.entries()).sort(); }
+/* The days History lists, oldest first — the ‹ › arrows step through these. A ghost day (a habit
+   tapped and untapped leaves an entry with nothing in it) is not one, unless it holds a photo or
+   a voice note: it used to show as an empty "—" row and count in "N entries". */
+function histDays(ents) {
+  const e = ents || DB.entriesRO();
+  return Object.keys(e).filter(d => entryHasContent(e[d]) || (c => c.p + c.v > 0)(mediaDayCount(d))).sort();
+}
 function histNeighbours(d) {
   const all = histDays();
   let older = null, newer = null;
@@ -7147,9 +7181,9 @@ function historyDayHTML(d) {
   const tile = (ico, val, lbl, sub) => tiles.push(`<div class="hd-tile"><span class="hd-ti">${icon(ico, 17)}</span><b>${val}</b><span class="hd-tl2">${lbl}</span>${sub ? `<span class="hd-ts">${sub}</span>` : ''}</div>`);
   if (en && +en.sleepHours > 0) tile('moon', fmtHours(en.sleepHours), 'sleep', en.bedTime && en.wakeTime ? escapeHtml(en.bedTime + '–' + en.wakeTime) : '');
   if (en && +en.deepWorkHours > 0) tile('target', fmtHours(en.deepWorkHours), 'deep work');
-  const tc = taskCounts(d);
+  const tc = taskCountsKept(d, en);
   if (tc.done) tile('check', tc.done + (tc.planned ? '/' + tc.planned : ''), 'tasks done');
-  const hb = HABITS.map(h => ({ h, st: hVal(en, h.key) }));
+  const hb = HABITS.map(h => ({ h, st: hVal(en, h.key, d) }));   // with the day: a scheduled rest day reads skipped, as in the History list
   const hDone = hb.filter(x => x.st === H_DONE).length;
   if (en && HABITS.length) tile('star', hDone + '/' + HABITS.length, 'checklist');
   const hl = healthFor(d) || {};
@@ -7398,6 +7432,14 @@ function blockRow(b, ph) {
     <button class="del" data-blkdel="${b.id}">×</button>
   </div>`;
 }
+/* The day an article was last edited, on this phone's calendar. `updated` is an ISO time in UTC, and
+   its first ten characters were the UTC date: an edit at 1 am in India listed as the day before, one
+   in the evening in California as the day after. */
+function docDay(d) {
+  const u = String(d.updated || '');
+  if (/^\d{4}-\d{2}-\d{2}T/.test(u) && !isNaN(Date.parse(u))) return todayStr(new Date(u));
+  return (u || String(d.created || '')).slice(0, 10);
+}
 function autoSizeBlocks() {
   autoSizeAll(document.querySelectorAll('#blk-list .blk'));
 }
@@ -7412,7 +7454,7 @@ function renderWrite() {
       const donePart = (d.blocks || []).filter(b => b.t === 'c');
       return `<div class="doc-item" data-opendoc="${d.id}">
         <div class="doc-title">${escapeHtml(d.title || 'Untitled')}</div>
-        <div class="doc-meta">${(d.updated || d.created || '').slice(0, 10)}${donePart.length ? ` · ☑ ${donePart.filter(b => b.done).length}/${donePart.length}` : ''} · ${(d.blocks || []).length} block${(d.blocks || []).length === 1 ? '' : 's'}</div>
+        <div class="doc-meta">${docDay(d)}${donePart.length ? ` · ☑ ${donePart.filter(b => b.done).length}/${donePart.length}` : ''} · ${(d.blocks || []).length} block${(d.blocks || []).length === 1 ? '' : 's'}</div>
         ${txt ? `<div class="doc-snip">${escapeHtml(txt.slice(0, 90))}${txt.length > 90 ? '…' : ''}</div>` : ''}
       </div>`; }).join('');
     document.getElementById('s-write').innerHTML = `
@@ -8661,6 +8703,38 @@ let focusMode = 'pomo';   // 'pomo' | 'timebox'
 const POMO_NOTIF_ID = 750;
 
 function pomoDoneToday(p) { return (p.done && p.done.d === todayStr()) ? p.done.n : 0; }
+/* Focus minutes from each session's own length. Stats used to multiply every past session by the
+   CURRENT focus length, so 25 → 50 doubled all of history. dp.pomohist stays the count per day
+   (older versions read it unchanged); dp.pomomin = { base, days: { d: { n, m } } } adds, per day,
+   the n sessions finished on this phone with their length known and m their minutes. A session
+   with no length (from before this store, or counted by the other phone) uses `base`: the length
+   in force when this version first started on a phone that had such sessions. That is the number
+   the old Stats showed for them, so nothing moves on upgrade and later changes no longer rewrite
+   them; it is exact for everyone who never changed the length. No base needed yet: the current
+   length, else 25. */
+function pomoMinStore() {
+  const s = safeParse(localStorage.getItem('dp.pomomin'), null);
+  return (s && typeof s === 'object' && s.days && typeof s.days === 'object' && !Array.isArray(s.days)) ? s : { base: null, days: {} };
+}
+function pomoMinAdd(d, mins) {
+  const s = pomoMinStore(), r = s.days[d] || {};
+  s.days[d] = { n: (+r.n || 0) + 1, m: (+r.m || 0) + (+mins || 0) };
+  safeSet('dp.pomomin', JSON.stringify(s));
+}
+function pomoMinFreeze() {   // at start-up, once there are sessions with no length
+  const s = pomoMinStore(); if (+s.base) return;
+  const ph = safeParse(localStorage.getItem('dp.pomohist'), {});
+  if (!Object.keys(ph).some(d => (+ph[d] || 0) > ((s.days[d] && +s.days[d].n) || 0))) return;
+  s.base = +pomoState().cfg.focus || POMO_DEFAULTS.focus;
+  safeSet('dp.pomomin', JSON.stringify(s));
+}
+function pomoMinutes(d, count, s) {
+  s = s || pomoMinStore(); count = +count || 0;
+  const r = s.days[d], n = (r && +r.n) || 0, m = (r && +r.m) || 0;
+  const fb = +s.base || +pomoState().cfg.focus || POMO_DEFAULTS.focus;
+  if (!n) return count * fb;
+  return count >= n ? m + (count - n) * fb : m * count / n;
+}
 function phaseName(ph) { return ph === 'focus' ? 'Focus' : ph === 'long' ? 'Long break' : 'Short break'; }
 function phaseMin(cfg, ph) { return ph === 'focus' ? cfg.focus : ph === 'long' ? cfg.long : cfg.short; }
 
@@ -8681,7 +8755,7 @@ function pomoStart(ph) {
   const p = pomoState();
   const mins = phaseMin(p.cfg, ph);
   const endsAt = Date.now() + mins * 60000;
-  p.run = { phase: ph, endsAt, round: (p.run && ph !== 'focus') ? p.run.round : (p.run ? p.run.round : 1) };
+  p.run = { phase: ph, endsAt, round: (p.run && ph !== 'focus') ? p.run.round : (p.run ? p.run.round : 1), mins };   // mins: this phase's own length, for Stats
   DB.savePomo(p);
   if (ph === 'focus' && p.cfg.act) { const r = runningSeg(); if (!r || r.act !== p.cfg.act) startAct(p.cfg.act); }
   else if (p.cfg.act) { const r = runningSeg(); if (r && r.act === p.cfg.act) startAct(r.act, r.pid || ''); }   // stop timing on break
@@ -8700,13 +8774,14 @@ function pomoAdvance(silent, skipped) {
     if (d === todayStr()) p.done = { d, n: pomoDoneToday(p) + 1 };
     // keep a per-day history (p.done only remembers today) so Stats can chart focus sessions
     try { const ph = safeParse(localStorage.getItem('dp.pomohist'), {}); ph[d] = d === todayStr() ? p.done.n : (+ph[d] || 0) + 1; safeSet('dp.pomohist', JSON.stringify(ph)); } catch (_) {}
+    try { pomoMinAdd(d, +p.run.mins || +p.cfg.focus || POMO_DEFAULTS.focus); } catch (_) {}   // a run started before `mins`: the length now
   }
   if (wasFocus) {
     const next = (round >= p.cfg.rounds) ? 'long' : 'short';
     if (next === 'long') round = 1; else round = round + 1;
     p.run = { phase: next, endsAt: Date.now() + phaseMin(p.cfg, next) * 60000, round };
   } else {
-    p.run = { phase: 'focus', endsAt: Date.now() + p.cfg.focus * 60000, round };
+    p.run = { phase: 'focus', endsAt: Date.now() + p.cfg.focus * 60000, round, mins: p.cfg.focus };
   }
   DB.savePomo(p);
   /* The linked time block ends when the focus phase ended, not when the app next looked: closed
@@ -9748,9 +9823,9 @@ function renderCal() {
       <span class="ev-time">${x.time || '—'}</span>
       <div class="txt">${escapeHtml(x.label)} ${x.alarm ? '⏰' : ''}</div>
       <button class="del" data-ev-del="${x.id}">×</button></div></div>`).join('');
-  const pills = en ? `<div class="hist-moods" style="margin:8px 0">
+  const pills = entryHasContent(en) ? `<div class="hist-moods" style="margin:8px 0;clear:both;justify-content:flex-start">
       <span class="pill">${moodFace(en.mood) || '😶'} ${en.mood || '–'}</span><span class="pill">⚡ ${en.energy || '–'}</span>
-      <span class="pill">✅ ${hc}/${HABITS.length}</span>${en.sleepHours ? `<span class="pill">😴 ${en.sleepHours}h</span>` : ''}</div>
+      <span class="pill">✅ ${hc}/${HABITS.length}</span>${+en.sleepHours > 0 ? `<span class="pill">😴 ${fmtHours(en.sleepHours)}</span>` : ''}</div>
       ${en.timeSummary ? `<div class="hint" style="margin-bottom:6px">⏱ ${escapeHtml(en.timeSummary)}</div>` : ''}
       ${en.journal ? `<div class="hint" style="margin-bottom:6px">📓 ${escapeHtml(en.journal.slice(0, 80))}${en.journal.length > 80 ? '…' : ''}</div>` : ''}`
     : `<div class="hint" style="margin:8px 0">${calSel > today ? 'Future day — plan something below 👇' : 'Nothing logged this day.'}</div>`;
@@ -10480,7 +10555,7 @@ async function generatePdfReport() {
   const name = (DB.settings().name || '').trim();
   doc.text((name ? name + ' · ' : '') + prettyDate(todayStr()) + ' · ' + dates.length + ' days logged', M, y); y += 26;
   const last30 = []; for (let i = 29; i >= 0; i--) last30.push(addDays(todayStr(), -i));
-  const pm30 = last30.map(d => e[d] ? polymath(e[d]) : null).filter(Boolean);
+  const pm30 = last30.map(d => e[d] ? polymath(e[d], d) : null).filter(Boolean);
   const pmAvg = pm30.length ? Math.round(pm30.reduce((a, p) => a + p.total, 0) / pm30.length) : null;
   heading('Overview');
   if (pmAvg != null) row('Polymath Index (30-day avg)', pmAvg + ' / 100');
@@ -10514,7 +10589,7 @@ function downloadReport() {
   const last30 = []; for (let i = 29; i >= 0; i--) last30.push(addDays(todayStr(), -i));
 
   // Polymath 30-day
-  const pm30 = last30.map(d => e[d] ? polymath(e[d]) : null).filter(Boolean);
+  const pm30 = last30.map(d => e[d] ? polymath(e[d], d) : null).filter(Boolean);
   const pmAvg = pm30.length ? Math.round(pm30.reduce((a, p) => a + p.total, 0) / pm30.length) : null;
 
   // Habit consistency (last 30d)
@@ -12518,6 +12593,7 @@ const BACKUP_KEYS = ['entries', 'tasks', 'notes', 'plans', 'projects', 'pjnames'
   'usageDisclosure', 'exactAsked',
   'meals', 'meallib', 'mealshop',   // Meals: the plan, your meals, the shopping list
   'letters',                        // v270: sealed letters to future you (their photos/voice ride the media section)
+  'pomomin',                        // focus minutes per day, from each session's own length (pomohist keeps the counts)
   /* Added v231, and the v231 note about it was WRONG. dp.settings — name, reminder time, sync
      URL — was never actually being lost: backupBlob() special-cased it as `{ settings:
      DB.settings() }` and importData had a matching `d.settings` branch, both there since the
@@ -22140,6 +22216,7 @@ document.addEventListener('click', (ev) => {
   } catch (_) {}
 })();
 cleanNotifiedFlags();
+try { pomoMinFreeze(); } catch (_) {}   // the length that focus sessions with none are counted at, fixed once
 applyTheme();
 renderNav();
 document.getElementById('nav').classList.add('ready');   // reveal the bar now that the correct tabs are rendered (no flash)
