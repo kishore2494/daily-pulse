@@ -13330,14 +13330,22 @@ async function syncHealth(opts) {
     const perDay = !!(hc.day && hc.screenTimeForDay);
     const store = healthStore(); const key = todayStr();
     const days = perDay ? [addDays(key, -2), addDays(key, -1), key] : [key];
+    /* audit 4: a reading that cannot be true is no reading. The native screen-time count pairs
+       open/close per activity, so two open at once (split screen, picture-in-picture) can add up past
+       24 h; a plugin bug can hand back a string or a negative. Stored as they came, they showed as
+       "26h40m screen time" and filled a 33-hour night into the Log's sleep. */
+    const sane = (v, lo, hi) => { const n = typeof v === 'number' ? v : NaN; return n >= lo && n <= hi ? n : null; };
+    const DAY_MIN = 1440;
     for (const d of days) {
-      const t = perDay ? await hc.day({ date: d }) : await hc.today();
-      if (!t) continue;
+      const t0 = perDay ? await hc.day({ date: d }) : await hc.today();
+      if (!t0) continue;
+      const t = { steps: sane(t0.steps, 0, 200000), distanceMeters: sane(t0.distanceMeters, 0, 500000), caloriesKcal: sane(t0.caloriesKcal, 0, 20000),
+        sleepMinutes: sane(t0.sleepMinutes, 0, DAY_MIN), exerciseMinutes: sane(t0.exerciseMinutes, 0, DAY_MIN), heartRateAvg: sane(t0.heartRateAvg, 20, 250) };
       let scr = null, idle = null;
       if (at.screentime || at.sleep) {
         try {
           const r = perDay ? await hc.screenTimeForDay({ date: d }) : (hc.screenTimeToday ? await hc.screenTimeToday() : null);
-          if (r) { scr = r.screenTimeMinutes != null ? r.screenTimeMinutes : null; idle = r.idleSleepMinutes != null ? r.idleSleepMinutes : null; }
+          if (r) { scr = sane(r.screenTimeMinutes, 0, DAY_MIN); idle = sane(r.idleSleepMinutes, 0, DAY_MIN); }
         } catch (_) {}
       }
       const steps = at.steps ? (t.steps ?? null) : null;

@@ -1488,6 +1488,40 @@
       ks.forEach(k => { if (sn[k] != null) localStorage.setItem(k, sn[k]); else localStorage.removeItem(k); });
     }
   }
+  /* ---------- audit 4: Health Connect / screen time readings that cannot be true ----------
+     The native screen-time count pairs open/close per activity, so two activities open at once (split
+     screen, a picture-in-picture player) can add up past 24 h; a plugin bug can hand back a string or
+     a negative. They were stored as they came: "26h40m screen time" on the Log and in Stats, and a
+     33-hour night filled into the Log's sleep. */
+  {
+    const capSnapH = window.Capacitor, logSnapH = logDate;
+    const ks = ['dp.entries', 'dp.health', 'dp.settings'];
+    const sn = ks.map(k => [k, localStorage.getItem(k)]);
+    const LN = { checkPermissions: () => Promise.resolve({ display: 'denied' }), cancel: () => Promise.resolve(), schedule: () => Promise.resolve() };
+    const HC = {
+      day: ({ date }) => Promise.resolve(date === T ? { steps: -40, distanceMeters: 'lots', caloriesKcal: 2100.6, sleepMinutes: 2000, exerciseMinutes: 35, heartRateAvg: 0 } : { steps: 5000, sleepMinutes: 420 }),
+      screenTimeForDay: ({ date }) => Promise.resolve(date === T ? { screenTimeMinutes: 1600, idleSleepMinutes: 9999 } : { screenTimeMinutes: 200 }),
+    };
+    try {
+      window.Capacitor = { Plugins: { LocalNotifications: LN, HealthConnect: HC } };
+      const st = DB.settings(); st.autoTrack = Object.assign({}, AUTOTRACK_DEF); DB.saveSettings(st);
+      localStorage.setItem('dp.health', '{}');
+      localStorage.setItem('dp.entries', JSON.stringify({ [T]: { mood: 6, habits: {}, updatedAt: new Date(Date.now() - 5000).toISOString() } }));
+      logDate = T; loadDraft();
+      await syncHealth({ silent: true });
+      const h = healthStore()[T] || {};
+      ok('audit 4 health: screen time over 24 h, a 33-hour sleep and a negative step count are not stored', h.screenMin == null && h.sleepMin == null && h.steps == null, h);
+      ok('audit 4 health: …nor a distance that is not a number or a heart rate of 0, while the believable readings are kept', h.distanceKm == null && h.hr == null && h.calories === 2101 && h.exerciseMin === 35, h);
+      ok('audit 4 health: …and no impossible night is filled into the Log', !('sleepHours' in (DB.entry(T) || {})) && (draft.sleepHours == null || draft.sleepHours === ''), { e: DB.entry(T), d: draft.sleepHours });
+      ok('audit 4 health: past days still read normally', (healthStore()[addDays(T, -1)] || {}).steps === 5000 && (healthStore()[addDays(T, -1)] || {}).screenMin === 200);
+    } catch (e) {
+      fail++; R.push('FAIL the audit 4 health block threw: ' + (e && e.stack || e));
+    } finally {
+      window.Capacitor = capSnapH; if (window.Capacitor === undefined) delete window.Capacitor;
+      sn.forEach(([k, v]) => { if (v != null) localStorage.setItem(k, v); else localStorage.removeItem(k); });
+      logDate = logSnapH; loadDraft();
+    }
+  }
   /* ---------- v274: CSV import reads the picked file ---------- */
   {
     const spSnap = settingsPage;
