@@ -1,3 +1,19 @@
+## 2026-11-29 — third audit fixed (ready as v282, not deployed)
+
+- Audit 3 (read-only agent) covered Focus, goals, awards, widget, native bridge, onboarding, Customize, Lift,
+  Meals, Recordings, share cards; 13 findings, all fixed in commit 674bece:
+  share sheet award→My year froze the app (arg kept across kinds → `yearReview('streak:3')` looped);
+  timebox alarms / PDF notification rejected outside try → crash sheet when notifications are off;
+  pomodoro phase only moved on the Focus screen and closed Work at *now* (45 min for a 25-min focus);
+  Skip counted as a session; 23:55 sessions credited to the next day; onboarding restore timeout kept the
+  link so "Start fresh" could push empty state over the Sheet (`dp.pullFirst`, see architecture);
+  ghost days in awards days-in-a-row, goal Days logged, month review, share cards; goal/month Perfect
+  days now use the Awards rule; goal Time tracked uses `coveredMs`; recording move carries its transcript;
+  Meals Undo uses `restoreItems`.
+- Known, left: Stats focus minutes multiply all past sessions by the *current* focus length.
+- Verified: 2243 assertions in 4 TZ, release checks, strict fuzz 300 seeds, phone-size check of the pomodoro
+  moving on while the Log is open.
+
 ## 2026-11-29 — v281 LIVE
 
 - Kishore said "deploy" at ~10:00. `tools/deploy.sh --tag` passed every check; tag `web-v281` on both remotes;

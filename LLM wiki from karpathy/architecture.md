@@ -136,6 +136,10 @@ backup, which is why adding a store means editing that list.
    app, falls back to newest-device-wins; entries / gym / timelog merge per record; `awards` and `gapskip`
    **union**, because a stale second phone must never be able to un-earn an award. A new list
    with ids goes in `LIST_SYNC` and is saved through `listSave()`, never raw `safeSet`.
+   **Read before write (v282):** a link set on this phone (onboarding restore or Settings ▸ save)
+   is held in `dp.pullFirst`; `pushState` sends nothing for that link until one pull has succeeded
+   (the Sheet's `saveState_` replaces `_State` whole, so an empty fresh phone could wipe it).
+   "Push all" clears the hold on purpose. Links set before v282 never get the flag.
 3. `BACKUP_KEYS` — export / import
 4. `reloadCfg()` if it is a customization config
 
