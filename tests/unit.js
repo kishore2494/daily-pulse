@@ -1502,6 +1502,7 @@
       const cst = chStats({ id: 'x', name: 'x', start: addDays(t, -40), end: t });
       ok('audit4 tags: a chapter\'s tags open pages with their days', cst.tags.length === 2 && cst.tags.every(x => tagThread(x.t).n === x.n), cst.tags);
       ok('audit4 tags: the day page offers the whole tag', /data-th-open="#self-care"/.test(historyDayHTML(addDays(t, -4))) && /data-th-open="#café"/.test(historyDayHTML(addDays(t, -4))));
+      ok('audit4 tags: a tag in a script with vowel signs is read whole (#தமிழ், #योग)', JSON.stringify(tagsIn('a #தமிழ் day, #योग done')) === JSON.stringify(['#தமிழ்', '#योग']) && hasTag('a #தமிழ் day', '#தமிழ்') && !hasTag('a #தமிழ் day', '#தம'), tagsIn('a #தமிழ் day, #योग done'));
       dashRange = 30; renderDash();
       const chips = [...document.querySelectorAll('.tag-chip[data-searchtag]')].map(b => [b.dataset.searchtag, +b.querySelector('b').textContent]);
       ok('audit4 tags: Your topics counts days per whole tag, and each chip\'s page finds at least those days', chips.length === 2 && chips.some(c => c[0] === '#self-care' && c[1] === 7) && chips.every(c => tagThread(c[0]).n >= c[1]), chips);

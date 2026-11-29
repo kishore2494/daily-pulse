@@ -2390,15 +2390,15 @@ document.addEventListener('click', (ev) => {
 });
 
 /* "#calm" is in the text as a tag of its own, not as the start of "#calmness" */
-function hasTag(text, tag) {
-  return new RegExp('(^|[^\\p{L}\\p{N}_#-])' + tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}_-])', 'iu').test(String(text || ''));
+function hasTag(text, tag) {   // \p{M}: the vowel signs of Tamil, Hindi … are part of a word (audit 4: "#தம" matched inside "#தமிழ்")
+  return new RegExp('(^|[^\\p{L}\\p{M}\\p{N}_#-])' + tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{M}\\p{N}_-])', 'iu').test(String(text || ''));
 }
 /* The #tags in a text, read with hasTag's edges, so a tag counted on Your topics, Your year, a
    chapter or a day page always finds its days on its Threads page (audit 4: "#self-care" was
-   counted as "#self" and "#café" as "#caf", and their pages found no day at all). Any script,
-   hyphens inside, lower case, each once. */
+   counted as "#self" and "#café" as "#caf", and their pages found no day at all). Any script
+   (vowel signs included), hyphens inside, lower case, each once. */
 function tagsIn(text) {
-  const out = new Set(), re = /(^|[^\p{L}\p{N}_#-])(#[\p{L}\p{N}_]+(?:-[\p{L}\p{N}_]+)*)(?![\p{L}\p{N}_-])/gu;
+  const out = new Set(), re = /(^|[^\p{L}\p{M}\p{N}_#-])(#[\p{L}\p{M}\p{N}_]+(?:-[\p{L}\p{M}\p{N}_]+)*)(?![\p{L}\p{M}\p{N}_-])/gu;
   for (const m of String(text || '').matchAll(re)) out.add(m[2].toLowerCase());
   return [...out];
 }
