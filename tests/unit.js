@@ -1638,6 +1638,103 @@
     }
   }
 
+  // ---- Audit 4 (2026-11-29): Stats, History, Calendar, the time tracker ----
+  {
+    const keys = ['dp.entries', 'dp.habitcfg', 'dp.timelog', 'dp.health'];
+    const snaps = {}; keys.forEach(k => { snaps[k] = localStorage.getItem(k); });
+    const was = { ttDate, ttShowManual, calSel, calMonth, histDay };
+    try {
+      const T = todayStr();
+      localStorage.setItem('dp.timelog', '[]'); localStorage.setItem('dp.health', '{}');
+      localStorage.setItem('dp.habitcfg', JSON.stringify([
+        { key: 'h1', label: 'Gym', emoji: '💪', sched: { days: [1] } },   // Mondays only
+        { key: 'h2', label: 'Read', emoji: '📚' }]));
+      reloadCfg();
+      let rest = addDays(T, -1); while (new Date(rest + 'T12:00:00').getDay() === 1) rest = addDays(rest, -1);   // a past non-Monday
+      const setE = o => localStorage.setItem('dp.entries', JSON.stringify(o));
+      // History ▸ one day: a rest day is skipped, as the History list counts it
+      setE({ [rest]: { mood: 6, habits: { h2: true } } });
+      const hd = historyDayHTML(rest);
+      ok('History day page: a scheduled rest day shows as skipped, not missed', /hd-hab skip[^>]*><span class="hd-hk">⤳<\/span>Gym/.test(hd), (hd.match(/hd-hab [a-z]+[^>]*><span class="hd-hk">[^<]*<\/span>\w+/g) || []));
+      // Polymath: a ghost day has no score; a rest day does not lower Discipline
+      ok('Polymath: a ghost day (habit tapped and untapped) has no score, not 0', polymath({ habits: { h1: false }, updatedAt: 'x', tasks: '' }) === null && polymath({ habits: {} }) === null);
+      ok('Polymath: with the day, a rest day is not a missed habit', polymath({ mood: 6, habits: { h2: true } }, rest).discipline === 100, polymath({ mood: 6, habits: { h2: true } }, rest));
+      ok('…without a day it reads as before', polymath({ mood: 6, habits: { h2: true } }).discipline === 50);
+      // Weekly review: logged days, not entries
+      setE({ [addDays(T, -1)]: { mood: 6, habits: {} }, [addDays(T, -2)]: { mood: 7, habits: {} }, [addDays(T, -3)]: { habits: { h2: false } }, [addDays(T, -4)]: { habits: {} } });
+      const rv = (coachReview() || []).map(l => l.t).join(' | ');
+      ok('Weekly review: ghost days are not counted as logged', /Logged <b>2\/7<\/b>/.test(rv), rv);
+      setE({ [addDays(T, -3)]: { habits: { h2: false } } });
+      ok('…and a week of only ghost days has no review', coachReview() === null);
+      // Your patterns ▸ blind spot: a ghost day is a missed day
+      const ents = {}; let gwd = null;
+      for (let i = 1; i <= 28; i++) { const d = addDays(T, -i), wd = new Date(d + 'T00:00:00').getDay();
+        if (gwd == null) gwd = wd;
+        ents[d] = wd === gwd ? { habits: {} } : { journal: 'day ' + i, habits: {} }; }
+      setE(ents);
+      const names = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
+      const bs = computePatterns().find(p => /blind spot/.test(p.head));
+      ok('Patterns: ghost days count as missed in the logging blind spot', !!bs && bs.head.indexOf(names[gwd]) === 0, computePatterns().map(p => p.head));
+      ok('…and the tip names that day, not "a weekend reminder"', !!bs && !/weekend/.test(bs.sub));
+      // Your patterns ▸ next-day effect: a day with no checklist at all is not "the habit not done"
+      const nd = {}, base = addDays(T, -40);
+      for (let i = 0; i <= 30; i++) {
+        const d = addDays(base, i), m = i === 0 ? 5 : i <= 20 ? 8 : 3;
+        nd[d] = i < 10 ? { mood: m, habits: { h2: true } } : i < 20 ? { mood: m, habits: { h2: false } } : { mood: m };
+      }
+      setE(nd);
+      const ndp = computePatterns().map(p => p.head);
+      ok('Patterns: days with no checklist do not count as "habit not done" for next-day mood', !ndp.some(h => /Read today/.test(h)), ndp);
+      // Your patterns ▸ mood trend per real week: someone who logs once a week, +1 a week
+      const sp = {}; for (let i = 0; i < 6; i++) sp[addDays(T, -7 * (5 - i))] = { mood: 3 + i, habits: {} };
+      setE(sp);
+      const tr = computePatterns().find(p => /Mood trending/.test(p.head));
+      ok('Patterns: mood trend is per week of days, not per entry', !!tr && /up 1\.0\/week/.test(tr.head), tr && tr.head);
+      ok('dpSlope takes x positions', approx(dpSlope([1, 2, 3, 4, 5], [0, 2, 4, 6, 8]), 0.5));
+      // Calendar: a ghost day says nothing was logged; sleep reads in hours and minutes
+      setE({ [rest]: { habits: { h2: false } }, [addDays(rest, -1)]: { mood: 6, sleepHours: 7.25, habits: {} } });
+      show('cal'); calSel = rest; calMonth = rest.slice(0, 7); renderCal();
+      ok('Calendar: a ghost day reads "Nothing logged this day."', /Nothing logged this day\./.test(document.getElementById('s-cal').textContent));
+      calSel = addDays(rest, -1); calMonth = calSel.slice(0, 7); renderCal();
+      ok('Calendar: sleep shows as 7h 15m, not 7.25h', /😴 7h 15m/.test(document.getElementById('s-cal').textContent) && !/7\.25h/.test(document.getElementById('s-cal').textContent));
+      // History list: no ghost rows, and the arrows step over them
+      const g1 = addDays(T, -2), r1 = addDays(T, -1), r3 = addDays(T, -3);
+      setE({ [g1]: { habits: { h2: false } }, [r1]: { mood: 5, habits: {} }, [r3]: { journal: 'x', habits: {} } });
+      histDay = null; show('history'); renderHistory();
+      ok('History: a ghost day is not listed', !document.querySelector(`#s-history [data-hday="${g1}"]`) && !!document.querySelector(`#s-history [data-hday="${r1}"]`), document.getElementById('screen-sub').textContent);
+      ok('…the count says 2 entries', document.getElementById('screen-sub').textContent === '2 entries');
+      ok('…and ‹ › step over it', histNeighbours(r1).older === r3 && histNeighbours(r3).newer === r1);
+      // Time: a forgotten night typed in the morning lands last night, not tonight; the future is refused
+      const H = new Date().getHours();
+      show('time');
+      if (H >= 1 && H <= 20) {
+        localStorage.setItem('dp.timelog', '[]');
+        ttDate = T; ttShowManual = true; renderTime();
+        const now = Date.now();
+        document.getElementById('tt-m-act').value = 'sleep';
+        document.getElementById('tt-m-start').value = fmtClock(now + 3600000);
+        document.getElementById('tt-m-end').value = fmtClock(now - 3600000);
+        document.getElementById('tt-m-save').click();
+        const blk = DB.timelog()[0];
+        ok('Time: a block across midnight typed today that has not started is last night\'s', !!blk && blk.start < now && blk.end <= now && todayStr(new Date(blk.start)) === addDays(T, -1), blk && [new Date(blk.start).toString(), new Date(blk.end).toString()]);
+        localStorage.setItem('dp.timelog', '[]');
+        ttShowManual = true; renderTime();
+        document.getElementById('tt-m-act').value = 'work';
+        document.getElementById('tt-m-start').value = fmtClock(now + 3600000);
+        document.getElementById('tt-m-end').value = fmtClock(now + 2 * 3600000);
+        document.getElementById('tt-m-save').click();
+        ok('Time: a block that starts later today is refused', DB.timelog().length === 0, DB.timelog());
+      } else { ok('Time: manual-block checks need the hour to be 1–20 here (skipped at ' + H + ')', true); ok('(skipped)', true); }
+      ttDate = T; renderTime();
+      const dIn = document.getElementById('tt-date'); dIn.value = ''; dIn.dispatchEvent(new Event('change', { bubbles: true }));
+      ok('Time: clearing the date keeps the day shown', ttDate === T && !/Invalid Date/.test(document.getElementById('s-time').textContent));
+    } finally {
+      ttDate = was.ttDate; ttShowManual = was.ttShowManual; calSel = was.calSel; calMonth = was.calMonth; histDay = was.histDay;
+      keys.forEach(k => { if (snaps[k] == null) localStorage.removeItem(k); else localStorage.setItem(k, snaps[k]); });
+      reloadCfg();
+    }
+  }
+
   // ---- Custom goals ----
   const gSnapG = localStorage.getItem('dp.goals'), gSnapE2 = localStorage.getItem('dp.entries');
   ok('goals join BACKUP_KEYS', BACKUP_KEYS.includes('goals'));
