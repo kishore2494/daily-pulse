@@ -15415,9 +15415,19 @@ function yrRender() {
   </div>`;
 }
 /* Which year the Log offers: the running one through December, the one just gone until 10 January. */
-function yrCardY() {
+function yrFresh() {
   const t = todayStr(), m = +t.slice(5, 7), dd = +t.slice(8, 10);
-  const y = m === 12 ? t.slice(0, 4) : (m === 1 && dd <= 10 ? String(+t.slice(0, 4) - 1) : null);
+  return m === 12 ? t.slice(0, 4) : (m === 1 && dd <= 10 ? String(+t.slice(0, 4) - 1) : null);
+}
+/* The year shown when none is asked for (Stats, the My year share card): the offered one, else the newest
+   with enough days. Audit 4: the share card drew the calendar year, so "My 2027" with 3 days on 3 January,
+   or an empty year for a log that stopped last year. */
+function yrDefault(years) {
+  years = years || yrYears(); const f = yrFresh();
+  return f && years.includes(f) ? f : (years[0] || todayStr().slice(0, 4));
+}
+function yrCardY() {
+  const y = yrFresh();
   if (!y || localStorage.getItem('dp.yrSeen') === y) return null;
   return yrYears().includes(y) ? y : null;
 }
@@ -15645,8 +15655,7 @@ document.addEventListener('click', ev => {
 function yearCardHTML() {
   const years = yrYears();
   if (!years.length) return '';
-  const fresh = (() => { const t = todayStr(), m = +t.slice(5, 7), dd = +t.slice(8, 10); return m === 12 ? t.slice(0, 4) : (m === 1 && dd <= 10 ? String(+t.slice(0, 4) - 1) : null); })();
-  const target = fresh && years.includes(fresh) ? fresh : years[0];
+  const fresh = yrFresh(), target = yrDefault(years);
   const r = yearReview(target);
   return `<div class="card mr-entry${fresh === target ? ' fresh' : ''}">
     <h2 class="h2-icon">${hicon('calendar')}<span>Your ${target}</span>
@@ -16627,7 +16636,7 @@ function drawPixels(g, H) {
 /* v281: "My 2026" — the Your year deck as one card: average mood month by month, days logged,
    longest run, habits ticked. Numbers only: no #tags, no quotes, nothing from the journal. */
 function drawYear(g, H, arg) {
-  const y = /^\d{4}$/.test(String(arg)) ? String(arg) : String(yrY || new Date().getFullYear()), r = yearReview(y);
+  const y = /^\d{4}$/.test(String(arg)) ? String(arg) : String(yrY || yrDefault()), r = yearReview(y);
   cardChrome(g, H, y);
   const sh = bodyTop(H);
   g.textAlign = 'center'; g.fillStyle = CARD_INK; g.font = cardFont(66, 800);

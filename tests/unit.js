@@ -1471,7 +1471,7 @@
     const snaps = {}; ['dp.entries', 'dp.chapters', 'dp.listAt', 'dp.listDel', 'dp.yrSeen', 'dp.settings', 'dp.milestones', 'dp.celeb', 'dp.awards'].forEach(k => { snaps[k] = localStorage.getItem(k); });
     const ldSnap = logDate, rangeSnap = dashRange, htSnap = histTab;
     try {
-      const t = todayStr(), y0 = t.slice(0, 4), e = {};
+      const t = todayStr(), y0 = addDays(t, -4).slice(0, 4), e = {};   // the year of the newest tagged day (early January runs too)
       for (let i = 1; i <= 40; i++) e[addDays(t, -i)] = { mood: i % 2 ? 6 : 7, sleepHours: 7, journal: i % 4 === 0 ? 'a slow morning, some #self-care and a #café visit' : 'ordinary day' };
       e['2024-05-01'] = { mood: 6, journal: 'packed for the #trip' };
       e['2024-06-01'] = { mood: 6, journal: 'home from the #trip' };
@@ -1498,7 +1498,7 @@
       // one reading of a #tag: the counts on Your topics, Your year, a chapter and the day page all find their days on the tag page
       const yr = yearReview(y0);
       ok('audit4 tags: Your year keeps a tag whole (#self-care, #café — not #self, #caf)', yr.topTags.some(x => x.t === '#self-care') && yr.topTags.some(x => x.t === '#café') && !yr.topTags.some(x => x.t === '#self' || x.t === '#caf'), yr.topTags);
-      ok('audit4 tags: every Your year tag opens a page with the same number of days', yr.topTags.every(x => tagThread(x.t).n === x.n), yr.topTags.map(x => [x.t, x.n, tagThread(x.t).n]));
+      ok('audit4 tags: every Your year tag opens a page with the same days in that year', yr.topTags.every(x => tagThread(x.t).days.filter(d => d.slice(0, 4) === y0).length === x.n), yr.topTags.map(x => [x.t, x.n, tagThread(x.t).n]));
       const cst = chStats({ id: 'x', name: 'x', start: addDays(t, -40), end: t });
       ok('audit4 tags: a chapter\'s tags open pages with their days', cst.tags.length === 2 && cst.tags.every(x => tagThread(x.t).n === x.n), cst.tags);
       ok('audit4 tags: the day page offers the whole tag', /data-th-open="#self-care"/.test(historyDayHTML(addDays(t, -4))) && /data-th-open="#café"/.test(historyDayHTML(addDays(t, -4))));
@@ -1533,6 +1533,9 @@
       ypYear = 2019;
       ok('audit4 yp: a year with no moods any more falls back to this one', new RegExp(new Date().getFullYear() + ' in pixels').test(yearPixelsHTML()), yearPixelsHTML().slice(0, 200));
       ypYear = null;
+      // the My year share card (and Stats) default to a year with days, not the calendar year
+      DB.saveEntries((() => { const o = {}; for (let i = 1; i <= 20; i++) o['2024-03-' + String(i).padStart(2, '0')] = { mood: 6, journal: 'x' }; return o; })());
+      ok('audit4 yr: with only 2024 logged, the default year is 2024', yrDefault() === '2024' && /Your 2024/.test(yearCardHTML()), yrDefault());
       // the Log hero's streak follows the autosave (it was a keystroke behind, and stuck after the last one)
       const h = {}; h[addDays(t, -1)] = { mood: 6, journal: 'y' }; h[addDays(t, -2)] = { mood: 6, journal: 'y' }; DB.saveEntries(h);
       logDate = t; show('today');
