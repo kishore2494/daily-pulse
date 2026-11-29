@@ -4033,6 +4033,311 @@
     }
   })();
 
+  // ---- Morning intention, closed in the evening ----
+  (function () {
+    const PK = ['dp.entries', 'dp.touched', 'dp.intentcfg', 'dp.cfgAt', 'dp.habitcfg'];   // what differs between the two phones
+    const keys = [...PK, 'dp.settings', 'dp.firstSeen', 'dp.insightSeen', 'dp.checkin', 'dp.onboarded', 'dp.freshSeen', 'dp.notifAsk', 'dp.backSeen', 'dp.listAt', 'dp.listDel', 'dp.milestones', 'dp.celeb'];
+    const snap = {}; keys.forEach(k => { snap[k] = localStorage.getItem(k); });
+    const realToday = todayStr, realHour = intentHour, snapLog = logDate, fSnap = window.fetch, tSnap = window.toast, sent = [];
+    const T = '2026-08-27';   // a Thursday in August: no landmark, no month film, no year card
+    window.todayStr = x => (x ? realToday(x) : T);
+    window.fetch = (u, o) => { try { sent.push(JSON.parse(o.body)); } catch (e) {} return Promise.resolve({ ok: true }); };
+    window.toast = () => {};
+    const host = document.createElement('div'); document.body.appendChild(host);
+    const clone = v => JSON.parse(JSON.stringify(v));
+    const logged = (n, from) => { const e = {}; for (let i = 0; i < n; i++) e[addDays(T, -(from || 1) - i)] = { mood: 6, journal: 'day ' + i, habits: {} }; return e; };
+    try {
+      localStorage.removeItem('dp.intentcfg'); localStorage.removeItem('dp.cfgAt');
+      { const st = DB.settings(); delete st.syncUrl; DB.saveSettings(st); }
+
+      // -- the three fields --
+      ok('intent: off until switched on, and nothing stored', !intentOn() && localStorage.getItem('dp.intentcfg') === null);
+      ok('intent: no line, no intention', intentOf({ mood: 7 }) === null && intentOf(null) === null && intentOf({ intent: '   ' }) === null);
+      const e1 = intentSet({ habits: {} }, '  call   mum \n today ');
+      ok('intent: the line is one line, trimmed', e1.intent === 'call mum today', e1);
+      ok('intent: and short', intentSet({}, 'x'.repeat(500)).intent.length === INTENT_MAX);
+      intentClose(e1, 'partly'); intentNoteSet(e1, ' half an hour ');
+      ok('intent: an answer and a note', canonJSON(intentOf(e1)) === canonJSON({ text: 'call mum today', done: 'partly', note: 'half an hour' }), intentOf(e1));
+      const odd = intentOf({ intent: 'a', intentDone: 'maybe', intentNote: 'n' });
+      ok('intent: an answer that is not yes / partly / no is no answer', odd.done === null && odd.note === '', odd);
+      intentClose(e1, '');
+      ok('intent: taking the answer back takes its note, not the line', !('intentDone' in e1) && !('intentNote' in e1) && e1.intent === 'call mum today', e1);
+      intentClose(e1, 'no'); intentNoteSet(e1, 'x'); intentSet(e1, '');
+      ok('intent: an emptied line takes the answer and note with it', INTENT_FIELDS.every(k => !(k in e1)), e1);
+      ok('intent: an answer left without its line is not shown', intentOf({ intentDone: 'yes', intentNote: 'x' }) === null);
+      ok('intent: three choices, and "Not today" is one of them', INTENT_OUT.map(o => o[1]).join() === 'Yes,Partly,Not today');
+
+      // -- when the Log shows what --
+      const P = (en, h) => intentPhase(en, h, true);
+      ok('phase: switched off, nothing', intentPhase({ intent: 'a' }, 9, false) === '' && intentPhase({}, 9, false) === '');
+      ok('phase: nothing set, before 17:00 → the field', P({}, 0) === 'ask' && P({}, 7) === 'ask' && P({}, 16) === 'ask');
+      ok('phase: nothing set, from 17:00 → nothing at all (no "you missed it")', P({}, 17) === '' && P({}, 23) === '' && P({ mood: 7 }, 21) === '');
+      ok('phase: a mood logged early does not take the field away', P({ mood: 6 }, 10) === 'ask');
+      ok('phase: set, before the evening → the line, quietly', P({ intent: 'a' }, 9) === 'set' && P({ intent: 'a' }, 16) === 'set');
+      ok('phase: from 17:00 → "Did it happen?"', P({ intent: 'a' }, 17) === 'close' && P({ intent: 'a' }, 23) === 'close');
+      ok('phase: …or as soon as a mood is logged', P({ intent: 'a', mood: 6 }, 11) === 'close' && P({ intent: 'a', mood: '' }, 11) === 'set');
+      ok('phase: answered stays on the Log, so it can be changed', P({ intent: 'a', intentDone: 'no' }, 9) === 'close');
+      ok('phase: a past day shows its question and never asks for a new line', P({ intent: 'a' }, 24) === 'close' && P({}, 24) === '');
+
+      // -- no ghost day --
+      const only = { habits: {}, intent: 'walk', intentDone: 'yes', intentNote: 'along the lake', updatedAt: new Date().toISOString(), fieldAt: { intent: 1, intentDone: 2, intentNote: 3 } };
+      ok('ghost: an intention alone, answered and noted, is not a logged day', !entryHasContent(only) && !loggedByHand(only));
+      ok('ghost: all three fields are entry meta', INTENT_FIELDS.every(k => ENTRY_META.includes(k)) && INTENT_FIELDS.join() === 'intent,intentDone,intentNote');
+      ok('ghost: with a mood the day is logged (by the mood)', entryHasContent(Object.assign({}, only, { mood: 6 })));
+      DB.saveEntries(logged(6));   // six days, up to yesterday
+      const facts = () => ({ streak: loggedStreak(), days: contentDates().length, hand: handLoggedDays(), week: weekStreak(), gap: backGap() });
+      const before = facts();
+      ok('(six logged days up to yesterday: a streak of 6)', before.streak === 6 && before.days === 6 && before.hand === 6, before);
+      // through the real save paths: the Log's draft and its autosave, then the day page's write
+      logDate = T; loadDraft();
+      intentSet(draft, 'go for a walk'); autosaveDraft(); flushAutosave();
+      ok('ghost: the Log saves the line on today', (DB.entry(T) || {}).intent === 'go for a walk', DB.entry(T));
+      ok('…under a stamp of its own', +objOf((DB.entry(T) || {}).fieldAt).intent > 0, (DB.entry(T) || {}).fieldAt);
+      ok('…and the streak, days logged and week are what they were', canonJSON(facts()) === canonJSON(before), [before, facts()]);
+      intentWrite(T, en => intentClose(en, 'yes')); intentWrite(T, en => intentNoteSet(en, 'before lunch'));
+      ok('ghost: answered from the day page', canonJSON(intentOf(DB.entry(T))) === canonJSON({ text: 'go for a walk', done: 'yes', note: 'before lunch' }), DB.entry(T));
+      ok('…the open Log draft follows', draft.intentDone === 'yes' && draft.intentNote === 'before lunch');
+      ok('ghost: still not a logged day: streak, days logged, week', canonJSON(facts()) === canonJSON(before), [before, facts()]);
+      ok('ghost: the evening "Log my day" reminder still sees today as not logged', nudgeInput().loggedToday === false);
+      ok('ghost: an unchanged write stores nothing new', intentWrite(T, en => intentClose(en, 'yes')) === false);
+      // a streak that reached a milestone elsewhere (another phone, a restore) is not celebrated by an intention
+      DB.saveEntries(logged(3)); localStorage.removeItem('dp.milestones'); localStorage.removeItem('dp.celeb'); loadDraft();
+      intentSet(draft, 'one thing'); autosaveDraft(); flushAutosave();
+      ok('ghost: saving an intention does not set off a streak celebration', loggedStreak() === 3 && !document.getElementById('milestone').classList.contains('on') && localStorage.getItem('dp.milestones') === null, localStorage.getItem('dp.milestones'));
+      draft.mood = 6; autosaveDraft(); flushAutosave();
+      ok('…a real log still moves the streak', loggedStreak() === 4);
+      // it does not bridge a gap, and it is not "the last day you logged"
+      DB.saveEntries({ [addDays(T, -3)]: { mood: 6, habits: {} }, [addDays(T, -2)]: { mood: 6, habits: {} }, [addDays(T, -1)]: clone(only), [T]: { mood: 7, habits: {} } });
+      ok('ghost: an intention-only day does not bridge a gap in the streak', loggedStreak() === 1, loggedStreak());
+      DB.saveEntries({ [addDays(T, -5)]: { mood: 6, journal: 'last time', habits: {} }, [addDays(T, -1)]: clone(only), [T]: { habits: {}, intent: 'today' } });
+      ok('ghost: nor does it count as coming back (the welcome-back gap is unchanged)', backGap() === 4, backGap());
+
+      // -- the offer: from 7 logged days, once --
+      ok('offer: not before 7 logged days', !intentOfferDue({}, 6) && intentOfferDue({}, 7) && intentOfferDue(null, 30) && INTENT_OFFER_DAYS === 7);
+      ok('offer: never once answered, never while on', !intentOfferDue({ asked: T }, 99) && !intentOfferDue({ on: true }, 99) && !intentOfferDue({ on: false, asked: '2026-01-01' }, 99));
+      localStorage.setItem('dp.onboarded', '1'); localStorage.setItem('dp.notifAsk', '1');
+      localStorage.setItem('dp.insightSeen', '2026-08-01'); localStorage.setItem('dp.checkin', 'no:2026-08-02'); localStorage.setItem('dp.firstSeen', '2026-08-01');
+      localStorage.removeItem('dp.intentcfg'); logDate = T;
+      DB.saveEntries(logged(6));
+      ok('offer: six logged days → the Log has no card', nudgeCardKind() === '', nudgeCardKind());
+      DB.saveEntries(Object.assign(logged(6), { [addDays(T, -7)]: clone(only), [addDays(T, -8)]: { mood: 8, journal: 'demo', sample: true, habits: {} } }));
+      ok('offer: an intention-only day and a sample day do not make it seven', nudgeCardKind() === '', nudgeCardKind());
+      DB.saveEntries(logged(7));
+      ok('offer: seven → the card, with Try it and a dismiss', nudgeCardKind() === 'intent' && /data-intent-offer="yes"/.test(nudgeCardHTML()) && /data-intent-offer="no"/.test(nudgeCardHTML()) && /fresh-card/.test(nudgeCardHTML()), nudgeCardKind());
+      ok('offer: it promises no reminders', /No reminders/.test(nudgeCardHTML()) && /Not today/.test(nudgeCardHTML()));
+      logDate = addDays(T, -1);
+      ok('offer: only on today\'s Log', nudgeCardKind() === '');
+      logDate = T;
+      localStorage.removeItem('dp.checkin');
+      ok('offer: the day-5 question comes first', nudgeCardKind() === 'ask');
+      localStorage.setItem('dp.checkin', 'no:' + T);
+      ok('offer: and not on the day that question was settled (one card a day)', nudgeCardKind() === '');
+      localStorage.setItem('dp.checkin', 'no:2026-08-02');
+      host.innerHTML = nudgeCardHTML(); host.querySelector('[data-intent-offer="no"]').click();
+      ok('offer: ✕ settles it: answered, still off, card gone', intentCfg().asked === T && !intentOn() && !host.querySelector('.intent-offer'), intentCfg());
+      ok('offer: dismissed → it never comes back by itself', nudgeCardKind() === '' && nudgeCardHTML() === '');
+      DB.saveEntries(logged(40));
+      window.todayStr = x => (x ? realToday(x) : '2026-10-08'); logDate = '2026-10-08';   // six weeks on, many more days
+      DB.saveEntries((() => { const e = {}; for (let i = 1; i <= 40; i++) e[addDays('2026-10-08', -i)] = { mood: 6, habits: {} }; return e; })());
+      ok('…not weeks later, not with more days logged', nudgeCardKind() === '', nudgeCardKind());
+      window.todayStr = x => (x ? realToday(x) : T); logDate = T; DB.saveEntries(logged(7));
+      localStorage.removeItem('dp.intentcfg');
+      host.innerHTML = nudgeCardHTML(); host.querySelector('[data-intent-offer="yes"]').click();
+      ok('offer: Try it switches it on, and settles the offer', intentOn() && intentCfg().asked === T && nudgeCardKind() === '' && !host.querySelector('.intent-offer'), intentCfg());
+      host.innerHTML = intentSettingRowHTML();
+      ok('settings: the switch shows on', host.querySelector('[data-intent-toggle]').classList.contains('on') && host.querySelector('[data-intent-toggle]').getAttribute('aria-checked') === 'true');
+      host.querySelector('[data-intent-toggle]').click();
+      ok('settings: off from Settings, and the offer stays settled', !intentOn() && intentCfg().asked === T && nudgeCardKind() === '' && !host.querySelector('[data-intent-toggle]').classList.contains('on'));
+      localStorage.removeItem('dp.intentcfg'); host.innerHTML = intentSettingRowHTML(); host.querySelector('[data-intent-toggle]').click();
+      ok('settings: on from Settings without ever seeing the offer → no offer later either', intentOn() && !!intentCfg().asked);
+      settingsPage = 'widgets'; renderSettings();
+      ok('settings: the switch is on Settings ▸ Log screen', !!document.querySelector('#s-settings [data-intent-toggle]'));
+      settingsPage = null;
+      ok('the switch is a settings-like store: synced by its own stamp, in backups', CFG_SYNC.some(x => x[0] === 'intentcfg' && x[1] === 'dp.intentcfg') && BACKUP_KEYS.includes('intentcfg') && !BACKUP_EXCLUDED.includes('intentcfg'));
+
+      // -- the Log, through a day --
+      intentCfgSave({ on: true }); DB.saveEntries(logged(3)); logDate = T; loadDraft();
+      window.intentHour = () => 9;
+      renderToday();
+      const slot = () => document.querySelector('#s-today #intent-slot');
+      ok('Log: in the morning, the field', !!slot() && slot().dataset.k === 'ask' && !!slot().querySelector('#intent-in') && /Today I want to…/.test(slot().textContent), slot() && slot().dataset.k);
+      const inp = slot().querySelector('#intent-in'); inp.value = 'water the plants'; inp.dispatchEvent(new Event('input', { bubbles: true }));
+      ok('Log: typing goes into the draft, like any Log field', draft.intent === 'water the plants');
+      intentCommit();
+      ok('Log: set → the line, and the field is gone', slot().dataset.k === 'set' && /water the plants/.test(slot().querySelector('.intent-text').textContent) && !slot().querySelector('#intent-in') && !slot().querySelector('[data-intent-done]'), slot().dataset.k);
+      flushAutosave();
+      ok('…saved on today', (DB.entry(T) || {}).intent === 'water the plants');
+      slot().querySelector('[data-intent-edit]').click();
+      ok('Log: the pencil turns the line back into a field', slot().dataset.k === 'set:edit' && slot().querySelector('#intent-in').value === 'water the plants');
+      slot().querySelector('#intent-in').value = 'water the <plants>'; slot().querySelector('#intent-in').dispatchEvent(new Event('input', { bubbles: true })); intentCommit();
+      ok('…and what is typed is shown as text, never as markup', slot().dataset.k === 'set' && slot().querySelector('.intent-text').textContent === 'water the <plants>' && !slot().querySelector('plants'));
+      draft.mood = 7; autosaveDraft();
+      ok('Log: a mood logged brings "Did it happen?" with the three choices', slot().dataset.k === 'close' && /Did it happen\?/.test(slot().textContent) && slot().querySelectorAll('[data-intent-done]').length === 3 && !slot().querySelector('[data-intent-note]'), slot().dataset.k);
+      slot().querySelector('[data-intent-done="no"]').click();
+      ok('Log: "Not today" is an answer like the others, with room for a line', draft.intentDone === 'no' && slot().dataset.k === 'close:no' && slot().querySelector('[data-intent-done="no"]').classList.contains('on') && !!slot().querySelector('[data-intent-note]'), slot().dataset.k);
+      ok('…and nothing on the card scolds', !/miss|fail|streak|should/i.test(slot().textContent), slot().textContent);
+      const note = slot().querySelector('[data-intent-note]'); note.value = 'rain all day'; note.dispatchEvent(new Event('input', { bubbles: true }));
+      slot().querySelector('[data-intent-done="partly"]').click();
+      flushAutosave();
+      ok('Log: changed later the same day; the note stays', canonJSON(intentOf(DB.entry(T))) === canonJSON({ text: 'water the <plants>', done: 'partly', note: 'rain all day' }), DB.entry(T));
+      slot().querySelector('[data-intent-done="partly"]').click(); flushAutosave();
+      ok('Log: the same answer again takes it back', !('intentDone' in DB.entry(T)) && !('intentNote' in DB.entry(T)) && DB.entry(T).intent === 'water the <plants>' && slot().dataset.k === 'close', DB.entry(T));
+      window.intentHour = () => 20; DB.saveEntries(logged(3)); loadDraft(); renderToday();
+      ok('Log: in the evening with nothing set, nothing is shown', slot().dataset.k === '' && slot().innerHTML === '');
+      window.intentHour = () => 9; DB.saveEntries(Object.assign(logged(3), { [addDays(T, -1)]: { intent: 'yesterday\'s line', habits: {} } }));
+      logDate = addDays(T, -1); loadDraft(); renderToday();
+      ok('Log: a past day opened in the Log shows its question', slot().dataset.k === 'close:past' && /That day you wanted to…/.test(slot().textContent), slot().dataset.k);
+      logDate = addDays(T, -2); loadDraft(); renderToday();
+      ok('…and a past day without one is never asked for one', slot().dataset.k === '');
+      logDate = T; loadDraft(); intentCfgSave({ on: false }); renderToday();
+      ok('Log: switched off, nothing', slot().dataset.k === '' && slot().innerHTML === '');
+
+      // -- History ▸ the day page --
+      const D = '2026-08-20';
+      DB.saveEntries({ [D]: { intent: 'finish <the> draft', intentDone: 'partly', intentNote: 'two "pages"', mood: 6, habits: {} }, [addDays(D, 1)]: { mood: 5, habits: {} } });
+      const hd = historyDayHTML(D);
+      ok('day page: the intention, its answer picked, and the note (all escaped)', /<span>Intention<\/span>/.test(hd) && /finish &lt;the&gt; draft/.test(hd) && new RegExp('data-intent-day="' + D + '"').test(hd)
+        && /class="seg-btn on" data-intent-done="partly"/.test(hd) && /value="two &quot;pages&quot;"/.test(hd), hd.slice(hd.indexOf('hd-intent') - 40, hd.indexOf('hd-intent') + 400));
+      ok('day page: shown although the switch is off (the record stays)', !intentOn());
+      ok('day page: a day without an intention has no such section', !/hd-intent/.test(historyDayHTML(addDays(D, 1))));
+      host.innerHTML = intentDayHTML(D, DB.entry(D)); host.querySelector('[data-intent-done="yes"]').click();
+      ok('day page: another answer replaces it; the rest of the day is untouched', DB.entry(D).intentDone === 'yes' && DB.entry(D).intentNote === 'two "pages"' && DB.entry(D).mood === 6, DB.entry(D));
+      host.innerHTML = intentDayHTML(D, DB.entry(D));
+      const hn = host.querySelector('[data-intent-note]'); hn.value = 'three pages in the end'; hn.dispatchEvent(new Event('change', { bubbles: true }));
+      ok('day page: the note can be changed there', DB.entry(D).intentNote === 'three pages in the end');
+      host.querySelector('[data-intent-done="yes"]').click();
+      ok('day page: the same answer again takes it back, with its note', !('intentDone' in DB.entry(D)) && !('intentNote' in DB.entry(D)) && DB.entry(D).intent === 'finish <the> draft', DB.entry(D));
+      ok('day page: an intention-only day shows it too', /hd-intent/.test((() => { DB.saveEntries({ [D]: { intent: 'only this', habits: {} } }); return historyDayHTML(D); })()) && !/Nothing was logged/.test(historyDayHTML(D)));
+      host.innerHTML = '';
+
+      // -- Stats: nothing before 7 answered; moods compared from 5 days on each side --
+      const build = spec => { const e = {}; let i = 1; spec.forEach(([done, mood, count]) => { for (let c = 0; c < count; c++, i++) { const en = { intent: 'x' + i, habits: {} }; if (done) en.intentDone = done; if (mood != null) en.mood = mood; e[addDays(T, -i)] = en; } }); return e; };
+      let S = intentStats(build([['yes', 7, 4], ['no', 5, 2], [null, 8, 9]]));
+      ok('stats: 6 answered → nothing to show (the 9 never answered are not counted)', S.closed === 6 && !S.show, S);
+      S = intentStats(build([['yes', 7, 4], ['partly', 6, 1], ['no', 5, 2], [null, 8, 5]]));
+      ok('stats: 7 answered → shown', S.closed === 7 && S.show && S.yes === 4 && S.partly === 1 && S.no === 2 && INTENT_MIN_CLOSED === 7, S);
+      ok('stats: follow-through is "yes" out of the answered ones, an unanswered one is not a no', S.rate === 57, S.rate);
+      ok('stats: the mood line waits for 5 days with a mood on each side', !S.mood.ok && S.mood.gap === null && !S.mood.same && INTENT_MIN_SIDE === 5, S.mood);
+      S = intentStats(build([['yes', 8, 5], ['no', 6, 5], ['partly', 1, 3]]));
+      ok('stats: 5 and 5 → compared; "partly" days are left out of the mood line', S.mood.ok && S.mood.yes === 8 && S.mood.no === 6 && S.mood.gap === 2 && !S.mood.same && S.closed === 13, S.mood);
+      S = intentStats(build([['yes', 8, 5], ['no', null, 5], ['no', 6, 4]]));
+      ok('stats: an answered day without a mood counts for the rate, not for the mood line', S.closed === 14 && S.no === 9 && !S.mood.ok && S.mood.m === 4, S);
+      S = intentStats(build([['yes', 7, 5], ['no', 7, 3], ['no', 6.5, 2]]));   // 7.0 vs 6.8
+      ok('stats: a gap under 0.4 is "about the same"', S.mood.ok && S.mood.same && Math.abs(S.mood.gap - 0.2) < 1e-9, S.mood);
+      S = intentStats(build([['yes', 7, 5], ['no', 6.6, 5]]));
+      ok('stats: a gap of 0.4 is shown as a gap', S.mood.ok && !S.mood.same && Math.abs(S.mood.gap - 0.4) < 1e-9, S.mood);
+      const sm = build([['yes', 7, 5], ['no', 5, 5]]); Object.keys(sm).forEach(d => { sm[d].sample = true; });
+      ok('stats: sample days never count', intentStats(sm).closed === 0);
+      ok('stats: an answer without its line is not counted', intentStats({ [T]: { intentDone: 'yes', mood: 7 } }).closed === 0);
+      // the card
+      intentCfgSave({ on: true });
+      DB.saveEntries(build([['yes', 7, 4], ['no', 5, 2]]));
+      ok('stats card: 6 answered → no card', intentStatsHTML() === '');
+      DB.saveEntries(build([['yes', 7, 4], ['partly', 6, 1], ['no', 5, 2]]));
+      let card = intentStatsHTML();
+      ok('stats card: 7 answered → the rate and the three counts', /intent-stat/.test(card) && /<b>57%<\/b>/.test(card) && /happened: 4 of 7/.test(card) && /<b>4<\/b> yes/.test(card) && /<b>1<\/b> partly/.test(card) && /<b>2<\/b> not today/.test(card), card);
+      ok('…the mood line says what it is waiting for, and claims nothing', /needs 5 days with a mood on each side/.test(card) && !/about the same/.test(card) && !/yr-d/.test(card));
+      DB.saveEntries(build([['yes', 7, 5], ['no', 7, 3], ['no', 6.5, 2]]));
+      card = intentStatsHTML();
+      ok('stats card: a small gap reads "about the same", uncoloured', /<b>7\.0<\/b> vs 6\.8/.test(card) && /class="mr-row-v yr-d">about the same</.test(card), card);
+      DB.saveEntries(build([['yes', 8, 5], ['no', 6, 5]]));
+      card = intentStatsHTML();
+      ok('stats card: a real gap is shown with its size', /<b>8\.0<\/b> vs 6\.0/.test(card) && /class="mr-row-v yr-d up">\+2\.0</.test(card), card);
+      ok('…and says it is a pattern, not proof', /not proof/.test(card));
+      dashTab = 'overview'; show('dash');
+      ok('stats card: it is on Stats ▸ Overview', !!document.querySelector('#s-dash .intent-stat'));
+      intentCfgSave({ on: false });
+      ok('stats card: switched off → no card', intentStatsHTML() === '');
+
+      // -- CSV: a column each, and Daylog's own export reads back --
+      ok('csv: the export has the three columns', ["'intent'", "'intentDone'", "'intentNote'"].every(c => exportCSV.toString().includes(c)));
+      const back = entriesFromCSV('date,mood,journal,intent,intentDone,intentNote\n2026-09-01,7,day one,"read, slowly",partly,ten pages\n2026-09-02,,,only a plan,,\n');
+      ok('csv: its own export comes back in with the intention', canonJSON(intentOf(back.days['2026-09-01'])) === canonJSON({ text: 'read, slowly', done: 'partly', note: 'ten pages' }) && back.days['2026-09-01'].mood === 7, back.days);
+      ok('…and a row with only an intention imports as a day that is not logged', back.days['2026-09-02'].intent === 'only a plan' && !entryHasContent(back.days['2026-09-02']));
+
+      // -- backup --
+      DB.saveEntries({ [D]: { intent: 'read', intentDone: 'no', intentNote: 'tomorrow', habits: {} } }); intentCfgSave({ on: true, asked: T });
+      const bk = backupBlob().data;
+      ok('backup: the day carries its intention, the file carries the switch', canonJSON(intentOf(bk.entries[D])) === canonJSON({ text: 'read', done: 'no', note: 'tomorrow' }) && bk.intentcfg.on === true && bk.intentcfg.asked === T, [bk.entries, bk.intentcfg]);
+      ok('…and the file is accepted on restore with that section', validateBackup(clone(bk)).keys.includes('intentcfg') && validateBackup(clone(bk)).keys.includes('entries'));
+
+      // -- two phones, one Sheet --
+      const phones = {}; let on = null;
+      const held = () => { const s = {}; PK.forEach(k => { s[k] = localStorage.getItem(k); }); return s; };
+      const use = p => {   // pick up phone p; the one put down keeps what it holds
+        if (on) phones[on] = held();
+        on = p; PK.forEach(k => { const v = phones[p][k]; if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); });
+        reloadCfg();
+      };
+      const lastState = () => { const s = sent.filter(x => x.type === 'state').pop(); return s && clone(s); };
+      const push = () => { clearTimeout(pushTimer); _pushPending = null; sent.length = 0; pushState(true); return lastState(); };
+      const pull = st => { sent.length = 0; applyRemoteState(clone(st)); return lastState(); };
+      const tick = () => { const t = Date.now(); while (Date.now() <= t) { /* a later millisecond */ } };
+      const now = Date.now(), H = 3600000, day = () => DB.entry(D) || {};
+      const typed = { mood: 5, journal: 'morning', habits: {}, updatedAt: new Date(now - 2 * H).toISOString() };
+      const start = entry => { ['A', 'B'].forEach(p => { phones[p] = { 'dp.entries': JSON.stringify({ [D]: entry }), 'dp.touched': String(now - 2 * H) }; }); on = null; };
+      { const st = DB.settings(); st.syncUrl = 'https://example.invalid/exec'; DB.saveSettings(st); }
+
+      // the line on A; B, which has not pulled, saves its journal
+      start(typed);
+      use('A'); intentWrite(D, en => intentSet(en, 'ship the draft')); const s1 = push();
+      tick(); use('B'); { const en = clone(day()); en.journal = 'typed on B'; saveDraftNow(D, en); }
+      ok('(B has not pulled: it has no line yet)', day().intent === undefined && day().journal === 'typed on B');
+      const s2 = pull(s1) || push();
+      ok('merge: a phone that had not pulled saves its journal, and the line set on the other survives', day().intent === 'ship the draft' && day().journal === 'typed on B' && day().mood === 5, day());
+      use('A'); pull(s2);
+      ok('…and the first phone gets the journal, keeping its line', day().intent === 'ship the draft' && day().journal === 'typed on B', day());
+      // the answer on B, the line reworded on A, neither having seen the other's change
+      tick(); use('B'); intentWrite(D, en => intentClose(en, 'yes')); intentWrite(D, en => intentNoteSet(en, 'sent at six')); const sB = push();
+      tick(); use('A'); intentWrite(D, en => intentSet(en, 'ship the draft to Asha'));
+      ok('(A reworded the line and holds no answer)', day().intentDone === undefined && day().intent === 'ship the draft to Asha');
+      const sA = pull(sB) || push();
+      ok('merge: the line from one phone and the answer from the other are both kept', day().intent === 'ship the draft to Asha' && day().intentDone === 'yes' && day().intentNote === 'sent at six', day());
+      ok('…each field under its own stamp, the later edit the later stamp', INTENT_FIELDS.every(k => +objOf(day().fieldAt)[k] > 0) && day().fieldAt.intent > day().fieldAt.intentDone, day().fieldAt);
+      const a1 = day(); use('B'); const sB2 = pull(sA);
+      ok('…the same day on both phones', canonJSON(day()) === canonJSON(a1), [day(), a1]);
+      use('A'); if (sB2) pull(sB2);
+      use('B'); sent.length = 0; applyRemoteState(clone(sB2 || sA));
+      ok('…and it settles: no push back and forth', !sent.some(x => x.type === 'state') && canonJSON(day()) === canonJSON(a1), sent.length);
+      // both answer; the later answer wins on both
+      tick(); use('A'); intentWrite(D, en => intentClose(en, 'no')); const x1 = push();
+      tick(); use('B'); intentWrite(D, en => intentClose(en, 'partly')); const x2 = push();
+      use('A'); pull(x2); const onA = day().intentDone;
+      use('B'); pull(x1);
+      ok('merge: two answers → the later one, on both phones', onA === 'partly' && day().intentDone === 'partly', [onA, day().intentDone]);
+      // taking the answer back travels as a removal, and an older copy cannot bring it back
+      tick(); use('B'); intentWrite(D, en => intentClose(en, '')); const y1 = push();
+      use('A'); pull(y1);
+      ok('merge: an answer taken back on one phone goes from the other; the line stays', day().intentDone === undefined && day().intentNote === undefined && day().intent === 'ship the draft to Asha', day());
+      ok('…the removal keeps its stamp', +objOf(day().fieldAt).intentDone > 0 && +objOf(day().fieldAt).intentNote > 0, day().fieldAt);
+      pull(x2);
+      ok('merge: a stale copy pulled later does not bring the answer back', day().intentDone === undefined && day().intentNote === undefined, day());
+      ok('merge: after all of it the day is still not a ghost (mood and journal are why it counts)', entryHasContent(day()) && !entryHasContent({ intent: day().intent, fieldAt: day().fieldAt, updatedAt: day().updatedAt, habits: {} }));
+
+      // the switch: a settings-like store with its own stamp
+      start(typed);
+      use('A'); intentCfgSave({ on: true, asked: T }); const c1 = push();
+      ok('switch: stamped while a sync link is set, and sent', +listMeta('dp.cfgAt').intentcfg > 0 && c1.intentcfg && c1.intentcfg.on === true && +c1.cfgAt.intentcfg > 0, [listMeta('dp.cfgAt'), c1.intentcfg]);
+      tick(); use('B');
+      ok('switch: a phone that never chose sends none (it has no say)', !('intentcfg' in push()) && !intentOn());
+      { const c = clone(habitCfg()); c[0].label = 'Renamed on B'; saveHabitCfg(c); }   // B changes another settings store, later
+      const c2 = pull(c1) || push();
+      ok('switch: it reaches a phone that changed another setting later', intentOn() && intentCfg().asked === T && habitCfg()[0].label === 'Renamed on B', [intentCfg(), habitCfg()[0]]);
+      ok('…so that phone does not offer it again', !intentOfferDue(intentCfg(), 99));
+      use('A'); pull(c2);
+      ok('…and that later change does not undo the switch on the first phone', intentOn() && habitCfg()[0].label === 'Renamed on B', [intentCfg(), habitCfg()[0]]);
+      tick(); use('B'); intentCfgSave({ on: false }); const c3 = push();
+      use('A'); pull(c3);
+      ok('switch: off on one phone later → off on the other, the offer still settled', !intentOn() && intentCfg().asked === T, intentCfg());
+    } finally {
+      window.todayStr = realToday; window.intentHour = realHour; window.fetch = fSnap; window.toast = tSnap;
+      clearTimeout(pushTimer); _pushPending = null; flushAutosave();
+      host.remove(); settingsPage = null; document.getElementById('milestone').classList.remove('on');
+      keys.forEach(k => { if (snap[k] == null) localStorage.removeItem(k); else localStorage.setItem(k, snap[k]); });
+      reloadCfg(); logDate = snapLog; loadDraft(); navigateTo('today');
+    }
+  })();
+
   // ---- two phones: what the sync fuzzer found (tests/sync-fuzz.js, 2026-11-22) ----
   (function () {
     const PK = ['dp.entries', 'dp.timelog', 'dp.timelogDel', 'dp.touched', 'dp.gym', 'dp.gymAt', 'dp.tlDirty'];

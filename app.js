@@ -336,7 +336,8 @@ function listMeta(store) { const v = safeParse(localStorage.getItem(store), {});
    before it is linked, never outrank the copy already on the Sheet. The pull takes, store by
    store, the copy changed later; see applyRemoteState. */
 const CFG_SYNC = [['habitcfg', 'dp.habitcfg'], ['actcfg', 'dp.actcfg'], ['deepcfg', 'dp.deepcfg'], ['gymcfg', 'dp.gymcfg'], ['corecfg', 'dp.corecfg'], ['daycfg', 'dp.daycfg'], ['gymgroups', 'dp.gymgroups'], ['navcfg', 'dp.navcfg'], ['projectnames', 'dp.pjnames'],
-  ['finbudget', 'dp.finbudget'], ['fincats', 'dp.fincats'], ['finset', 'dp.finset']];
+  ['finbudget', 'dp.finbudget'], ['fincats', 'dp.fincats'], ['finset', 'dp.finset'],
+  ['intentcfg', 'dp.intentcfg']];   // the morning intention's switch, and whether its offer was answered
 function cfgSave(store, value) {
   const prev = localStorage.getItem(store), next = JSON.stringify(value), ok = safeSet(store, next);
   const key = (CFG_SYNC.find(x => x[1] === store) || [])[0];
@@ -1065,7 +1066,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
    Deliberately conservative: a lone zero on an auto-mirrored counter is not content, and an
    all-false habits map is not content — but a SKIP (0) is, because choosing to skip is a
    choice you tapped. */
-const ENTRY_META = ['updatedAt', 'tasks', 'tasksPlanned', 'sample', 'habitsAt', 'autoAt', 'fieldAt', 'lift', 'hnotesAt'];   // hnotesAt (v281): a removed note's stamp is not a log   // lift: a Lift tick or a dismissed card is not a log
+const ENTRY_META = ['updatedAt', 'tasks', 'tasksPlanned', 'sample', 'habitsAt', 'autoAt', 'fieldAt', 'lift', 'hnotesAt', 'intent', 'intentDone', 'intentNote'];   // hnotesAt (v281): a removed note's stamp is not a log   // lift: a Lift tick or a dismissed card is not a log   // intent*: a morning intention and its answer are a plan, not a log (see MORNING INTENTION)
 function entryHasContent(en) {
   if (!en) return false;
   for (const k of Object.keys(en)) {
@@ -1466,6 +1467,7 @@ function pushState(now) {
       finaccts: finAccts(), fintx: finTx(), finmarks: finMarks(),
       finbudget: finBudgets(), fincats: safeParse(localStorage.getItem('dp.fincats'), []), finset: finSet(),
       meals: mealPlan(), meallib: mealLib(), mealshop: mealShop(),
+      intentcfg: safeParse(localStorage.getItem('dp.intentcfg'), null) || undefined,   // absent until set here: a phone that never chose has no say
       gapskip: safeParse(localStorage.getItem('dp.gapskip'), {}),
       awards: safeParse(localStorage.getItem('dp.awards'), {}),
       timelogDel: timelogDels(), listAt: listMeta('dp.listAt'), listDel: listMeta('dp.listDel'), gymAt: listMeta('dp.gymAt'), cfgAt: listMeta('dp.cfgAt') };
@@ -3315,6 +3317,7 @@ function renderToday() {
     ${glOpen ? `<div class="card gl-edit" data-gl-for="${glOpen.key}">${numCell(glOpen)}</div>` : ''}
     ${whatsNewHTML()}
     ${playNudgeHTML()}
+    ${intentSlotHTML()}
     ${secHTML}
 
     <div class="log-footer">
@@ -3503,6 +3506,7 @@ let _autosaveTimer, _pendingSave = null;
 function autosaveDraft() {
   try { refreshTodayRing(); } catch (e) {}
   try { liftSlotRefresh(); } catch (e) {}
+  try { intentSlotRefresh(); } catch (e) {}
   clearTimeout(_autosaveTimer);
   // Capture the target date + draft object NOW. loadDraft() reassigns the `draft`/`logDate`
   // globals when you switch day or tab, and the deep-clone means this reference stays intact —
@@ -3863,7 +3867,7 @@ function saveDraftNow(date, d) {
   const wrote = DB.putEntry(date, d);
   if (_draftBase.has(d)) _draftBase.set(d, JSON.parse(JSON.stringify(d)));
   refreshStreak();
-  if (date === todayStr()) checkStreakMilestone();   // full-screen reward at 3/5/7/10/14… days
+  if (date === todayStr() && entryHasContent(d)) checkStreakMilestone();   // full-screen reward at 3/5/7/10/14… days — only on a save that logged something: a morning intention alone must not set off a streak earned on another phone
   checkNewAwardsSoon(date);                          // tiered awards can land on any date edited
   pushWidgetData();                                  // keep the home-screen widget fresh (Play build 121+)
   scheduleInactivityReminder();
@@ -5978,7 +5982,7 @@ document.addEventListener('click', async (ev) => {
 function exportCSV() {
   const e = DB.entries(); const dates = Object.keys(e).sort();
   if (!dates.length) { toast('Nothing to export yet', true); return; }
-  const cols = ['date', 'mood', 'energy', 'sleepHours', 'deepWorkHours', 'tasksDone', 'tasksPlanned', 'workoutsDone', 'workoutDetail', 'timeSummary', 'wentWell', 'improve', 'journal', 'tasks', 'habitNotes'];
+  const cols = ['date', 'mood', 'energy', 'sleepHours', 'deepWorkHours', 'tasksDone', 'tasksPlanned', 'workoutsDone', 'workoutDetail', 'timeSummary', 'wentWell', 'improve', 'journal', 'tasks', 'habitNotes', 'intent', 'intentDone', 'intentNote'];
   // A lone \r is a row break to Excel, so it is quoted too. Seeded sample days are not the
   // person's data and stay out, as they do of a backup.
   const esc = v => { v = String(v == null ? '' : v).replace(/"/g, '""'); return /[",\n\r]/.test(v) ? `"${v}"` : v; };
@@ -6035,6 +6039,7 @@ function csviFieldIndex() {
   coreCfg().forEach(f => { if (f.type === 'scale' || f.type === 'num' || f.type === 'text') add(f.key, f.label, f.type); });
   deepCfg().forEach(sec => { (sec.scales || []).forEach(x => add(x.key, x.label, 'scale')); (sec.nums || []).forEach(x => add(x.key, x.label, 'num')); (sec.texts || []).forEach(x => add(x.key, x.label, 'text')); });
   add('workoutDetail', 'Workout details', 'text'); add('workoutsDone', 'Exercises done', 'num');
+  add('intent', 'Intention', 'text'); add('intentDone', 'Did it happen', 'text'); add('intentNote', 'Intention note', 'text');   // Daylog's own export comes back whole
   return ix;
 }
 /* Text → { kind, days: {date: fields}, rows, bad, moodsUnknown[], matched{activity: habitKey}, unmatched[], cols[] }
@@ -6728,6 +6733,7 @@ function renderDash() {
     ${monthCardHTML()}
     ${yearCardHTML()}
     ${chCardHTML()}
+    ${intentStatsHTML()}
 
     ${vsPastHTML()}
 
@@ -7224,6 +7230,7 @@ function historyDayHTML(d) {
     ${hero}
     ${nothing ? `<div class="card"><div class="empty">Nothing was logged on this day.</div></div>` : ''}
     ${tilesHTML}
+    ${sec('target', 'Intention', intentDayHTML(d, en))}
     ${sec('book', 'Reflection', refl)}
     ${sec('camera', 'Photos &amp; voice', pics + vl, mediaCountText({ p: photos.length, v: voices.length }))}
     ${sec('image', mems.length === 1 ? 'A memory from this day' : 'Memories from this day', memHTML, mems.length > 1 ? String(mems.length) : '')}
@@ -9928,6 +9935,285 @@ document.addEventListener('click', async (ev) => {
 });
 
 /* ============================================================
+   MORNING INTENTION, CLOSED IN THE EVENING (roadmap ▸ the 2026-11-29 research)
+
+   Optional and off by default. One short line in the morning ("Today I want to…"); in the
+   evening the Log shows it back with "Did it happen?": Yes / Partly / Not today, and an
+   optional line about it. Calm by rule: no notification, no count of days missed, nothing
+   about an intention that was never set or never answered. "Not today" is a fine answer.
+
+   When the Log shows what (intentPhase, today only; a past day opened in the Log shows the
+   question for the intention it has, and never asks for a new one):
+     no intention yet    the field, until 17:00 (INTENT_EVENING). After that nothing: an
+                         evening is not the time to plan the day, and an empty field then
+                         would read as "you missed it".
+     set, not answered   the line, quietly — until 17:00 or until a mood is logged (the
+                         evening log has begun), then the question.
+     answered            the line with the answer picked; tap another to change it, the same
+                         one to take it back. The day page in History has the same buttons.
+
+   Offered once: from INTENT_OFFER_DAYS days logged by hand, a card in the Log's top slot
+   (nudge kind 'intent', last in that queue). "Try it" and ✕ both settle it for good; after
+   that only Settings ▸ Log screen moves the switch.
+
+   Storage
+     the day      intent (the line), intentDone ('yes' | 'partly' | 'no'), intentNote: three
+                  plain fields of the day's entry. Each carries its own fieldAt stamp like
+                  mood or journal (entryFieldStamp at save, mergeFields on a pull), so the
+                  line typed on one phone and the answer tapped on the other both survive,
+                  and there is no merge code here to get wrong. They go wherever entries go
+                  (the Sheet state, backups, restore); the CSV export has a column for each.
+     not a log    all three are in ENTRY_META, so entryHasContent skips them: an intention
+                  alone, answered or not, never makes the day count as logged. The streak,
+                  awards, days logged, the welcome-back gap, the offer's own day count and
+                  the evening "Log my day" reminder all read entryHasContent / loggedByHand.
+     the switch   dp.intentcfg = { on, asked } — a settings-like store: CFG_SYNC (saved with
+                  cfgSave, stamped in dp.cfgAt), the push payload, BACKUP_KEYS. `asked` is
+                  the day the offer was answered, either way; it travels with the switch, so
+                  a second phone or a restored backup does not offer it again.
+   ============================================================ */
+const INTENT_FIELDS = ['intent', 'intentDone', 'intentNote'];   // every one is in ENTRY_META
+const INTENT_OUT = [['yes', 'Yes'], ['partly', 'Partly'], ['no', 'Not today']];
+const INTENT_OFFER_DAYS = 7;    // days logged by hand before the Log offers it
+const INTENT_EVENING = 17;      // local hour from which the Log asks "Did it happen?"
+const INTENT_MIN_CLOSED = 7;    // answered intentions before Stats says anything
+const INTENT_MIN_SIDE = 5;      // days with a mood on EACH side before the moods are compared (as TH_MIN)
+const INTENT_SAME = 0.4;        // a mood gap under this reads "about the same" (as Threads)
+const INTENT_MAX = 120, INTENT_NOTE_MAX = 140;
+
+function intentCfg() { return objOf(safeParse(localStorage.getItem('dp.intentcfg'), null)); }
+function intentOn() { return intentCfg().on === true; }
+function intentCfgSave(patch) { const ok = cfgSave('dp.intentcfg', Object.assign({}, intentCfg(), patch)); pushState(); return ok; }
+
+/* ---------- the day's three fields ---------- */
+function intentText(v, max) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, max); }
+/* One day's intention as every screen reads it: { text, done, note }, or null without a line.
+   An answer or a note left without its line (a merge can do that: one phone cleared the line,
+   the other answered it later) is not shown and not counted. */
+function intentOf(en) {
+  const text = en && typeof en.intent === 'string' ? en.intent.trim() : '';
+  if (!text) return null;
+  const done = INTENT_OUT.some(o => o[0] === en.intentDone) ? en.intentDone : null;
+  return { text, done, note: done && typeof en.intentNote === 'string' ? en.intentNote.trim() : '' };
+}
+function intentSet(en, text) {   // an emptied line takes its answer and note with it
+  const t = intentText(text, INTENT_MAX);
+  if (t) en.intent = t; else INTENT_FIELDS.forEach(k => { delete en[k]; });
+  return en;
+}
+function intentClose(en, done) {   // anything but yes / partly / no takes the answer back, and its note
+  if (INTENT_OUT.some(o => o[0] === done)) en.intentDone = done; else { delete en.intentDone; delete en.intentNote; }
+  return en;
+}
+function intentNoteSet(en, text) {
+  const t = intentText(text, INTENT_NOTE_MAX);
+  if (t) en.intentNote = t; else delete en.intentNote;
+  return en;
+}
+/* From the day page: the stored day through the Log's own save, as hnoteSave does, so only the
+   field that changed gets a new stamp and the rest of the day is left as it is. */
+function intentWrite(d, fn) {
+  flushAutosave();
+  const cur = DB.entry(d) || {}, en = JSON.parse(JSON.stringify(cur));
+  if (!en.habits) en.habits = {};
+  fn(en);
+  if (INTENT_FIELDS.every(k => en[k] === cur[k])) return false;
+  const ok = saveDraftNow(d, en);
+  if (logDate === d) loadDraft();
+  return ok !== false;
+}
+
+/* ---------- the Log ---------- */
+function intentMoodLogged(en) { const m = en && en.mood; return m != null && m !== '' && +m > 0; }
+/* What the Log shows for a day: '' nothing, 'ask' the field, 'set' the line, 'close' the question.
+   `hour` is the local hour for today, 24 for a past day. Pure. */
+function intentPhase(en, hour, on) {
+  if (!on) return '';
+  const it = intentOf(en);
+  if (!it) return hour < INTENT_EVENING ? 'ask' : '';
+  return it.done || hour >= INTENT_EVENING || intentMoodLogged(en) ? 'close' : 'set';
+}
+function intentHour() { return new Date().getHours(); }   // the phone's own clock; a function so a test can set the time of day
+let _intentEdit = false;   // the pencil was tapped: the line is a field again until it is set
+function intentLogKey() {
+  if (!draft) return '';
+  const today = logDate === todayStr();
+  const ph = intentPhase(draft, today ? intentHour() : 24, intentOn());
+  if (!ph) return '';
+  const it = intentOf(draft);
+  return ph + (it && it.done ? ':' + it.done : '') + (_intentEdit && it ? ':edit' : '') + (today ? '' : ':past');
+}
+function intentSegHTML(done) {
+  return `<div class="seg-row intent-seg" role="group" aria-label="Did it happen?">${INTENT_OUT.map(([v, l]) =>
+    `<button type="button" class="seg-btn${done === v ? ' on' : ''}" data-intent-done="${v}" aria-pressed="${done === v ? 'true' : 'false'}">${l}</button>`).join('')}</div>`;
+}
+function intentNoteHTML(it) {
+  return it.done ? `<input type="text" class="intent-note" data-intent-note maxlength="${INTENT_NOTE_MAX}" autocomplete="off" enterkeyhint="done" placeholder="A line about it, if you like" aria-label="A line about it" value="${escapeHtml(it.note)}">` : '';
+}
+function intentLogHTML(k) {
+  if (k === undefined) k = intentLogKey();
+  if (!k) return '';
+  const it = intentOf(draft), past = /:past/.test(k), ph = k.split(':')[0];
+  if (ph === 'ask' || /:edit/.test(k)) return `<div class="card intent-card">
+      <label class="intent-eyebrow" for="intent-in">${past ? 'That day I wanted to…' : 'Today I want to…'}</label>
+      <div class="intent-row"><input type="text" id="intent-in" maxlength="${INTENT_MAX}" autocomplete="off" enterkeyhint="done" placeholder="one thing, in a few words" value="${escapeHtml(it ? it.text : '')}">
+        <button type="button" class="btn btn-primary btn-sm" data-intent-set>Set</button></div>
+    </div>`;
+  const line = `<div class="intent-line"><span class="intent-text">${escapeHtml(it.text)}</span><button type="button" class="intent-edit" data-intent-edit aria-label="Change the line">${icon('pencil', 15)}</button></div>`;
+  if (ph === 'set') return `<div class="card intent-card"><div class="intent-eyebrow">Today I want to…</div>${line}</div>`;
+  return `<div class="card intent-card">
+      <div class="intent-eyebrow">${past ? 'That day you wanted to…' : 'Today you wanted to…'}</div>${line}
+      <div class="intent-q">Did it happen?</div>${intentSegHTML(it.done)}${intentNoteHTML(it)}
+    </div>`;
+}
+function intentSlotHTML() { _intentEdit = false; const k = intentLogKey(); return `<div id="intent-slot" data-k="${k}">${intentLogHTML(k)}</div>`; }
+/* Called from autosaveDraft: a mood tapped brings the question. Not while one of its own fields
+   is being typed in (the first letter of a line would turn the field into the line). */
+function intentSlotRefresh(force) {
+  const s = document.getElementById('intent-slot'); if (!s) return;
+  const a = document.activeElement;
+  if (!force && a && s.contains(a) && a.tagName === 'INPUT') return;
+  const k = intentLogKey(); if (!force && s.dataset.k === k) return;
+  s.dataset.k = k; s.innerHTML = intentLogHTML(k);
+}
+let _intentBusy = false;
+function intentCommit() {
+  const inp = document.getElementById('intent-in');
+  if (_intentBusy || !inp || !draft) return;
+  _intentBusy = true;   // drawing the slot again can blur the field it removes
+  try {
+    const was = JSON.stringify(INTENT_FIELDS.map(k => draft[k]));
+    intentSet(draft, inp.value);
+    _intentEdit = false;
+    if (JSON.stringify(INTENT_FIELDS.map(k => draft[k])) !== was) autosaveDraft();
+    intentSlotRefresh(true);
+  } finally { _intentBusy = false; }
+}
+document.addEventListener('input', (ev) => {
+  const t = ev.target; if (!t || !t.closest || !draft || !t.closest('#intent-slot')) return;
+  // Every keystroke goes into the draft and its autosave, like any Log field. Only the line itself
+  // here: its answer goes with it when the field is left empty (intentCommit), not mid-edit.
+  if (t.id === 'intent-in') { const v = intentText(t.value, INTENT_MAX); if (v) draft.intent = v; else delete draft.intent; autosaveDraft(); }
+  else if (t.hasAttribute('data-intent-note')) { intentNoteSet(draft, t.value); autosaveDraft(); }
+});
+document.addEventListener('focusout', (ev) => { if (ev.target && ev.target.id === 'intent-in') intentCommit(); });
+document.addEventListener('keydown', (ev) => {
+  const t = ev.target;
+  if (ev.key === 'Enter' && t && t.matches && t.matches('#intent-in, [data-intent-note]')) { ev.preventDefault(); t.blur(); }
+});
+document.addEventListener('change', (ev) => {   // the note on the day page
+  const t = ev.target, day = t && t.closest && t.hasAttribute('data-intent-note') ? t.closest('[data-intent-day]') : null;
+  if (day) intentWrite(day.dataset.intentDay, en => intentNoteSet(en, t.value));
+});
+document.addEventListener('click', (ev) => {
+  const t = ev.target; if (!t || !t.closest) return;
+  const of = t.closest('[data-intent-offer]');
+  if (of) {
+    const yes = of.dataset.intentOffer === 'yes';
+    intentCfgSave(yes ? { on: true, asked: todayStr() } : { asked: todayStr() });
+    const c = of.closest('.intent-offer'); if (c) c.remove();
+    if (yes) {
+      intentSlotRefresh(true);
+      toast(intentHour() < INTENT_EVENING ? 'It is on: the line is at the top of your Log' : 'It is on. Tomorrow the Log starts with “Today I want to…”');
+    }
+    buzz(yes ? 10 : 6); return;
+  }
+  const tg = t.closest('[data-intent-toggle]');
+  if (tg) {
+    const on = !intentOn();
+    intentCfgSave({ on, asked: intentCfg().asked || todayStr() });   // switched by hand: the offer is settled too
+    tg.classList.toggle('on', on); tg.setAttribute('aria-checked', on ? 'true' : 'false');
+    toast(on ? 'Morning intention is on' : 'Morning intention is off. What you wrote stays in History'); return;
+  }
+  if (t.closest('[data-intent-set]')) { intentCommit(); return; }
+  if (t.closest('[data-intent-edit]')) {
+    _intentEdit = true; intentSlotRefresh(true);
+    const i = document.getElementById('intent-in');
+    if (i) { try { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } catch (e) {} }
+    return;
+  }
+  const b = t.closest('[data-intent-done]');
+  if (!b) return;
+  const v = b.dataset.intentDone, day = b.closest('[data-intent-day]');
+  const pick = en => intentClose(en, (intentOf(en) || {}).done === v ? '' : v);   // the same one again takes it back
+  if (day) { intentWrite(day.dataset.intentDay, pick); histDayRefresh(); }
+  else if (b.closest('#intent-slot') && draft) { pick(draft); autosaveDraft(); intentSlotRefresh(true); }
+  buzz(8);
+});
+
+/* ---------- the offer ---------- */
+function intentOfferDue(cfg, days) { cfg = objOf(cfg); return cfg.on !== true && !cfg.asked && days >= INTENT_OFFER_DAYS; }
+function intentOfferShows(ci) {
+  const c = intentCfg();
+  if (c.on === true || c.asked) return false;                         // cheap first: handLoggedDays walks every day
+  if (String(ci || '').slice(-10) === todayStr()) return false;       // the day-5 question was settled today: one card a day
+  return intentOfferDue(c, handLoggedDays());
+}
+function intentOfferHTML() {
+  return `<div class="card fresh-card intent-offer">
+      <div class="fresh-body">
+        <div class="fresh-ico">🌱</div>
+        <div class="fresh-txt"><div class="fresh-t">A morning intention?</div><div class="fresh-l">One line in the morning: “Today I want to…”. In the evening the Log asks if it happened. No reminders, and “Not today” is a fine answer.</div></div>
+        <button type="button" class="fresh-x" data-intent-offer="no" aria-label="Dismiss">✕</button>
+      </div>
+      <button type="button" class="btn btn-primary btn-sm film-go" data-intent-offer="yes">Try it</button>
+    </div>`;
+}
+function intentSettingRowHTML() {
+  const on = intentOn();
+  return `<div class="at-row">
+          <div class="at-txt"><div class="at-lbl">🌱 Morning intention</div><div class="at-sub">“Today I want to…” in the morning; in the evening, did it happen?</div></div>
+          <button class="at-tog ${on ? 'on' : ''}" ${togAria(on, 'Morning intention')} data-intent-toggle><span class="at-knob"></span></button>
+        </div>`;
+}
+
+/* ---------- History ▸ the day page ---------- */
+function intentDayHTML(d, en) {
+  const it = intentOf(en); if (!it) return '';
+  return `<div class="hd-intent" data-intent-day="${escapeHtml(d)}"><div class="intent-text">${escapeHtml(it.text)}</div>
+      <div class="intent-q">Did it happen?</div>${intentSegHTML(it.done)}${intentNoteHTML(it)}</div>`;
+}
+
+/* ---------- Stats ----------
+   Follow-through is the plain share: answered "Yes" out of every intention answered. An unanswered
+   one is not a "no" and is not counted at all. The mood line compares the two clear answers (yes,
+   not today) and leaves "partly" out; it waits for INTENT_MIN_SIDE days with a mood on each side
+   and calls a gap under INTENT_SAME "about the same", as Threads does. Sample days never count. */
+function intentStats(e) {
+  e = e || DB.entriesRO();
+  const n = { yes: 0, partly: 0, no: 0 }, moods = { yes: [], no: [] };
+  Object.keys(e).forEach(d => {
+    const en = e[d]; if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !en || en.sample) return;
+    const it = intentOf(en); if (!it || !it.done) return;
+    n[it.done]++;
+    if (moods[it.done] && intentMoodLogged(en) && !isNaN(+en.mood)) moods[it.done].push(+en.mood);
+  });
+  const closed = n.yes + n.partly + n.no, mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  const ok = moods.yes.length >= INTENT_MIN_SIDE && moods.no.length >= INTENT_MIN_SIDE;
+  const gap = ok ? mean(moods.yes) - mean(moods.no) : null;
+  return { closed, yes: n.yes, partly: n.partly, no: n.no, show: closed >= INTENT_MIN_CLOSED,
+    rate: closed ? Math.round(n.yes / closed * 100) : null,
+    mood: { yes: mean(moods.yes), no: mean(moods.no), n: moods.yes.length, m: moods.no.length, ok, gap, same: ok && Math.abs(gap) < INTENT_SAME } };
+}
+function intentStatsHTML() {
+  if (!intentOn()) return '';
+  const s = intentStats(); if (!s.show) return '';
+  const n1 = v => (Math.round(v * 10) / 10).toFixed(1), m = s.mood;
+  const moodRow = m.ok
+    ? `<div class="mr-row"><span class="mr-row-n">Mood</span><span class="yr-vs"><b>${n1(m.yes)}</b> vs ${n1(m.no)}</span><span class="mr-row-v yr-d${m.same ? '' : m.gap > 0 ? ' up' : ' down'}">${m.same ? 'about the same' : (m.gap > 0 ? '+' : '−') + n1(Math.abs(m.gap))}</span></div>`
+    : `<div class="mr-row"><span class="mr-row-n">Mood</span><span class="hint">needs ${INTENT_MIN_SIDE} days with a mood on each side</span></div>`;
+  return `<div class="card intent-stat">
+    <h2 class="h2-icon">${hicon('target')}<span>Intentions</span><span class="hint" style="margin-left:auto">${s.closed} answered</span></h2>
+    <div class="intent-rate"><b>${s.rate}%</b><span>happened: ${s.yes} of ${s.closed}</span></div>
+    <div class="intent-bar" role="img" aria-label="${s.yes} yes, ${s.partly} partly, ${s.no} not today">${[['y', s.yes], ['p', s.partly], ['n', s.no]].filter(x => x[1]).map(x => `<i class="${x[0]}" style="flex:${x[1]}"></i>`).join('')}</div>
+    <div class="intent-legend"><span><i class="y"></i><b>${s.yes}</b> yes</span><span><i class="p"></i><b>${s.partly}</b> partly</span><span><i class="n"></i><b>${s.no}</b> not today</span></div>
+    <div class="intent-q">Mood on “yes” days vs “not today” days</div>
+    ${moodRow}
+    <div class="hint mr-note">Only the days you answered count, and “partly” is left out of the mood line. A pattern in your own log, not proof.</div>
+  </div>`;
+}
+
+/* ============================================================
    SCREEN: SETTINGS / MORE
    ============================================================ */
 let settingsPage = null;
@@ -10051,6 +10337,7 @@ function renderSettings() {
         ${secRow('ring', '🎯 Today ring', "how much of today you've logged")}
         ${secRow('onthisday', '🕰 On this day', 'your entry from a week / month / year ago')}
         ${secRow('moodgrid', '🎨 Mood grid', 'set mood and energy with one tap')}
+        ${intentSettingRowHTML()}
         ${flagRow('dp.hapticsOff', '📳 Haptic buzz', 'a short vibration when you complete something')}
         ${flagRow('dp.nudgeOff', '👋 Come-back nudges', 'if you stop logging: a few notifications, further and further apart, none after 30 days')}
         <div class="hint" style="margin-top:8px">To reorder or hide <b>any</b> Log card — tasks, checklist, workout, reflection, deep log — use <b>Customize ▸ Log screen sections</b>.</div>
@@ -12504,6 +12791,7 @@ const BACKUP_KEYS = ['entries', 'tasks', 'notes', 'plans', 'projects', 'pjnames'
   'usageDisclosure', 'exactAsked',
   'meals', 'meallib', 'mealshop',   // Meals: the plan, your meals, the shopping list
   'letters',                        // v270: sealed letters to future you (their photos/voice ride the media section)
+  'intentcfg',                      // the morning intention: on/off, and that its offer was answered
   /* Added v231, and the v231 note about it was WRONG. dp.settings — name, reminder time, sync
      URL — was never actually being lost: backupBlob() special-cased it as `{ settings:
      DB.settings() }` and importData had a matching `d.settings` branch, both there since the
@@ -13873,6 +14161,7 @@ function nudgeCardKind() {
   if (seen === todayStr()) return '';                                   // one card a day
   const ci = localStorage.getItem('dp.checkin') || '';
   if (!ci && addDays(firstSeenDate(), 4) <= todayStr()) return 'ask';
+  try { if (intentOfferShows(ci)) return 'intent'; } catch (e) {}       // the morning intention, offered once from 7 logged days
   return '';
 }
 let _ciDraft = '';   // the half-written answer survives a Log re-render
@@ -13921,6 +14210,7 @@ function nudgeCardHTML() {
       </div>
     </div>`;
   }
+  if (k === 'intent') return intentOfferHTML();
   if (k === 'ask') {
     return `<div class="card ci-card">
       <div class="fresh-t">One question, if you have a minute</div>
