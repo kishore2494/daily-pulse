@@ -1353,6 +1353,30 @@
     }
   }
 
+  // ---- audit 4: the lock and a clock set back only PART of the way ----
+  // v281 asked for the PIN when the clock was set back past the moment Daylog left. Set back to a
+  // minute after it left, 20 minutes later, the wall clock said "away 30 s" and the lock came down.
+  {
+    const oOn = window.lockOn, oShow = window.lockShow, oHide = window.lockHide, oAfter = window.lockAfterMin; let hid = 0;
+    try {
+      window.lockOn = () => true; window.lockShow = () => {}; window.lockHide = () => { hid++; }; window.lockAfterMin = () => 1;
+      _lk = null; _lockAway = 0; lockAway(); _lk = { mode: 'unlock', soft: true };
+      _lockAway = Date.now() - 30000;                         // the wall clock says: away 30 s
+      _lockAwayMono = lockMono() - 20 * 60000;                 // the monotonic clock says: 20 minutes
+      lockBack();
+      ok('audit 4 lock: a clock set back part of the way while away still asks for the PIN', hid === 0 && _lk.soft === false, { hid, lk: _lk });
+      _lk = null; _lockAway = 0; lockAway(); _lk = { mode: 'unlock', soft: true }; hid = 0;
+      _lockAway = Date.now() - 30 * 60000;                    // phone asleep: the wall clock ran on, the monotonic one barely
+      _lockAwayMono = lockMono() - 20000;
+      lockBack();
+      ok('audit 4 lock: …a long sleep (wall clock ahead of the monotonic one) is an ordinary long absence', hid === 0 && _lk.soft === false, { hid });
+      _lk = null; _lockAway = 0; lockAway(); _lk = { mode: 'unlock', soft: true }; hid = 0;
+      _lockAway = Date.now() - 20000; _lockAwayMono = lockMono() - 19000;
+      lockBack();
+      ok('audit 4 lock: …and a short honest absence still opens without the PIN', hid === 1, { hid });
+    } finally { window.lockOn = oOn; window.lockShow = oShow; window.lockHide = oHide; window.lockAfterMin = oAfter; _lk = null; _lockAway = 0; _lockAwayMono = null; }
+  }
+
   // ---- v281: habit notes merge per habit ----
   {
     const now0 = Date.now();

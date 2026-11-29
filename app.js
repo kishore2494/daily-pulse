@@ -622,6 +622,8 @@ var LOCK_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // recovery code letters: n
 var _lk = null;                   // the open keypad: { mode, buf, msg, … } or null
 var _lkTick = 0;                  // re-renders the "try again in" countdown
 var _lockAway = 0;                // when Daylog went into the background (0 = it has not)
+var _lockAwayMono = null;         // …and performance.now() then (audit 4: catches a clock set back part of the way)
+function lockMono() { try { return performance.now(); } catch (e) { return 0; } }
 
 function lockCfg() { const c = safeParse(localStorage.getItem('dp.lock'), null); return c && typeof c.hash === 'string' && typeof c.salt === 'string' && c.len >= 4 && c.len <= 6 ? c : null; }
 function lockOn() { return !!lockCfg(); }
@@ -810,13 +812,18 @@ function lockBackPress() {
    into the real lock, or Cancel would open the app for whoever picks the phone up. */
 function lockAway() {
   if (!lockOn() || _lockAway) return;
-  _lockAway = Date.now();
+  _lockAway = Date.now(); _lockAwayMono = lockMono();
   if (!_lk) lockShow('unlock', { soft: true });
 }
 function lockBack() {
   if (!_lockAway) return;
   let away = Date.now() - _lockAway; _lockAway = 0;
+  const mono = _lockAwayMono == null ? 0 : lockMono() - _lockAwayMono; _lockAwayMono = null;
   if (away < 0) away = Infinity;   // v281: the clock was set back while away: ask for the PIN, never skip it
+  /* audit 4: …or set back only part of the way (to a minute after Daylog left, 20 minutes later).
+     performance.now() cannot be set and never runs ahead of real time (it may lag it while the phone
+     sleeps), so a wall-clock absence shorter than it means the clock went back. 5 s for drift. */
+  else if (away + 5000 < mono) away = Infinity;
   const k = _lk; if (!k || !lockOn()) return;
   const m = lockAfterMin(), limit = m ? m * 60000 : LOCK_GRACE_MS;
   if (k.mode === 'unlock' && k.soft) { if (away < limit) lockHide(); else { k.soft = false; lockRender(); } return; }
