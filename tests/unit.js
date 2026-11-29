@@ -4045,6 +4045,7 @@
     window.toast = () => {};
     const host = document.createElement('div'); document.body.appendChild(host);
     const clone = v => JSON.parse(JSON.stringify(v));
+    const msOn = () => { const m = document.getElementById('milestone'); return !!(m && m.classList.contains('on')); };
     const logged = (n, from) => { const e = {}; for (let i = 0; i < n; i++) e[addDays(T, -(from || 1) - i)] = { mood: 6, journal: 'day ' + i, habits: {} }; return e; };
     try {
       localStorage.removeItem('dp.intentcfg'); localStorage.removeItem('dp.cfgAt');
@@ -4103,7 +4104,7 @@
       // a streak that reached a milestone elsewhere (another phone, a restore) is not celebrated by an intention
       DB.saveEntries(logged(3)); localStorage.removeItem('dp.milestones'); localStorage.removeItem('dp.celeb'); loadDraft();
       intentSet(draft, 'one thing'); autosaveDraft(); flushAutosave();
-      ok('ghost: saving an intention does not set off a streak celebration', loggedStreak() === 3 && !document.getElementById('milestone').classList.contains('on') && localStorage.getItem('dp.milestones') === null, localStorage.getItem('dp.milestones'));
+      ok('ghost: saving an intention does not set off a streak celebration', loggedStreak() === 3 && !msOn() && localStorage.getItem('dp.milestones') === null, localStorage.getItem('dp.milestones'));
       draft.mood = 6; autosaveDraft(); flushAutosave();
       ok('…a real log still moves the streak', loggedStreak() === 4);
       // it does not bridge a gap, and it is not "the last day you logged"
@@ -4332,7 +4333,7 @@
     } finally {
       window.todayStr = realToday; window.intentHour = realHour; window.fetch = fSnap; window.toast = tSnap;
       clearTimeout(pushTimer); _pushPending = null; flushAutosave();
-      host.remove(); settingsPage = null; document.getElementById('milestone').classList.remove('on');
+      host.remove(); settingsPage = null; { const m = document.getElementById('milestone'); if (m) m.classList.remove('on'); }
       keys.forEach(k => { if (snap[k] == null) localStorage.removeItem(k); else localStorage.setItem(k, snap[k]); });
       reloadCfg(); logDate = snapLog; loadDraft(); navigateTo('today');
     }

@@ -30,7 +30,10 @@
              edit / tick / delete / reorder; time blocks start / switch / stop (startAct), add,
              edit, delete (timelogForget), each followed by the debounced syncTimelogNow that
              re-sums the day's timeSummary — or, sometimes, the app is killed before it fires;
-             gym ticks, un-ticks and logs (persistGym).
+             gym ticks, un-ticks and logs (persistGym); the morning intention: its line, its
+             answer and its note, each a day field with its own stamp, saved as the Log does
+             (saveDraftNow) or as the day page does (intentWrite), and its on/off switch
+             (intentCfgSave, a settings-like store).
      sync    pull (apply the Sheet now); pull-start / pull-end (the reply is applied later, after
              this phone and others did more — the JSONP round trip); stale pull (an older Sheet
              version); the 1.2 s push debounce firing; going offline / online (pushes fail); a slow
@@ -83,7 +86,7 @@
   const DAY_MS = 864e5;
   const DEBOUNCE = 1200;   // pushState's debounce
   const STORES = ['tasks', 'notes'];
-  const MANUAL = ['mood', 'journal'];
+  const MANUAL = ['mood', 'journal', 'intent', 'intentDone', 'intentNote'];   // intent*: the morning intention's three fields
   /* Violations the app is known to have (found by this fuzzer, reported, not yet fixed). Each is a
      function of a failure record; a match tags it instead of failing the run. */
   const KNOWN = {
@@ -158,7 +161,7 @@
   /* ---------------- generating a run (pure data, so it can be replayed and shrunk) ---------------- */
   const ACTS = ['work', 'gymt', 'learn', 'travel'];
   const SYNC_OPS = [['pull', 12], ['pullStart', 4], ['pullEnd', 4], ['stale', 3], ['flush', 3], ['offline', 4], ['lag', 3], ['deliver', 3]];
-  const EDIT_OPS = [['mood', 8], ['journal', 7], ['habit', 10], ['task', 10], ['note', 7], ['tl', 15], ['gym', 8], ['cfg', 4], ['hnote', 5]];
+  const EDIT_OPS = [['mood', 8], ['journal', 7], ['habit', 10], ['task', 10], ['note', 7], ['tl', 15], ['gym', 8], ['cfg', 4], ['hnote', 5], ['intent', 7]];
   const KINDS = SYNC_OPS.concat(EDIT_OPS), KSUM = KINDS.reduce((s, k) => s + k[1], 0);
   function gen(seed) {
     s32 = seed;
@@ -185,7 +188,7 @@
      before/after diff of what the real save path stored, so the bookkeeping cannot drift from
      what the app actually wrote. */
   function before() {
-    const o = { lists: {}, tl: ids(DB.timelog()), entries: DB.entries(), gym: objOf(DB.gym()), cfg: canonJSON(habitCfg()) };
+    const o = { lists: {}, tl: ids(DB.timelog()), entries: DB.entries(), gym: objOf(DB.gym()), cfg: canonJSON(habitCfg()), icfg: canonJSON(intentCfg()) };
     STORES.forEach(s => { o.lists[s] = ids(readList(s)); });
     return o;
   }
@@ -226,6 +229,8 @@
     const hc = canonJSON(habitCfg());
     // the stamp the app actually wrote (v281: max(now, last + 1)), like the day fields' fieldAt
     if (hc !== b.cfg) stampIt(truth.cfg, 'habitcfg', { stamp: +objOf(listMeta('dp.cfgAt')).habitcfg || now, phone: p, json: hc });
+    const ic = canonJSON(intentCfg());   // the morning intention's switch: another whole setting
+    if (ic !== b.icfg) stampIt(truth.cfg, 'intentcfg', { stamp: +objOf(listMeta('dp.cfgAt')).intentcfg || now, phone: p, json: ic });
     const g = objOf(DB.gym());
     new Set([...Object.keys(g), ...Object.keys(b.gym)]).forEach(d => ['done', 'log'].forEach(part => {
       const x = objOf(objOf(g[d])[part]), y = objOf(objOf(b.gym[d])[part]);
@@ -339,6 +344,15 @@
     } else if (op.k === 'hnote') {   // a note on one habit for one day (v281: merged per habit)
       const d = at(DAYS, r[0]), k = at(HK, r[1]), txt = r[2] < 0.2 ? '' : 'N' + (++ver);
       hnoteSave(k, d, txt); what = 'hnote ' + d.slice(5) + ' ' + k + '=' + JSON.stringify(txt);
+    } else if (op.k === 'intent') {   // the morning intention: three day fields, and the switch
+      const d = at(DAYS, r[0]), page = r[3] < 0.5;
+      // as the day page writes it (intentWrite) or as the Log's autosave does (saveDraftNow)
+      const write = fn => { if (page) intentWrite(d, fn); else saveDay(d, fn, 'intent'); };
+      const via = page ? ' (day page)' : ' (Log)';
+      if (r[1] < 0.12) { intentCfgSave({ on: !intentOn(), asked: DAYS[2] }); what = 'intention switch ' + (intentOn() ? 'on' : 'off'); }
+      else if (r[1] < 0.5) { const v = r[2] < 0.15 ? '' : 'I' + (++ver); write(en => { intentSet(en, v); }); what = 'intent ' + d.slice(5) + '=' + JSON.stringify(v) + via; }
+      else if (r[1] < 0.82) { const v = at(['yes', 'partly', 'no', ''], r[2]); write(en => { intentClose(en, v); }); what = 'intent answer ' + d.slice(5) + '=' + JSON.stringify(v) + via; }
+      else { const v = r[2] < 0.2 ? '' : 'n' + (++ver); write(en => { intentNoteSet(en, v); }); what = 'intent note ' + d.slice(5) + '=' + JSON.stringify(v) + via; }
     } else if (op.k === 'cfg') {   // rename a habit: a settings-like store, saved whole
       const c = clone(habitCfg()), h = at(c, r[0]);
       if (h) { h.label = 'H' + (++ver); saveHabitCfg(c); what = 'habit rename ' + h.key + '=' + h.label; } else what = 'cfg (no habits)';
@@ -348,7 +362,7 @@
   }
 
   /* ---------------- the end state ---------------- */
-  const SECTIONS = ['entries', 'tasks', 'notes', 'timelog', 'gym', 'habitcfg', 'actcfg', 'awards', 'gapskip'];
+  const SECTIONS = ['entries', 'tasks', 'notes', 'timelog', 'gym', 'habitcfg', 'actcfg', 'awards', 'gapskip', 'intentcfg'];
   const STAMPS = ['timelogDel', 'listAt', 'listDel', 'gymAt', 'cfgAt'];
   /* What this phone would push, section by section — the canonical state. Taken from a real
      pushState call that is captured instead of sent; dp.touched is put back. */

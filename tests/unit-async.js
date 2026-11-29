@@ -445,6 +445,33 @@
       }
     }
 
+    /* the morning intention survives a backup and a restore: the day's three fields and the switch */
+    {
+      const ks = ['dp.entries', 'dp.intentcfg', 'dp.cfgAt', 'dp.settings', 'dp.touched', 'dp.sampleMeta'];
+      const sn = {}; ks.forEach(k => { sn[k] = localStorage.getItem(k); });
+      const pushSnap = window.pushState, pullSnap = window.pullState, confSnap3 = window.confirm;
+      try {
+        window.pushState = () => {}; window.pullState = () => {}; window.confirm = () => true;
+        const D = addDays(T, -3);
+        localStorage.setItem('dp.entries', JSON.stringify({ [D]: { intent: 'call the dentist', intentDone: 'partly', intentNote: 'left a message', habits: {}, updatedAt: new Date().toISOString(), fieldAt: { intent: 5, intentDone: 6, intentNote: 7 } },
+          [addDays(T, -2)]: { mood: 7, intent: 'a walk', habits: {} } }));
+        localStorage.setItem('dp.intentcfg', JSON.stringify({ on: true, asked: D }));
+        const file = new File([JSON.stringify(Object.assign({ _at: Date.now() }, backupBlob().data))], 'b.json', { type: 'application/json' });
+        localStorage.setItem('dp.entries', '{}'); localStorage.removeItem('dp.intentcfg');   // a new phone
+        ok('(before the restore: nothing here, and the feature is off)', !intentOn() && !DB.entry(D));
+        let restored = null; importData(file, okk => { restored = okk; });
+        await until(() => restored !== null);
+        ok('restore: the day comes back with its intention, answer and note', restored === true && JSON.stringify(intentOf(DB.entry(D))) === JSON.stringify({ text: 'call the dentist', done: 'partly', note: 'left a message' }), DB.entry(D));
+        ok('…with the stamps it was saved with', JSON.stringify((DB.entry(D) || {}).fieldAt) === JSON.stringify({ intent: 5, intentDone: 6, intentNote: 7 }), (DB.entry(D) || {}).fieldAt);
+        ok('…the switch comes back on, and the offer stays settled', intentOn() && intentCfg().asked === D, intentCfg());
+        ok('…and a restored intention-only day is still not a logged day', contentDates().join() === addDays(T, -2), contentDates());
+      } finally {
+        window.pushState = pushSnap; window.pullState = pullSnap; window.confirm = confSnap3;
+        ks.forEach(k => { if (sn[k] != null) localStorage.setItem(k, sn[k]); else localStorage.removeItem(k); });
+        navigateTo('today');
+      }
+    }
+
     /* v253: native build 119 — notification taps applied at their own time; a dismissed share sheet is not a backup */
     {
       const capSnap3 = window.Capacitor, tlSnap = localStorage.getItem('dp.timelog'), lbSnap = localStorage.getItem('dp.lastBackup');
