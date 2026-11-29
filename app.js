@@ -1782,6 +1782,10 @@ function applyRemoteState(remote) {
     const local = DB.entries();
     Object.keys(remote.entries).forEach(d => {
       const r = remote.entries[d], l = local[d];
+      // audit 4: a day that is not a day (null, a string, a key that is no date — a hand-edited _State
+      // or backup) is dropped, and the clean copy pushed back. A null over a day held here threw and
+      // failed every pull; a string was spread into the day as "0", "1", …; junk keys broke Stats.
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !r || typeof r !== 'object' || Array.isArray(r)) { remoteBehind = true; return; }
       if (!l) { local[d] = r; changed = true; return; }
       const rNewer = (r.updatedAt || '') >= (l.updatedAt || '');
       const older = rNewer ? l : r, newer = rNewer ? r : l;

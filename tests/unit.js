@@ -1377,6 +1377,29 @@
     } finally { window.lockOn = oOn; window.lockShow = oShow; window.lockHide = oHide; window.lockAfterMin = oAfter; _lk = null; _lockAway = 0; _lockAwayMono = null; }
   }
 
+  // ---- audit 4: a pull whose days are not days ----
+  // A null, a string or a non-date key in the Sheet's entries (a hand-edited _State or backup, an old
+  // bug) used to land as-is: null and junk keys were stored (Stats reads every key as a date), a
+  // string was spread into the day as "0", "1", … fields, and a null over a day this phone had threw,
+  // failing every pull — for ever, under a dp.pullFirst hold, since then nothing ever pushed.
+  {
+    const ks = ['dp.entries', 'dp.touched', 'dp.settings'];
+    const sn = {}; ks.forEach(k => { sn[k] = localStorage.getItem(k); });
+    try {
+      localStorage.setItem('dp.settings', JSON.stringify({ syncUrl: '' }));
+      const D1 = addDays(todayStr(), -40), D2 = addDays(todayStr(), -41), D3 = addDays(todayStr(), -42), D4 = addDays(todayStr(), -43);
+      const iso = new Date(Date.now() - 864e5).toISOString();
+      localStorage.setItem('dp.entries', JSON.stringify({ [D2]: { mood: 6, updatedAt: iso }, [D3]: { mood: 4, updatedAt: iso } }));
+      localStorage.setItem('dp.touched', String(Date.now() - 864e5));
+      let threw = null;
+      try { applyRemoteState({ touched: Date.now(), entries: { [D1]: null, [D2]: 'oops', [D3]: null, '': { mood: 9 }, 'not-a-day': { mood: 9 }, [D4]: { mood: 8, updatedAt: new Date().toISOString() } } }); }
+      catch (e) { threw = String(e && e.message || e); }
+      const E = DB.entries();
+      ok('audit 4 pull: days that are not days are ignored, the real one still merges', threw === null && !(D1 in E) && !('' in E) && !('not-a-day' in E) && E[D4] && E[D4].mood === 8, { threw, keys: Object.keys(E) });
+      ok('audit 4 pull: …and the days this phone holds are left as they were', E[D2] && E[D2].mood === 6 && !('0' in E[D2]) && E[D3] && E[D3].mood === 4, { d2: E[D2], d3: E[D3] });
+    } finally { ks.forEach(k => { if (sn[k] != null) localStorage.setItem(k, sn[k]); else localStorage.removeItem(k); }); }
+  }
+
   // ---- v281: habit notes merge per habit ----
   {
     const now0 = Date.now();
