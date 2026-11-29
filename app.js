@@ -15381,7 +15381,8 @@ function yrCards(r, p) {
 let yrY = null, yrPage = 0;
 function yrOpen(y) {
   yrY = String(y); yrPage = 0;
-  try { safeSet('dp.yrSeen', yrY); } catch (e) {}
+  // audit 4: only the year the Log is offering, in its window, counts as seen: a look at the Stats card in July used up the December offer
+  if (yrY === yrFresh()) { try { safeSet('dp.yrSeen', yrY); } catch (e) {} }
   let el = document.getElementById('yrdeck');
   if (!el) { el = document.createElement('div'); el.id = 'yrdeck'; el.className = 'sharesheet'; document.body.appendChild(el); }
   el.classList.add('on');

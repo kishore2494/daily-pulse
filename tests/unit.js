@@ -1233,7 +1233,7 @@
       ok('yr: a year with too little before it has no comparison card', yrCards(yearReview('2024'), null).every(c => !/^vs /.test(c.t)));
       yrOpen('2025');
       const deck = () => document.getElementById('yrdeck');
-      ok('yr: the deck opens on the first card and remembers the year as seen', deck().classList.contains('on') && /Your 2025/.test(deck().textContent) && localStorage.getItem('dp.yrSeen') === '2025');
+      ok('yr: the deck opens on the first card (and marks 2025 seen only while the Log offers it)', deck().classList.contains('on') && /Your 2025/.test(deck().textContent) && (localStorage.getItem('dp.yrSeen') === '2025') === (yrFresh() === '2025'));
       deck().querySelector('[data-yr-step="1"]').click();
       ok('yr: Next goes to month by month', /Month by month/.test(deck().textContent) && deck().querySelectorAll('.yr-m').length === 12);
       deck().querySelector('[data-yr-go="2024"]').click();
@@ -1533,6 +1533,10 @@
       ypYear = 2019;
       ok('audit4 yp: a year with no moods any more falls back to this one', new RegExp(new Date().getFullYear() + ' in pixels').test(yearPixelsHTML()), yearPixelsHTML().slice(0, 200));
       ypYear = null;
+      // opening a year outside the Log's offer window (Stats, any time of year) does not use up the December offer
+      localStorage.removeItem('dp.yrSeen'); yrOpen('2019'); yrClose();
+      ok('audit4 yr: a look at a year outside its offer window leaves the Log offer for later', localStorage.getItem('dp.yrSeen') === null, localStorage.getItem('dp.yrSeen'));
+      if (yrFresh()) { yrOpen(yrFresh()); yrClose(); ok('audit4 yr: …the offered year, opened in its window, counts as seen', localStorage.getItem('dp.yrSeen') === yrFresh()); }
       // the My year share card (and Stats) default to a year with days, not the calendar year
       DB.saveEntries((() => { const o = {}; for (let i = 1; i <= 20; i++) o['2024-03-' + String(i).padStart(2, '0')] = { mood: 6, journal: 'x' }; return o; })());
       ok('audit4 yr: with only 2024 logged, the default year is 2024', yrDefault() === '2024' && /Your 2024/.test(yearCardHTML()), yrDefault());
