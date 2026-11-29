@@ -6008,7 +6008,7 @@ var CSVI_COLS = {
 var CSVI_TEXT = ['journal', 'wentWell', 'improve'];
 function csviKey(h) { return String(h == null ? '' : h).toLowerCase().replace(/[^a-z0-9]/g, ''); }
 function csviHabitIndex() {
-  const ix = {};
+  const ix = Object.create(null);   // audit 4: no prototype, or a column called "constructor" found Object here
   habitCfg().forEach(h => [h.key, h.label].forEach(n => { const k = csviKey(n); if (k && !(k in ix)) ix[k] = h.key; }));
   return ix;
 }
@@ -6022,15 +6022,21 @@ function csviNum(v, lo, hi) {
 }
 function csviNote(v, daylio) {   // Daylio notes can carry <br> and a few tags; a sheet's "sleep <6h, mood >7" is text (v281)
   if (!daylio) return String(v == null ? '' : v).replace(/\r\n?/g, '\n').trim();
+  // audit 4: one pass, so "&amp;lt;" (the text &lt;) is not decoded twice into "<"; numeric entities too
+  const NAMED = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
   return String(v == null ? '' : v).replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>\s*<p>/gi, '\n\n').replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
+    .replace(/&(nbsp|amp|lt|gt|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi, (m, e) => {
+      if (e[0] !== '#') return NAMED[e.toLowerCase()];
+      const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : +e.slice(1);
+      return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : m;
+    }).trim();
 }
 function csviRealDay(d) { return !!d && todayStr(new Date(d + 'T12:00:00')) === d; }
 /* v280: every other daily field Daylog has (the core fields and the deep metrics, matched by key or
    label), so a sheet's stress, focus, weight or expenses land in their own fields instead of being
    dropped. CSVI_COLS keeps its own handling (Daylio moods, the 1–5 scale, joined notes). */
 function csviFieldIndex() {
-  const ix = {}, own = new Set(Object.keys(CSVI_COLS));
+  const ix = Object.create(null), own = new Set(Object.keys(CSVI_COLS));
   const add = (key, label, type) => { if (own.has(key)) return; [key, label].forEach(n => { const k = csviKey(n); if (k && !(k in ix)) ix[k] = { key, label: label || key, type }; }); };
   coreCfg().forEach(f => { if (f.type === 'scale' || f.type === 'num' || f.type === 'text') add(f.key, f.label, f.type); });
   deepCfg().forEach(sec => { (sec.scales || []).forEach(x => add(x.key, x.label, 'scale')); (sec.nums || []).forEach(x => add(x.key, x.label, 'num')); (sec.texts || []).forEach(x => add(x.key, x.label, 'text')); });
@@ -6047,6 +6053,17 @@ function entriesFromCSV(text, opts) {
   Object.keys(CSVI_COLS).forEach(f => { const i = head.findIndex(h => CSVI_COLS[f].includes(h)); if (i >= 0) col[f] = i; });
   const daylio = head.includes('fulldate') && head.includes('activities');
   if (daylio) col.date = head.indexOf('fulldate');
+  else {
+    // audit 4: a sheet with "Day" (Monday, Tuesday…) before "Date" took the weekday column and read
+    // no date at all. Of the columns named like a date, the one whose cells read as dates wins; a
+    // tie goes to the name order (date, day, full_date).
+    const cands = head.map((h, i) => i).filter(i => CSVI_COLS.date.includes(head[i]));
+    if (cands.length > 1) {
+      const sample = rows.slice(1, 201), score = i => sample.filter(r => csvDate(r[i]) || csvDate(r[i], 'mdy')).length;
+      cands.sort((a, b) => score(b) - score(a) || CSVI_COLS.date.indexOf(head[a]) - CSVI_COLS.date.indexOf(head[b]));
+      col.date = cands[0];
+    }
+  }
   if (col.date == null) return { error: 'No date column. The first row needs a column called "date".' };
   // v281: one day/month order for the whole file. 05/11/2026 is 5 Nov to most of the world and
   // 11 May in the US: a first part above 12 anywhere means day/month, a second part above 12 means
@@ -6062,14 +6079,16 @@ function entriesFromCSV(text, opts) {
   if (!daylio) head.forEach((h, i) => { const f = fx[h]; if (f && !fieldTaken.has(f.key) && !Object.values(col).includes(i) && !(i in habitCols)) { fieldCols[i] = f; fieldTaken.add(f.key); } });
   const titleI = head.indexOf('notetitle'), actI = head.indexOf('activities');
   const acc = {}, moodsUnknown = new Set(), matched = {}, unmatched = new Set();
-  let bad = 0, nums = [];
+  let bad = 0, future = 0, nums = [];
+  const today = todayStr();
   rows.slice(1).forEach(r => {
     const d = csvDate(r[col.date], order);
     if (!csviRealDay(d)) { bad++; return; }
+    if (d > today) { future++; return; }   // audit 4: the Log cannot be written ahead (its picker stops at today), and the Money import skips these too
     const a = acc[d] || (acc[d] = { moods: [], nmoods: [], notes: [], habits: {}, acts: [], f: {} });
     if (col.mood != null) {
       const raw = String(r[col.mood] || '').trim(), lbl = raw.toLowerCase();
-      if (raw && lbl in CSVI_DAYLIO_MOOD) a.moods.push(CSVI_DAYLIO_MOOD[lbl]);
+      if (raw && Object.prototype.hasOwnProperty.call(CSVI_DAYLIO_MOOD, lbl)) a.moods.push(CSVI_DAYLIO_MOOD[lbl]);
       else if (raw && /^\d+([.,]\d+)?$/.test(raw)) { const n = Number(raw.replace(',', '.')); if (n >= 1 && n <= 10) { a.nmoods.push(n); nums.push(n); } else moodsUnknown.add(raw); }
       else if (raw) moodsUnknown.add(raw);
     }
@@ -6115,8 +6134,9 @@ function entriesFromCSV(text, opts) {
   });
   const cols = Object.keys(col).filter(f => f !== 'date').concat(Object.values(habitCols).map(k => 'habit:' + k), Object.values(fieldCols).map(f => f.key));
   const labels = {}; Object.values(fieldCols).forEach(f => { labels[f.key] = f.label; });
-  if (!Object.keys(days).length) return { error: bad ? 'No row had a date Daylog could read' : 'The file has dates but nothing Daylog can use next to them' };
-  return { kind: daylio ? 'daylio' : 'table', days, rows: rows.length - 1, bad, moodsUnknown: [...moodsUnknown], matched, unmatched: [...unmatched], cols, labels,
+  if (!Object.keys(days).length) return { error: future && !Object.keys(acc).length ? 'Every date in the file is after today, and Daylog only logs days that have happened'
+    : bad && !Object.keys(acc).length ? 'No row had a date Daylog could read' : 'The file has dates but nothing Daylog can use next to them' };
+  return { kind: daylio ? 'daylio' : 'table', days, rows: rows.length - 1, bad, future, moodsUnknown: [...moodsUnknown], matched, unmatched: [...unmatched], cols, labels,
     canSpread, fiveScale, dateOrder: order, dateAsk: dateAsk || !!opts.order && !daylio };
 }
 /* What importing would do to the days already here: new days, days that gain something, days that
@@ -6177,6 +6197,7 @@ function csviCardHTML() {
     if (p.unmatched.length) li.push(`Other activities (${p.unmatched.length}) are kept in that day's note: ` + escapeHtml(p.unmatched.slice(0, 6).join(', ')) + (p.unmatched.length > 6 ? '…' : ''));
     if (p.moodsUnknown.length) li.push('Moods Daylog does not know were left out: ' + escapeHtml(p.moodsUnknown.slice(0, 5).join(', ')));
     if (p.bad) li.push(`${p.bad} row${p.bad === 1 ? '' : 's'} skipped: no date Daylog could read`);
+    if (p.future) li.push(`${p.future} row${p.future === 1 ? '' : 's'} skipped: dated after today`);
     if (p.canSpread) li.push(p.fiveScale
       ? `Every mood in the file is 1–5, so they are read as a 1–5 scale (3 → 6, 5 → 10). <button type="button" class="linkbtn" data-csvi-opt="noSpread">They are out of 10</button>`
       : `Moods are taken as written, out of 10. <button type="button" class="linkbtn" data-csvi-opt="spread">They are 1–5</button>`);
@@ -19223,17 +19244,18 @@ function mnImportHTML() {
 
 /* ---- CSV: a real parser, because bank statements contain commas inside quotes ---- */
 function csvParse(text) {
-  const rows = []; let row = [], cell = '', q = false;
+  const rows = []; let row = [], cell = '', q = false, fresh = true;
   const s = String(text).replace(/\r\n?/g, '\n');
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (q) {
       if (c === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; }
       else cell += c;
-    } else if (c === '"') q = true;
-    else if (c === ',') { row.push(cell); cell = ''; }
-    else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
-    else cell += c;
+    } else if (c === '"' && fresh) { q = true; fresh = false; }   // only a cell's FIRST character opens quotes (audit 4):
+    // a lone " mid-cell (`my 5" screen`) used to open a quoted cell that swallowed the rest of the file
+    else if (c === ',') { row.push(cell); cell = ''; fresh = true; }
+    else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; fresh = true; }
+    else { cell += c; fresh = false; }
   }
   if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
   return rows.filter(r => r.some(x => String(x).trim() !== ''));

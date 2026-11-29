@@ -1310,6 +1310,49 @@
     }
   }
 
+  // ---- audit 4: CSV import with odd and hostile files ----
+  {
+    const hSnap = localStorage.getItem('dp.habitcfg');
+    try {
+      localStorage.setItem('dp.habitcfg', JSON.stringify([{ key: 'workout', emoji: '💪', label: 'Workout' }, { key: 'reading', emoji: '📚', label: 'Reading' }])); reloadCfg();
+      // BOM, CRLF, a quoted newline, an empty column, a duplicate date: the plain cases still hold
+      const A = entriesFromCSV('﻿date,mood,,notes\r\n2026-07-01,7,,"line one\r\nline two"\r\n2026-07-01,9,,second\r\n');
+      ok('audit 4 csv: BOM + CRLF + quoted newline + empty column + a repeated date read as one day', !A.error && A.days['2026-07-01'].mood === 8 && A.days['2026-07-01'].journal === 'line one\nline two\n\nsecond' && A.bad === 0, A);
+      // a "Day" column of weekday names before the "Date" column
+      const D = entriesFromCSV('Day,Date,Mood\nMonday,2026-11-23,7\nTuesday,2026-11-24,6\n');
+      ok('audit 4 csv: a weekday "Day" column before "Date" does not hide the dates', !D.error && D.days['2026-11-23'] && D.days['2026-11-23'].mood === 7 && D.days['2026-11-24'] && D.bad === 0, D);
+      const D2 = entriesFromCSV('Date,Day,Mood\n2026-11-23,Monday,7\n');
+      ok('audit 4 csv: …and the usual order still works', !D2.error && D2.days['2026-11-23'].mood === 7, D2);
+      // a quote inside an unquoted cell is a character, not the start of a quoted cell
+      const Q = entriesFromCSV('date,notes,mood\n2026-07-01,my 5" screen cracked,6\n2026-07-02,fine,7\n2026-07-03,"quoted, with comma",8\n');
+      ok('audit 4 csv: a stray quote mid-cell does not swallow the rest of the file', !Q.error && Q.days['2026-07-01'] && Q.days['2026-07-01'].journal === 'my 5" screen cracked' && Q.days['2026-07-01'].mood === 6
+        && Q.days['2026-07-02'] && Q.days['2026-07-02'].mood === 7 && Q.days['2026-07-03'] && Q.days['2026-07-03'].journal === 'quoted, with comma', Q.days);
+      ok('audit 4 csv: csvParse keeps a mid-cell quote and still reads "" inside quotes', JSON.stringify(csvParse('a,b"c,"d ""e"""\n')) === JSON.stringify([['a', 'b"c', 'd "e"']]), csvParse('a,b"c,"d ""e"""\n'));
+      // Daylio: entities decoded once, numeric ones too
+      const E = entriesFromCSV('full_date,date,weekday,time,mood,activities,note_title,note\n2026-07-03,Jul 3,Friday,21:10,good,,,"I typed &amp;lt;3 &#8217;ok&#x2019; &amp;amp;"\n');
+      ok('audit 4 csv: a Daylio note decodes each entity once (&amp;lt; stays &lt;), numeric ones included', E.days['2026-07-03'].journal === 'I typed &lt;3 ’ok’ &amp;', E.days['2026-07-03']);
+      // names that live on every object's prototype
+      const P = entriesFromCSV('date,constructor,mood\n2026-07-04,yes,constructor\n');
+      ok('audit 4 csv: a column or mood called "constructor" is not read as a habit, a field or a mood', !!P.error && /nothing Daylog can use/.test(P.error), P);
+      const P2 = entriesFromCSV('full_date,date,weekday,time,mood,activities,note_title,note\n2026-07-04,Jul 4,Saturday,10:00,good,constructor | Workout,,\n');
+      ok('audit 4 csv: …nor a Daylio activity called "constructor"', P2.days['2026-07-04'].habits && Object.keys(P2.days['2026-07-04'].habits).join() === 'workout' && /constructor/.test(P2.days['2026-07-04'].journal) && P2.unmatched.includes('constructor'), P2.days['2026-07-04']);
+      // future dates: the Log cannot be written ahead (its date picker stops at today), and neither can an import
+      const fut = addDays(todayStr(), 3);
+      const F = entriesFromCSV('date,mood\n' + fut + ',7\n2026-07-05,6\n');
+      ok('audit 4 csv: a day in the future is skipped and counted, like the Money import does', !F.error && !F.days[fut] && F.days['2026-07-05'] && F.future === 1, F);
+      const F2 = entriesFromCSV('date,mood\n' + fut + ',7\n');
+      ok('audit 4 csv: …a file with only future days says why', !!F2.error && /after today/.test(F2.error), F2);
+      // a big file stays quick
+      let big = 'date,mood,notes\n'; const d0 = new Date('2000-01-01T12:00:00');
+      for (let i = 0; i < 6000; i++) { const dd = new Date(d0); dd.setDate(dd.getDate() + i); big += todayStr(dd) + ',' + (1 + i % 10) + ',"day ' + i + ', a note with ""quotes"" and a comma"\n'; }
+      const t0 = Date.now(), B = entriesFromCSV(big), ms = Date.now() - t0;
+      ok('audit 4 csv: 6,000 rows read in well under 2 s', !B.error && Object.keys(B.days).length === 6000 && ms < 2000, { ms, n: Object.keys(B.days || {}).length });
+    } finally {
+      if (hSnap != null) localStorage.setItem('dp.habitcfg', hSnap); else localStorage.removeItem('dp.habitcfg');
+      reloadCfg();
+    }
+  }
+
   // ---- v281: habit notes merge per habit ----
   {
     const now0 = Date.now();
