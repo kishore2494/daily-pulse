@@ -1446,6 +1446,48 @@
       ks.forEach(k => { if (sn[k] != null) localStorage.setItem(k, sn[k]); else localStorage.removeItem(k); });
     }
   }
+  /* ---------- audit 4: native reminder scheduling ---------- */
+  {
+    const ks = ['dp.reminders', 'dp.events', 'dp.listAt', 'dp.listDel'];
+    const sn = {}; ks.forEach(k => { sn[k] = localStorage.getItem(k); });
+    const capSnapA = window.Capacitor;
+    let fs = [], ln = [], asked = 0, perm = 'granted';
+    window.Capacitor = { Plugins: {
+      LocalNotifications: { checkPermissions: async () => ({ display: perm }), requestPermissions: async () => { asked++; return { display: perm }; },
+        getPending: async () => ({ notifications: [] }), cancel: async () => {}, schedule: async (o) => { ln.push(o.notifications); } },
+      FullScreenAlarm: { schedule: async (o) => { fs.push(o.alarms); return {}; } } } };
+    try {
+      // an event next week, no daily reminder: its alarm must be planned, not wiped
+      const nd = addDays(T, 3);
+      localStorage.setItem('dp.reminders', '[]');
+      localStorage.setItem('dp.events', JSON.stringify([{ id: 'evA4', date: nd, time: '09:00', label: 'Dentist', alarm: true }]));
+      fs = []; await setupReminders(); await sleep(20);
+      ok('audit 4 reminders: with no daily reminder, a later day\'s event alarm is still scheduled', fs.length > 0 && fs[fs.length - 1].length === 1 && fs[fs.length - 1][0].title.includes('Dentist'), fs);
+      // the plan is kept fresh while the app stays alive: a day later, or in another time zone
+      localStorage.setItem('dp.reminders', JSON.stringify([{ id: 'rA4', time: '07:30', label: 'Stretch', enabled: true, mode: 'notify' }]));
+      const plans = () => ln.filter(x => x.some(n => /Stretch/.test(n.title))).length;   // the reminder's own schedule calls
+      ln = []; await setupReminders(); await sleep(20);
+      const n0 = plans();
+      ok('audit 4 reminders: a fresh plan is not redone on every return to the app', n0 === 1 && (await remRefreshIfStale()) === false && plans() === n0, n0);
+      _remPlan.at -= 13 * 3600000;
+      ok('audit 4 reminders: a plan 13 h old is redone on return (a week ahead, from today)', (await remRefreshIfStale()) === true && plans() === n0 + 1, plans());
+      _remPlan.tz += 330;
+      ok('audit 4 reminders: …and so is one made in another time zone', (await remRefreshIfStale()) === true && plans() === n0 + 2);
+      perm = 'denied'; asked = 0; _remPlan.at -= 13 * 3600000;
+      ok('audit 4 reminders: …but never by asking for notification permission', (await remRefreshIfStale()) === false && asked === 0);
+      // a year of timed events: ids stay under the ones other features own (399, 700+), nearest first
+      perm = 'granted';
+      const evs = []; for (let i = 1; i <= 420; i++) evs.push({ id: 'evY' + i, date: addDays(T, i), time: '08:00', label: 'Class ' + i, alarm: false });
+      localStorage.setItem('dp.events', JSON.stringify(evs.reverse()));   // stored farthest first
+      ln = []; await setupReminders(); await sleep(20);
+      const mine = [].concat(...ln.filter(x => x.some(n => /Class|Stretch/.test(n.title))));
+      ok('audit 4 reminders: hundreds of future events never take an id another feature owns (399, 700+)', mine.length > 0 && mine.length <= 398 && mine.every(n => n.id >= 1 && n.id < 399), { n: mine.length, max: Math.max(...mine.map(n => n.id)) });
+      ok('audit 4 reminders: …and the nearest ones are the ones planned', mine.some(n => /Class 1$/.test(n.title)) && !mine.some(n => /Class 420$/.test(n.title)));
+    } finally {
+      window.Capacitor = capSnapA; _remPlan = null;
+      ks.forEach(k => { if (sn[k] != null) localStorage.setItem(k, sn[k]); else localStorage.removeItem(k); });
+    }
+  }
   /* ---------- v274: CSV import reads the picked file ---------- */
   {
     const spSnap = settingsPage;

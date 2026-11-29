@@ -13004,12 +13004,33 @@ function checkReminders(catchUp) {
     else toast('📌 ' + x.label);
   });
 }
+/* audit 4: the native plan is 7 days of alarms at fixed instants, made at start-up and after an
+   edit. An app kept alive in the background (a running timer's notification keeps it so) had no
+   reminders left after a week, and after a flight they rang at the old zone's hours. On every
+   return to the app the plan is redone when it is from another day, 12 h old or another zone —
+   only while notifications are allowed, so this never brings up Android's permission prompt. */
+let _remPlan = null;   // { at, day, tz } of the last native plan
+async function remRefreshIfStale() {
+  if (!nativeShell() || !_remPlan) return false;
+  if (Date.now() - _remPlan.at < 12 * 3600000 && todayStr() === _remPlan.day && new Date().getTimezoneOffset() === _remPlan.tz) return false;
+  try {
+    const LN = window.Capacitor.Plugins.LocalNotifications, p = LN.checkPermissions ? await LN.checkPermissions() : null;
+    if (!p || p.display !== 'granted') return false;
+  } catch (e) { return false; }
+  await setupReminders();
+  return true;
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) remRefreshIfStale(); });
 function setupReminders() {
   clearInterval(reminderInterval);
   reminderTimeouts.forEach(clearTimeout); reminderTimeouts = [];
+  if (nativeShell()) _remPlan = { at: Date.now(), day: todayStr(), tz: new Date().getTimezoneOffset() };
   const rems = DB.reminders().filter(r => r.enabled && r.time);
   const todaysEvents = DB.events().filter(x => x.date === todayStr() && x.time);
-  if (!rems.length && !todaysEvents.length) { clearNativeReminderAlarms(); return; }
+  // audit 4: any event still to come, not just today's. With no daily reminder, saving next week's
+  // event with an alarm cancelled every native alarm here, its own included (scheduleNativeAlarms
+  // plans every future event, so it rang only if Daylog was opened on the day, before the time).
+  if (!rems.length && !DB.events().some(x => x.time && x.date >= todayStr())) { clearNativeReminderAlarms(); return; }
   // 1) Polling backup every 10s — self-heals a missed/late tick (`true` = due & unacknowledged).
   reminderInterval = setInterval(() => checkReminders(true), 10000);
   // 2) Precise per-reminder timer to the exact next occurrence today. A setTimeout aimed at the
@@ -13510,13 +13531,13 @@ async function scheduleNativeAlarms() {
     }
     const notifs = [];   // LocalNotifications (notify mode / fallback)
     const alarms = [];   // native full-screen (alarm mode)
-    let seq = 1;
     const wantsAlarm = m => (m || 'alarm') === 'alarm';
-    const add = (t, title, body, alarm) => {
-      if (alarm && FS) alarms.push({ id: seq++, at: t.getTime(), title, body });
-      else notifs.push({ id: seq++, smallIcon: NOTIF_ICON, title, body, schedule: { at: t, allowWhileIdle: true },
-        sound: alarm ? 'default' : undefined });
-    };
+    /* audit 4: collected, then numbered nearest first and capped below 399. Every future event used
+       to get an id, so a year of timed events ran into 399 (never cancelled, as fs-test) and 700+
+       (the pomodoro, nudges, timer, timebox and "Log my day" notifications), and towards Android's
+       500-alarm limit. The rest are planned as the nearer ones pass (every open re-plans). */
+    const pend = [];
+    const add = (t, title, body, alarm) => { pend.push({ t, title, body, alarm }); };
     // the "Log my day" reminder nudgeInput picks (the first) is scheduled by nudgePlan
     // (scheduleInactivityReminder, below); a second one, e.g. synced from another phone, rings here
     const rems = DB.reminders(), logRem = rems.find(isLogReminder);
@@ -13533,6 +13554,12 @@ async function scheduleNativeAlarms() {
       const t = new Date(x.date + 'T' + x.time + ':00');
       if (isNaN(t.getTime()) || t.getTime() <= now) return;
       add(t, '📌 ' + x.label, x.time + ' · ' + x.label, !!x.alarm);
+    });
+    let seq = 1;
+    pend.sort((a, b) => a.t - b.t).slice(0, 398).forEach(({ t, title, body, alarm }) => {
+      if (alarm && FS) alarms.push({ id: seq++, at: t.getTime(), title, body });
+      else notifs.push({ id: seq++, smallIcon: NOTIF_ICON, title, body, schedule: { at: t, allowWhileIdle: true },
+        sound: alarm ? 'default' : undefined });
     });
     if (notifOk && notifs.length) await LN.schedule({ notifications: notifs });
     if (FS) {
