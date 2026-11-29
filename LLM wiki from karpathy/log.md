@@ -1,3 +1,41 @@
+## 2026-11-29 — promo video v3: 57 s with a feature tour
+
+- Kishore: "longer? our unique things are not there". v3 keeps v2's first 27 s, then a 21 s tour of what
+  sets Daylog apart, each beat a big caption + a real capture at ~2×: automatic screen time (Health
+  tiles) → "Heavy screen days cost you −1.1 mood" (Your patterns) → 24-hour timeline → focus timer →
+  letters to your future self → six of the eight looks on the same Log → backup to a file or your own
+  Sheet. Claim adds "Every feature free." (true: the tip jar unlocks nothing, no ads).
+- The screen-time insight ranks 7th for the seed data and `computePatterns()` returns six, so the
+  capture (`SCREEN_FIRST=1 node tools/cap.mjs dashcards "1:patterns-screen"`) reorders the list to put it
+  first; wording and numbers are the app's own. Output `promo-video/renders/daylog-promo-v3.mp4`.
+
+## 2026-11-29 — promo video v2: music + captions
+
+- Play's listing autoplays only the first 30 s, muted (Play Console Help 9866151); show the real app in
+  the first 10 s, 80%+ real use. So: no longer video; v2 adds big on-screen lines per beat (68–100 px)
+  so it reads muted, and a music bed: "Dreamer" by Kevin MacLeod (CC BY 4.0, credit line required in the
+  YouTube description; text in `promo-video/YOUTUBE.md`), shaped by `promo-video/tools/make-bed.py`
+  (quiet in the "old way" beat, lifts at app-open and the year fill, ducks 5 dB under the voice).
+  MusicGen was avoided: its weights are CC BY-NC (non-commercial). Output `promo-video/renders/daylog-promo-v2.mp4`.
+
+## 2026-11-29 — Play promo video v1 built (storyline A, AI voice)
+
+- Kishore picked storyline A ("one evening, one year") and an AI voice. Project: `daylog/promo-video/`
+  (HyperFrames; not a git repo). 35 s, 1920×1080: widget tap → a diary abandoned in a week → the widget
+  opens the app, mood/checklist/one line lift out at 2× → the phone shrinks onto today's square in
+  Year in pixels and the year fills → Patterns card ("Workout today → mood +0.9 tomorrow") →
+  "Private. On your phone. No account." → logo + Google Play badge. Output `promo-video/renders/daylog-promo-v1.mp4`.
+- Voice: Kokoro `af_heart` 0.95, local (`HYPERFRAMES_PYTHON=~/.cache/hyperframes/ttsvenv/bin/python`).
+  No music: no catalog/local model on the Mac (MusicGen needs ~2 GB, 7.5 GB free). Add music in YouTube
+  Studio's editor (free Audio Library) after upload.
+- Screens: `promo-video/tools/cap.mjs` drives the real app (local server :8791) with
+  `tools/seed-store-data.js` sample data, clock shifted to 21:40. Capture gotchas: never freeze CSS
+  animations during a tap (the mood grid finishes on animationend); `button.on` also matches the
+  selected mood cell; full-page/clip shots over ~5,400 css px come out blank (16k texture limit), and the
+  Stats screen does not scroll headless (move the card to the top instead).
+- Play listing needs a YouTube URL (public/unlisted, ads off); Kishore uploads, then the listing is set
+  only with his OK (ideally after the 2026-12-21 listing-experiment check).
+
 ## 2026-11-29 — third audit fixed (ready as v282, not deployed)
 
 - Audit 3 (read-only agent) covered Focus, goals, awards, widget, native bridge, onboarding, Customize, Lift,
