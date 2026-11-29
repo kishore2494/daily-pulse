@@ -1640,9 +1640,9 @@
 
   // ---- Audit 4 (2026-11-29): Stats, History, Calendar, the time tracker ----
   {
-    const keys = ['dp.entries', 'dp.habitcfg', 'dp.timelog', 'dp.health'];
+    const keys = ['dp.entries', 'dp.habitcfg', 'dp.timelog', 'dp.health', 'dp.tasks', 'dp.docs'];
     const snaps = {}; keys.forEach(k => { snaps[k] = localStorage.getItem(k); });
-    const was = { ttDate, ttShowManual, calSel, calMonth, histDay };
+    const was = { ttDate, ttShowManual, calSel, calMonth, histDay, logDate, curDoc };
     try {
       const T = todayStr();
       localStorage.setItem('dp.timelog', '[]'); localStorage.setItem('dp.health', '{}');
@@ -1728,8 +1728,34 @@
       ttDate = T; renderTime();
       const dIn = document.getElementById('tt-date'); dIn.value = ''; dIn.dispatchEvent(new Event('change', { bubbles: true }));
       ok('Time: clearing the date keeps the day shown', ttDate === T && !/Invalid Date/.test(document.getElementById('s-time').textContent));
+      // Lists: a drag that ends after the list was redrawn (a sync pull) must not drop what the redraw brought
+      localStorage.setItem('dp.tasks', JSON.stringify([{ id: 'tA', text: 'A', done: false, created: T }, { id: 'tB', text: 'B', done: false, created: T }]));
+      show('tasks');
+      const hdl = document.querySelector('#task-list [data-id="tA"] [data-drag]');
+      const pev = t => { const e = new Event(t, { bubbles: true, cancelable: true }); e.clientX = 10; e.clientY = 10; e.pointerId = 1; return e; };
+      hdl.dispatchEvent(pev('pointerdown'));
+      const ts = DB.tasks(); ts.unshift({ id: 'tC', text: 'C', done: false, created: T }); DB.saveTasks(ts); show('tasks');
+      hdl.dispatchEvent(pev('pointerup'));
+      ok('Lists: a drag on a list redrawn mid-drag keeps the item the redraw brought', DB.tasks().some(t => t.id === 'tC'), DB.tasks().map(t => t.id));
+      // Tasks: clearing completed tasks does not rewrite a past day's counts when that day is edited
+      const Y = addDays(T, -1);
+      localStorage.setItem('dp.tasks', JSON.stringify([{ id: 'tA', text: 'A', done: true, doneDate: Y, created: addDays(T, -2) }, { id: 'tB', text: 'B', done: true, doneDate: Y, created: Y }]));
+      setE({ [Y]: { mood: 7, tasksDone: 2, tasksPlanned: 2, habits: {}, updatedAt: new Date(Date.now() - 864e5).toISOString() } });
+      show('tasks'); document.getElementById('clear-done').click();
+      logDate = Y; show('today'); document.getElementById('save-entry').click();
+      ok('Tasks: after "Clear completed", editing yesterday keeps its 2 done (not 0)', DB.entry(Y).tasksDone === 2 && DB.entry(Y).tasksPlanned === 2, DB.entry(Y));
+      ok('…and its day page still shows them', /<b>2\/2<\/b><span class="hd-tl2">tasks done/.test(historyDayHTML(Y)));
+      localStorage.setItem('dp.tasks', JSON.stringify([{ id: 'tD', text: 'D', done: true, doneDate: T, created: T }]));
+      setE({ [T]: { mood: 7, tasksDone: 3, tasksPlanned: 3, habits: {} } });
+      ok('…while today follows the list (an untick lowers it)', taskCountsKept(T, DB.entry(T)).done === 1);
+      logDate = T;
+      // Write: the article list shows the local day of the last edit, not the UTC one
+      const late = new Date(T + 'T23:30:00'), early = new Date(T + 'T00:30:00');
+      ok('Write: an edit late in the evening lists on that day', docDay({ updated: late.toISOString() }) === T, late.toISOString());
+      ok('Write: an edit just after midnight lists on that day', docDay({ updated: early.toISOString() }) === T, early.toISOString());
+      ok('Write: a page with only a created day shows it', docDay({ created: '2026-01-05' }) === '2026-01-05');
     } finally {
-      ttDate = was.ttDate; ttShowManual = was.ttShowManual; calSel = was.calSel; calMonth = was.calMonth; histDay = was.histDay;
+      ttDate = was.ttDate; ttShowManual = was.ttShowManual; calSel = was.calSel; calMonth = was.calMonth; histDay = was.histDay; logDate = was.logDate; curDoc = was.curDoc;
       keys.forEach(k => { if (snaps[k] == null) localStorage.removeItem(k); else localStorage.setItem(k, snaps[k]); });
       reloadCfg();
     }

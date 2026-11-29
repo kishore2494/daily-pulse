@@ -203,6 +203,10 @@ function enableDrag(listEl, onReorder, opts) {
       const up = () => {
         handle.removeEventListener('pointermove', move);
         handle.removeEventListener('pointerup', up);
+        /* Redrawn under the finger (a sync pull re-renders the screen): the rows held here are the
+           old ones, and saving their order dropped every item the redraw brought, recorded as
+           deleted — so the delete synced back to the phone that had just added it. */
+        if (!listEl.isConnected) { row.classList.remove('dragging'); row.style.transform = ''; return; }
         const others = Array.from(listEl.querySelectorAll('[data-id]')).filter(r => r !== row);
         let target = others.length;
         for (let i = 0; i < others.length; i++) { const r = others[i].getBoundingClientRect(); if (dragBefore(r, lastX, lastY, grid ? listEl.clientWidth : 0)) { target = i; break; } }
@@ -3220,7 +3224,7 @@ function renderToday() {
   // Task counts are auto-derived from the Tasks list (read-only), never manual number inputs.
   const TASK_KEYS = ['tasksDone', 'tasksPlanned'];
   const coreNums = core.filter(f => f.type === 'num' && !TASK_KEYS.includes(f.key));
-  const tc = taskCounts(logDate);
+  const tc = taskCountsKept(logDate, DB.entry(logDate));
   draft.tasksDone = tc.done; draft.tasksPlanned = tc.planned;   // feed Stats/Polymath
   const numCell = f => {
     if (!f) return '<div></div>';
@@ -3995,6 +3999,16 @@ function taskCounts(d) {
   const planned = ts.filter(t => (t.created || todayStr()) <= d && (!t.done || (t.doneDate && t.doneDate >= d))).length;
   const done = ts.filter(t => t.done && t.doneDate === d).length;
   return { planned, done };
+}
+/* A past day keeps the counts it was saved with once the list has lost them: "Clear completed"
+   deletes done tasks, and re-deriving yesterday from today's list on its Log (History ▸ Edit ▸ Done)
+   rewrote its 2 done to 0, stamped as an edit, so the loss synced. A task can only be ticked for
+   today, so a past day's count only falls when tasks go; max() still picks up one ticked after the
+   day's last save. Today follows the list, where an untick must lower it. */
+function taskCountsKept(d, en) {
+  const tc = taskCounts(d);
+  if (!en || d >= todayStr()) return tc;
+  return { done: Math.max(tc.done, +en.tasksDone || 0), planned: Math.max(tc.planned, +en.tasksPlanned || 0) };
 }
 /* Keep today's Sheet row's task list fresh when tasks change. */
 async function syncTodayTasks() {
@@ -7153,7 +7167,7 @@ function historyDayHTML(d) {
   const tile = (ico, val, lbl, sub) => tiles.push(`<div class="hd-tile"><span class="hd-ti">${icon(ico, 17)}</span><b>${val}</b><span class="hd-tl2">${lbl}</span>${sub ? `<span class="hd-ts">${sub}</span>` : ''}</div>`);
   if (en && +en.sleepHours > 0) tile('moon', fmtHours(en.sleepHours), 'sleep', en.bedTime && en.wakeTime ? escapeHtml(en.bedTime + '–' + en.wakeTime) : '');
   if (en && +en.deepWorkHours > 0) tile('target', fmtHours(en.deepWorkHours), 'deep work');
-  const tc = taskCounts(d);
+  const tc = taskCountsKept(d, en);
   if (tc.done) tile('check', tc.done + (tc.planned ? '/' + tc.planned : ''), 'tasks done');
   const hb = HABITS.map(h => ({ h, st: hVal(en, h.key, d) }));   // with the day: a scheduled rest day reads skipped, as in the History list
   const hDone = hb.filter(x => x.st === H_DONE).length;
@@ -7404,6 +7418,14 @@ function blockRow(b, ph) {
     <button class="del" data-blkdel="${b.id}">×</button>
   </div>`;
 }
+/* The day an article was last edited, on this phone's calendar. `updated` is an ISO time in UTC, and
+   its first ten characters were the UTC date: an edit at 1 am in India listed as the day before, one
+   in the evening in California as the day after. */
+function docDay(d) {
+  const u = String(d.updated || '');
+  if (/^\d{4}-\d{2}-\d{2}T/.test(u) && !isNaN(Date.parse(u))) return todayStr(new Date(u));
+  return (u || String(d.created || '')).slice(0, 10);
+}
 function autoSizeBlocks() {
   autoSizeAll(document.querySelectorAll('#blk-list .blk'));
 }
@@ -7418,7 +7440,7 @@ function renderWrite() {
       const donePart = (d.blocks || []).filter(b => b.t === 'c');
       return `<div class="doc-item" data-opendoc="${d.id}">
         <div class="doc-title">${escapeHtml(d.title || 'Untitled')}</div>
-        <div class="doc-meta">${(d.updated || d.created || '').slice(0, 10)}${donePart.length ? ` · ☑ ${donePart.filter(b => b.done).length}/${donePart.length}` : ''} · ${(d.blocks || []).length} block${(d.blocks || []).length === 1 ? '' : 's'}</div>
+        <div class="doc-meta">${docDay(d)}${donePart.length ? ` · ☑ ${donePart.filter(b => b.done).length}/${donePart.length}` : ''} · ${(d.blocks || []).length} block${(d.blocks || []).length === 1 ? '' : 's'}</div>
         ${txt ? `<div class="doc-snip">${escapeHtml(txt.slice(0, 90))}${txt.length > 90 ? '…' : ''}</div>` : ''}
       </div>`; }).join('');
     document.getElementById('s-write').innerHTML = `
