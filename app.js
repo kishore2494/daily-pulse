@@ -9809,7 +9809,7 @@ function renderCal() {
       <span class="ev-time">${x.time || '—'}</span>
       <div class="txt">${escapeHtml(x.label)} ${x.alarm ? '⏰' : ''}</div>
       <button class="del" data-ev-del="${x.id}">×</button></div></div>`).join('');
-  const pills = entryHasContent(en) ? `<div class="hist-moods" style="margin:8px 0">
+  const pills = entryHasContent(en) ? `<div class="hist-moods" style="margin:8px 0;clear:both;justify-content:flex-start">
       <span class="pill">${moodFace(en.mood) || '😶'} ${en.mood || '–'}</span><span class="pill">⚡ ${en.energy || '–'}</span>
       <span class="pill">✅ ${hc}/${HABITS.length}</span>${+en.sleepHours > 0 ? `<span class="pill">😴 ${fmtHours(en.sleepHours)}</span>` : ''}</div>
       ${en.timeSummary ? `<div class="hint" style="margin-bottom:6px">⏱ ${escapeHtml(en.timeSummary)}</div>` : ''}
