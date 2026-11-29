@@ -12895,7 +12895,12 @@ function importData(file, after) {
          phone, and the Sheet replaces its whole state on a push, so restoring last week's
          backup on one phone wiped this week's notes, tasks and articles from the others.
          With a Sheet set up, pull first: the normal merge then decides what is newer. */
-      refreshStreak(); setupReminders(); if (DB.settings().syncUrl) pullState(); show('dash');
+      /* …and hold every push until that pull has landed (dp.pullFirst, as for a just-set link). When
+         it failed (offline, a slow script) the next save pushed the restored, older state, and the
+         Sheet replaces _State whole: the days logged since the backup were gone from it, and on a
+         new phone the Sheet was their only copy (audit 4). The link may have come in the backup. */
+      const restoredUrl = DB.settings().syncUrl; if (restoredUrl) pullFirstSet(restoredUrl);
+      refreshStreak(); setupReminders(); if (restoredUrl) pullState(); show('dash');
       if (!wrote) toast(`Nothing was restored — all ${failed} section(s) failed to write. Free up storage and try again.`, true);
       else if (failed) toast(`Restored ${wrote} section(s); ${failed} could not be written — free up storage and import again`, true);
       else if (!nMedia) toast('Backup restored');

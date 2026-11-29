@@ -1413,6 +1413,39 @@
       window.toast = tSnap; settingsPage = null; navigateTo('today');
     }
   }
+  /* ---------- audit 4: a restore is read-before-write too (dp.pullFirst) ----------
+     The pull a restore starts can fail (offline, a slow script). The next save then pushed the
+     restored, older state, and the Sheet's saveState_ replaces _State whole: days logged since the
+     backup were gone from the Sheet, which on a new phone was their only copy. */
+  {
+    const ks = ['dp.settings', 'dp.pullFirst', 'dp.notes', 'dp.listAt', 'dp.listDel', 'dp.touched', 'dp.cfgAt', 'dp.sampleMeta'];
+    const sn = {}; ks.forEach(k => { sn[k] = localStorage.getItem(k); });
+    const pullSnap = window.pullState, fetchSnap = window.fetch, confSnapR = window.confirm;
+    let posts = 0;
+    try {
+      window.pullState = () => {};   // the restore's pull never lands (offline)
+      window.fetch = () => { posts++; return Promise.resolve(); };
+      window.confirm = () => true;
+      const URL1 = 'https://script.google.com/macros/s/RESTORE1/exec', URL2 = 'https://script.google.com/macros/s/RESTORE2/exec';
+      localStorage.removeItem('dp.pullFirst');
+      localStorage.setItem('dp.settings', JSON.stringify({ syncUrl: URL1 }));
+      const restore = async obj => { let r = null; importData(new File([JSON.stringify(obj)], 'b.json', { type: 'application/json' }), okk => { r = okk; }); await until(() => r !== null); return r; };
+      const r1 = await restore({ _at: Date.now() - 864e5, notes: [{ id: 'nA4', text: 'from the backup', color: '', created: T }] });
+      posts = 0; pushState(true);
+      ok('audit 4 restore: a linked phone holds its pushes until the Sheet has been read', r1 === true && localStorage.getItem('dp.pullFirst') === URL1 && posts === 0, { r1, hold: localStorage.getItem('dp.pullFirst'), posts });
+      localStorage.removeItem('dp.pullFirst');
+      localStorage.setItem('dp.settings', JSON.stringify({ syncUrl: '' }));
+      const r2 = await restore({ _at: Date.now() - 864e5, settings: { syncUrl: URL2, name: 'Me' }, notes: [{ id: 'nA5', text: 'x', color: '', created: T }] });
+      posts = 0; pushState(true);
+      ok('audit 4 restore: …and so does a link that arrives inside the backup', r2 === true && DB.settings().syncUrl === URL2 && localStorage.getItem('dp.pullFirst') === URL2 && posts === 0, { r2, hold: localStorage.getItem('dp.pullFirst'), posts });
+      localStorage.setItem('dp.settings', JSON.stringify({ syncUrl: '' })); localStorage.removeItem('dp.pullFirst');
+      const r3 = await restore({ notes: [{ id: 'nA6', text: 'y', color: '', created: T }] });
+      ok('audit 4 restore: …while a phone with no link gets no hold', r3 === true && !localStorage.getItem('dp.pullFirst'));
+    } finally {
+      window.pullState = pullSnap; window.fetch = fetchSnap; window.confirm = confSnapR;
+      ks.forEach(k => { if (sn[k] != null) localStorage.setItem(k, sn[k]); else localStorage.removeItem(k); });
+    }
+  }
   /* ---------- v274: CSV import reads the picked file ---------- */
   {
     const spSnap = settingsPage;
