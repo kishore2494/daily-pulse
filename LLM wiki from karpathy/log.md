@@ -1,3 +1,15 @@
+## 2026-11-30 — Morning intention built (merged, not deployed)
+
+- Optional, off by default; offered once on the Log from 7 hand-logged days (✕ or Try it settles it; `dp.intentcfg`
+  {on, asked} in CFG_SYNC + BACKUP_KEYS). Settings ▸ Log screen. Field until 17:00; "Did it happen?" Yes / Partly /
+  Not today from 17:00 or once a mood is logged; day page shows and edits it; Stats card from 7 answered.
+- Day fields `intent`, `intentDone`, `intentNote` merge per field (existing `fieldAt` stamps); all three in ENTRY_META
+  (no ghost days, no streak change); written via `intentWrite` straight to the stored day (the Log draft carries
+  tracked sleep and would have made the day count). CSV export/import has the columns; not in the Sheet Log tab
+  (would need a Code.gs re-paste). Fuzzer gained an `intent` op. 2475 tests; strict fuzz 1–150 clean.
+- What's new text (for the deploy): "Morning intention (optional): one line in the morning, 'Today I want to…', and in
+  the evening the Log asks if it happened. Switch it on in Settings ▸ Log screen."
+
 ## 2026-11-30 — audit 4 (three parallel agents): 29 fixes merged, not deployed
 
 Kishore: "use the tokens before the reset". Three audit agents in worktrees, merged into main one at a time
