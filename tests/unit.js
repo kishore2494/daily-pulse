@@ -4678,9 +4678,9 @@
 
       // -- CSV: a column each, and Daylog's own export reads back --
       ok('csv: the export has the three columns', ["'intent'", "'intentDone'", "'intentNote'"].every(c => exportCSV.toString().includes(c)));
-      const back = entriesFromCSV('date,mood,journal,intent,intentDone,intentNote\n2026-09-01,7,day one,"read, slowly",partly,ten pages\n2026-09-02,,,only a plan,,\n');
-      ok('csv: its own export comes back in with the intention', canonJSON(intentOf(back.days['2026-09-01'])) === canonJSON({ text: 'read, slowly', done: 'partly', note: 'ten pages' }) && back.days['2026-09-01'].mood === 7, back.days);
-      ok('…and a row with only an intention imports as a day that is not logged', back.days['2026-09-02'].intent === 'only a plan' && !entryHasContent(back.days['2026-09-02']));
+      const back = entriesFromCSV('date,mood,journal,intent,intentDone,intentNote\n2026-08-01,7,day one,"read, slowly",partly,ten pages\n2026-08-02,,,only a plan,,\n');
+      ok('csv: its own export comes back in with the intention', canonJSON(intentOf(back.days['2026-08-01'])) === canonJSON({ text: 'read, slowly', done: 'partly', note: 'ten pages' }) && back.days['2026-08-01'].mood === 7, back.days);
+      ok('…and a row with only an intention imports as a day that is not logged', back.days['2026-08-02'].intent === 'only a plan' && !entryHasContent(back.days['2026-08-02']));
 
       // -- backup --
       DB.saveEntries({ [D]: { intent: 'read', intentDone: 'no', intentNote: 'tomorrow', habits: {} } }); intentCfgSave({ on: true, asked: T });
