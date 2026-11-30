@@ -1,3 +1,9 @@
+## 2026-11-30 — v282 LIVE
+
+- Kishore said "deploy". v282 = audit 3 + audit 4 fixes, Morning intention, landing + 137 SEO pages (What's new w44).
+  `tools/deploy.sh --tag` passed every check; tag `web-v282` on both remotes; live URL serves v282; live smoke test at
+  360 px: no console errors, no sideways scroll.
+
 ## 2026-11-30 — Morning intention built (merged, not deployed)
 
 - Optional, off by default; offered once on the Log from 7 hand-logged days (✕ or Try it settles it; `dp.intentcfg`
