@@ -1233,7 +1233,7 @@
       ok('yr: a year with too little before it has no comparison card', yrCards(yearReview('2024'), null).every(c => !/^vs /.test(c.t)));
       yrOpen('2025');
       const deck = () => document.getElementById('yrdeck');
-      ok('yr: the deck opens on the first card and remembers the year as seen', deck().classList.contains('on') && /Your 2025/.test(deck().textContent) && localStorage.getItem('dp.yrSeen') === '2025');
+      ok('yr: the deck opens on the first card (and marks 2025 seen only while the Log offers it)', deck().classList.contains('on') && /Your 2025/.test(deck().textContent) && (localStorage.getItem('dp.yrSeen') === '2025') === (yrFresh() === '2025'));
       deck().querySelector('[data-yr-step="1"]').click();
       ok('yr: Next goes to month by month', /Month by month/.test(deck().textContent) && deck().querySelectorAll('.yr-m').length === 12);
       deck().querySelector('[data-yr-go="2024"]').click();
@@ -1590,6 +1590,98 @@
     }
   }
 
+  // ---- v281 audit 4: Your year, Threads, Chapters, Rediscover, Year in pixels, the Log hero ----
+  {
+    const snaps = {}; ['dp.entries', 'dp.chapters', 'dp.listAt', 'dp.listDel', 'dp.yrSeen', 'dp.settings', 'dp.milestones', 'dp.celeb', 'dp.awards'].forEach(k => { snaps[k] = localStorage.getItem(k); });
+    const ldSnap = logDate, rangeSnap = dashRange, htSnap = histTab;
+    try {
+      const t = todayStr(), y0 = addDays(t, -4).slice(0, 4), e = {};   // the year of the newest tagged day (early January runs too)
+      for (let i = 1; i <= 40; i++) e[addDays(t, -i)] = { mood: i % 2 ? 6 : 7, sleepHours: 7, journal: i % 4 === 0 ? 'a slow morning, some #self-care and a #café visit' : 'ordinary day' };
+      e['2024-05-01'] = { mood: 6, journal: 'packed for the #trip' };
+      e['2024-06-01'] = { mood: 6, journal: 'home from the #trip' };
+      DB.saveEntries(e); localStorage.removeItem('dp.chapters');
+      // Back closes the sheet on top (the tag page over the year deck, a chapter), never the screen under it
+      show('dash');
+      yrOpen(y0); thOpen('#self-care');
+      const yd = document.getElementById('yrdeck'), ts = document.getElementById('thsheet'), dashOn = () => document.getElementById('s-dash').classList.contains('on');
+      handleBack();
+      ok('audit4 back: Back closes the tag page first, over the year deck', !ts.classList.contains('on') && yd.classList.contains('on') && dashOn());
+      handleBack();
+      ok('audit4 back: …then the year deck, and Stats stays', !yd.classList.contains('on') && dashOn());
+      chOpen(null, 'edit'); const cs = document.getElementById('chsheet');
+      handleBack();
+      ok('audit4 back: Back closes a chapter sheet, and Stats stays', !cs.classList.contains('on') && dashOn());
+      // a mention or Search from a tag page opened over the year deck lands on the day, not under the deck
+      yrOpen(y0); thOpen('#self-care');
+      ts.querySelector('[data-th-day]').click();
+      ok('audit4 th: a mention opened over the year deck shows the day, the deck closed', !yd.classList.contains('on') && !ts.classList.contains('on') && document.getElementById('s-history').classList.contains('on'));
+      show('dash'); chSave([{ id: 'a4c', name: 'Now', start: addDays(t, -9), end: addDays(t, 20) }]); chOpen('a4c', 'view'); thOpen('#self-care');
+      ts.querySelector('[data-th-search]').click();
+      ok('audit4 th: Search from a tag page opened over a chapter closes the chapter too', !cs.classList.contains('on') && document.getElementById('s-search').classList.contains('on'));
+      searchQ = ''; show('dash');
+      // one reading of a #tag: the counts on Your topics, Your year, a chapter and the day page all find their days on the tag page
+      const yr = yearReview(y0);
+      ok('audit4 tags: Your year keeps a tag whole (#self-care, #café — not #self, #caf)', yr.topTags.some(x => x.t === '#self-care') && yr.topTags.some(x => x.t === '#café') && !yr.topTags.some(x => x.t === '#self' || x.t === '#caf'), yr.topTags);
+      ok('audit4 tags: every Your year tag opens a page with the same days in that year', yr.topTags.every(x => tagThread(x.t).days.filter(d => d.slice(0, 4) === y0).length === x.n), yr.topTags.map(x => [x.t, x.n, tagThread(x.t).n]));
+      const cst = chStats({ id: 'x', name: 'x', start: addDays(t, -40), end: t });
+      ok('audit4 tags: a chapter\'s tags open pages with their days', cst.tags.length === 2 && cst.tags.every(x => tagThread(x.t).n === x.n), cst.tags);
+      ok('audit4 tags: the day page offers the whole tag', /data-th-open="#self-care"/.test(historyDayHTML(addDays(t, -4))) && /data-th-open="#café"/.test(historyDayHTML(addDays(t, -4))));
+      ok('audit4 tags: a tag in a script with vowel signs is read whole (#தமிழ், #योग)', JSON.stringify(tagsIn('a #தமிழ் day, #योग done')) === JSON.stringify(['#தமிழ்', '#योग']) && hasTag('a #தமிழ் day', '#தமிழ்') && !hasTag('a #தமிழ் day', '#தம'), tagsIn('a #தமிழ் day, #योग done'));
+      dashRange = 30; renderDash();
+      const chips = [...document.querySelectorAll('.tag-chip[data-searchtag]')].map(b => [b.dataset.searchtag, +b.querySelector('b').textContent]);
+      ok('audit4 tags: Your topics counts days per whole tag, and each chip\'s page finds at least those days', chips.length === 2 && chips.some(c => c[0] === '#self-care' && c[1] === 7) && chips.every(c => tagThread(c[0]).n >= c[1]), chips);
+      // the tag page dates its last mention when it was another year
+      thOpen('#trip');
+      ok('audit4 th: "last" carries its year when it is not this one', /last [^·]*2024/.test(ts.textContent.replace(/\s+/g, ' ')), ts.textContent.replace(/\s+/g, ' ').slice(0, 160));
+      thClose();
+      // a chapter that runs into the future: % of the days so far, not of days that have not happened
+      const fut = chStats({ id: 'a4c', name: 'Now', start: addDays(t, -9), end: addDays(t, 20) });
+      chOpen('a4c', 'view');
+      ok('audit4 ch: % of the chapter counts the days so far (9 of 10), not the 30 it will have', fut.logged === 9 && fut.span === 30 && /90%/.test(cs.textContent), [fut.logged, fut.span, cs.textContent.replace(/\s+/g, ' ').slice(0, 160)]);
+      chClose();
+      // Rediscover sees a photo added or removed without waiting for another save of the entries
+      const old = addDays(t, -30);
+      ok('audit4 rd: a two-word day is not in the pool', !rediscoverPool().includes(old));
+      _media.set('a4p', { id: 'a4p', day: old, ctx: 'log', kind: 'photo' });
+      ok('audit4 rd: a photo added to an older day counts at once', rediscoverPool().includes(old));
+      _media.delete('a4p');
+      ok('audit4 rd: …and a removed one stops counting at once', !rediscoverPool().includes(old));
+      const bare = addDays(t, -100);
+      _media.set('a4q', { id: 'a4q', day: bare, ctx: 'log', kind: 'photo' });
+      ok('audit4 rd: a day with only a photo (no entry) can be rediscovered', rediscoverPool().includes(bare));
+      _media.delete('a4q');
+      // On this day: a day with nothing on it (a habit tapped and untapped) is not a card
+      const g = DB.entries(); g[addDays(t, -7)] = { habits: { workout: false }, updatedAt: new Date().toISOString(), tasks: '' }; DB.saveEntries(g);
+      logDate = t;
+      ok('audit4 otd: a ghost day a week ago is not shown as "A week ago"', !/A week ago/.test(throwbackHTML()));
+      // Year in pixels: a year left behind (its moods gone in a restore) does not trap the card
+      ypYear = 2019;
+      ok('audit4 yp: a year with no moods any more falls back to this one', new RegExp(new Date().getFullYear() + ' in pixels').test(yearPixelsHTML()), yearPixelsHTML().slice(0, 200));
+      ypYear = null;
+      // opening a year outside the Log's offer window (Stats, any time of year) does not use up the December offer
+      localStorage.removeItem('dp.yrSeen'); yrOpen('2019'); yrClose();
+      ok('audit4 yr: a look at a year outside its offer window leaves the Log offer for later', localStorage.getItem('dp.yrSeen') === null, localStorage.getItem('dp.yrSeen'));
+      if (yrFresh()) { yrOpen(yrFresh()); yrClose(); ok('audit4 yr: …the offered year, opened in its window, counts as seen', localStorage.getItem('dp.yrSeen') === yrFresh()); }
+      // the My year share card (and Stats) default to a year with days, not the calendar year
+      DB.saveEntries((() => { const o = {}; for (let i = 1; i <= 20; i++) o['2024-03-' + String(i).padStart(2, '0')] = { mood: 6, journal: 'x' }; return o; })());
+      ok('audit4 yr: with only 2024 logged, the default year is 2024', yrDefault() === '2024' && /Your 2024/.test(yearCardHTML()), yrDefault());
+      // the Log hero's streak follows the autosave (it was a keystroke behind, and stuck after the last one)
+      const h = {}; h[addDays(t, -1)] = { mood: 6, journal: 'y' }; h[addDays(t, -2)] = { mood: 6, journal: 'y' }; DB.saveEntries(h);
+      logDate = t; show('today');
+      const foot = () => (document.querySelector('#s-today .lh-foot') || {}).textContent || '';
+      const before = foot();
+      draft.mood = 7; autosaveDraft(); flushAutosave();
+      ok('audit4 hero: the streak in the Log hero moves when today is saved', /2-day streak/.test(before) && /3-day streak/.test(foot()), [before, foot()]);
+    } finally {
+      Object.keys(snaps).forEach(k => { if (snaps[k] == null) localStorage.removeItem(k); else localStorage.setItem(k, snaps[k]); });
+      ['yrdeck', 'thsheet', 'chsheet'].forEach(id => { const x = document.getElementById(id); if (x) x.remove(); });
+      _media.delete('a4p'); _media.delete('a4q'); ypYear = null; yrY = null; thTag = null; chId = null; searchQ = '';
+      const ms = document.getElementById('milestone'); if (ms) ms.classList.remove('on');
+      histDay = null; _dayFrom = null; histTab = htSnap;
+      logDate = ldSnap; dashRange = rangeSnap; try { loadDraft(); show('today'); } catch (er) {}
+    }
+  }
+
   // ---- v281: second audit (restore, money, ghost days) ----
   {
     const snaps = {}; ['dp.entries', 'dp.timelog', 'dp.timelogDel', 'dp.finaccts', 'dp.fintx', 'dp.listAt'].forEach(k => { snaps[k] = localStorage.getItem(k); });
@@ -1704,6 +1796,184 @@
     } finally {
       window.fetch = fSnap;
       keys.forEach(k => { if (snaps[k] == null) localStorage.removeItem(k); else localStorage.setItem(k, snaps[k]); });
+    }
+  }
+
+  // ---- Audit 4 (2026-11-29): Stats focus minutes come from each session's own length ----
+  {
+    const keys = ['dp.pomo', 'dp.pomohist', 'dp.pomomin', 'dp.timelog'];
+    const snaps = {}; keys.forEach(k => { snaps[k] = localStorage.getItem(k); });
+    const pDash = { tab: dashTab, range: dashRange };
+    try {
+      const T = todayStr(), D1 = addDays(T, -3), D2 = addDays(T, -2);
+      const cfg = n => Object.assign({}, POMO_DEFAULTS, { focus: n, act: '' });
+      // an old install: 3 sessions with no length, focus at 25 when the new version starts
+      localStorage.setItem('dp.pomohist', JSON.stringify({ [D1]: 2, [D2]: 1 }));
+      localStorage.removeItem('dp.pomomin');
+      localStorage.setItem('dp.pomo', JSON.stringify({ cfg: cfg(25), run: null, done: { d: T, n: 0 } }));
+      pomoMinFreeze();
+      ok('focus minutes: old sessions are fixed at the length in force on upgrade', pomoMinStore().base === 25, pomoMinStore());
+      localStorage.setItem('dp.pomo', JSON.stringify({ cfg: cfg(50), run: null, done: { d: T, n: 0 } }));
+      const sumOf = ds => ds.reduce((a, d) => a + pomoMinutes(d, safeParse(localStorage.getItem('dp.pomohist'), {})[d] || 0), 0);
+      ok('focus minutes: 25 → 50 no longer doubles history', sumOf([D1, D2]) === 75, sumOf([D1, D2]));
+      pomoMinFreeze();
+      ok('…and a second start-up keeps the first base', pomoMinStore().base === 25);
+      // a session started at 50 and finished: 50 minutes, whatever the setting is later
+      pomoStart('focus');
+      ok('a focus phase remembers its own length', pomoState().run.mins === 50, pomoState().run);
+      const p = pomoState(); p.run.endsAt = Date.now() - 1000; p.cfg.focus = 10; DB.savePomo(p);   // length changed mid-session
+      pomoAdvance(true);
+      ok('a finished session is stored with the length it ran at', (pomoMinStore().days[T] || {}).m === 50 && (pomoMinStore().days[T] || {}).n === 1, pomoMinStore().days[T]);
+      ok('…and Stats counts it at that length', pomoMinutes(T, 1) === 50, pomoMinutes(T, 1));
+      // a run started by the old code (no mins) uses the length at the time it finished
+      const p2 = pomoState(); p2.run = { phase: 'focus', endsAt: Date.now() - 1000, round: 1 }; p2.cfg.focus = 30; DB.savePomo(p2);
+      pomoAdvance(true);
+      ok('a run from before `mins` counts at the length then', pomoMinStore().days[T].m === 80 && pomoMinStore().days[T].n === 2, pomoMinStore().days[T]);
+      // the other phone's sessions in today's count (synced done.n) use the base
+      ok('sessions this phone has no length for use the base', pomoMinutes(T, 3) === 105, pomoMinutes(T, 3));
+      // a new install: nothing to fix, so no base until there is a session with no length
+      localStorage.removeItem('dp.pomomin'); localStorage.setItem('dp.pomohist', '{}');
+      pomoMinFreeze();
+      ok('a new install stores no base', !localStorage.getItem('dp.pomomin'));
+      ok('…and a day with no record uses the current length', pomoMinutes(D1, 2) === 60, pomoMinutes(D1, 2));
+      // garbage in the store does not crash or count
+      localStorage.setItem('dp.pomomin', '[1,2]');
+      ok('a damaged store reads as empty', pomoMinutes(D1, 1) === 30);
+      ok('pomomin is in the backup', BACKUP_KEYS.includes('pomomin'));
+      // the Stats card: 2 sessions at 25 + 1 at 50 = 1h 40m, not 3 × the current 30
+      stopRunning && stopRunning();
+      localStorage.setItem('dp.pomohist', JSON.stringify({ [D1]: 3 }));
+      localStorage.setItem('dp.pomomin', JSON.stringify({ base: 25, days: { [D1]: { n: 1, m: 50 } } }));
+      localStorage.setItem('dp.pomo', JSON.stringify({ cfg: cfg(30), run: null, done: { d: T, n: 0 } }));
+      dashTab = 'overview'; dashRange = 7; renderDash();
+      const h2 = [...document.querySelectorAll('#s-dash .card h2')].find(x => /Focus sessions/.test(x.textContent));
+      ok('Stats: the focus card sums each session\'s own minutes', !!h2 && h2.textContent.includes(fmtH(100 / 60)) && h2.textContent.includes('3 total'), h2 && h2.textContent);
+    } finally {
+      dashTab = pDash.tab; dashRange = pDash.range;
+      keys.forEach(k => { if (snaps[k] == null) localStorage.removeItem(k); else localStorage.setItem(k, snaps[k]); });
+    }
+  }
+
+  // ---- Audit 4 (2026-11-29): Stats, History, Calendar, the time tracker ----
+  {
+    const keys = ['dp.entries', 'dp.habitcfg', 'dp.timelog', 'dp.health', 'dp.tasks', 'dp.docs'];
+    const snaps = {}; keys.forEach(k => { snaps[k] = localStorage.getItem(k); });
+    const was = { ttDate, ttShowManual, calSel, calMonth, histDay, logDate, curDoc };
+    try {
+      const T = todayStr();
+      localStorage.setItem('dp.timelog', '[]'); localStorage.setItem('dp.health', '{}');
+      localStorage.setItem('dp.habitcfg', JSON.stringify([
+        { key: 'h1', label: 'Gym', emoji: '💪', sched: { days: [1] } },   // Mondays only
+        { key: 'h2', label: 'Read', emoji: '📚' }]));
+      reloadCfg();
+      let rest = addDays(T, -1); while (new Date(rest + 'T12:00:00').getDay() === 1) rest = addDays(rest, -1);   // a past non-Monday
+      const setE = o => localStorage.setItem('dp.entries', JSON.stringify(o));
+      // History ▸ one day: a rest day is skipped, as the History list counts it
+      setE({ [rest]: { mood: 6, habits: { h2: true } } });
+      const hd = historyDayHTML(rest);
+      ok('History day page: a scheduled rest day shows as skipped, not missed', /hd-hab skip[^>]*><span class="hd-hk">⤳<\/span>Gym/.test(hd), (hd.match(/hd-hab [a-z]+[^>]*><span class="hd-hk">[^<]*<\/span>\w+/g) || []));
+      // Polymath: a ghost day has no score; a rest day does not lower Discipline
+      ok('Polymath: a ghost day (habit tapped and untapped) has no score, not 0', polymath({ habits: { h1: false }, updatedAt: 'x', tasks: '' }) === null && polymath({ habits: {} }) === null);
+      ok('Polymath: with the day, a rest day is not a missed habit', polymath({ mood: 6, habits: { h2: true } }, rest).discipline === 100, polymath({ mood: 6, habits: { h2: true } }, rest));
+      ok('…without a day it reads as before', polymath({ mood: 6, habits: { h2: true } }).discipline === 50);
+      // Weekly review: logged days, not entries
+      setE({ [addDays(T, -1)]: { mood: 6, habits: {} }, [addDays(T, -2)]: { mood: 7, habits: {} }, [addDays(T, -3)]: { habits: { h2: false } }, [addDays(T, -4)]: { habits: {} } });
+      const rv = (coachReview() || []).map(l => l.t).join(' | ');
+      ok('Weekly review: ghost days are not counted as logged', /Logged <b>2\/7<\/b>/.test(rv), rv);
+      setE({ [addDays(T, -3)]: { habits: { h2: false } } });
+      ok('…and a week of only ghost days has no review', coachReview() === null);
+      // Your patterns ▸ blind spot: a ghost day is a missed day
+      const ents = {}; let gwd = null;
+      for (let i = 1; i <= 28; i++) { const d = addDays(T, -i), wd = new Date(d + 'T00:00:00').getDay();
+        if (gwd == null) gwd = wd;
+        ents[d] = wd === gwd ? { habits: {} } : { journal: 'day ' + i, habits: {} }; }
+      setE(ents);
+      const names = ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'];
+      const bs = computePatterns().find(p => /blind spot/.test(p.head));
+      ok('Patterns: ghost days count as missed in the logging blind spot', !!bs && bs.head.indexOf(names[gwd]) === 0, computePatterns().map(p => p.head));
+      ok('…and the tip names that day, not "a weekend reminder"', !!bs && !/weekend/.test(bs.sub));
+      // Your patterns ▸ next-day effect: a day with no checklist at all is not "the habit not done"
+      const nd = {}, base = addDays(T, -40);
+      for (let i = 0; i <= 30; i++) {
+        const d = addDays(base, i), m = i === 0 ? 5 : i <= 20 ? 8 : 3;
+        nd[d] = i < 10 ? { mood: m, habits: { h2: true } } : i < 20 ? { mood: m, habits: { h2: false } } : { mood: m };
+      }
+      setE(nd);
+      const ndp = computePatterns().map(p => p.head);
+      ok('Patterns: days with no checklist do not count as "habit not done" for next-day mood', !ndp.some(h => /Read today/.test(h)), ndp);
+      // Your patterns ▸ mood trend per real week: someone who logs once a week, +1 a week
+      const sp = {}; for (let i = 0; i < 6; i++) sp[addDays(T, -7 * (5 - i))] = { mood: 3 + i, habits: {} };
+      setE(sp);
+      const tr = computePatterns().find(p => /Mood trending/.test(p.head));
+      ok('Patterns: mood trend is per week of days, not per entry', !!tr && /up 1\.0\/week/.test(tr.head), tr && tr.head);
+      ok('dpSlope takes x positions', approx(dpSlope([1, 2, 3, 4, 5], [0, 2, 4, 6, 8]), 0.5));
+      // Calendar: a ghost day says nothing was logged; sleep reads in hours and minutes
+      setE({ [rest]: { habits: { h2: false } }, [addDays(rest, -1)]: { mood: 6, sleepHours: 7.25, habits: {} } });
+      show('cal'); calSel = rest; calMonth = rest.slice(0, 7); renderCal();
+      ok('Calendar: a ghost day reads "Nothing logged this day."', /Nothing logged this day\./.test(document.getElementById('s-cal').textContent));
+      calSel = addDays(rest, -1); calMonth = calSel.slice(0, 7); renderCal();
+      ok('Calendar: sleep shows as 7h 15m, not 7.25h', /😴 7h 15m/.test(document.getElementById('s-cal').textContent) && !/7\.25h/.test(document.getElementById('s-cal').textContent));
+      // History list: no ghost rows, and the arrows step over them
+      const g1 = addDays(T, -2), r1 = addDays(T, -1), r3 = addDays(T, -3);
+      setE({ [g1]: { habits: { h2: false } }, [r1]: { mood: 5, habits: {} }, [r3]: { journal: 'x', habits: {} } });
+      histDay = null; show('history'); renderHistory();
+      ok('History: a ghost day is not listed', !document.querySelector(`#s-history [data-hday="${g1}"]`) && !!document.querySelector(`#s-history [data-hday="${r1}"]`), document.getElementById('screen-sub').textContent);
+      ok('…the count says 2 entries', document.getElementById('screen-sub').textContent === '2 entries');
+      ok('…and ‹ › step over it', histNeighbours(r1).older === r3 && histNeighbours(r3).newer === r1);
+      // Time: a forgotten night typed in the morning lands last night, not tonight; the future is refused
+      const H = new Date().getHours();
+      show('time');
+      if (H >= 1 && H <= 20) {
+        localStorage.setItem('dp.timelog', '[]');
+        ttDate = T; ttShowManual = true; renderTime();
+        const now = Date.now();
+        document.getElementById('tt-m-act').value = 'sleep';
+        document.getElementById('tt-m-start').value = fmtClock(now + 3600000);
+        document.getElementById('tt-m-end').value = fmtClock(now - 3600000);
+        document.getElementById('tt-m-save').click();
+        const blk = DB.timelog()[0];
+        ok('Time: a block across midnight typed today that has not started is last night\'s', !!blk && blk.start < now && blk.end <= now && todayStr(new Date(blk.start)) === addDays(T, -1), blk && [new Date(blk.start).toString(), new Date(blk.end).toString()]);
+        localStorage.setItem('dp.timelog', '[]');
+        ttShowManual = true; renderTime();
+        document.getElementById('tt-m-act').value = 'work';
+        document.getElementById('tt-m-start').value = fmtClock(now + 3600000);
+        document.getElementById('tt-m-end').value = fmtClock(now + 2 * 3600000);
+        document.getElementById('tt-m-save').click();
+        ok('Time: a block that starts later today is refused', DB.timelog().length === 0, DB.timelog());
+      } else { ok('Time: manual-block checks need the hour to be 1–20 here (skipped at ' + H + ')', true); ok('(skipped)', true); }
+      ttDate = T; renderTime();
+      const dIn = document.getElementById('tt-date'); dIn.value = ''; dIn.dispatchEvent(new Event('change', { bubbles: true }));
+      ok('Time: clearing the date keeps the day shown', ttDate === T && !/Invalid Date/.test(document.getElementById('s-time').textContent));
+      // Lists: a drag that ends after the list was redrawn (a sync pull) must not drop what the redraw brought
+      localStorage.setItem('dp.tasks', JSON.stringify([{ id: 'tA', text: 'A', done: false, created: T }, { id: 'tB', text: 'B', done: false, created: T }]));
+      show('tasks');
+      const hdl = document.querySelector('#task-list [data-id="tA"] [data-drag]');
+      const pev = t => { const e = new Event(t, { bubbles: true, cancelable: true }); e.clientX = 10; e.clientY = 10; e.pointerId = 1; return e; };
+      hdl.dispatchEvent(pev('pointerdown'));
+      const ts = DB.tasks(); ts.unshift({ id: 'tC', text: 'C', done: false, created: T }); DB.saveTasks(ts); show('tasks');
+      hdl.dispatchEvent(pev('pointerup'));
+      ok('Lists: a drag on a list redrawn mid-drag keeps the item the redraw brought', DB.tasks().some(t => t.id === 'tC'), DB.tasks().map(t => t.id));
+      // Tasks: clearing completed tasks does not rewrite a past day's counts when that day is edited
+      const Y = addDays(T, -1);
+      localStorage.setItem('dp.tasks', JSON.stringify([{ id: 'tA', text: 'A', done: true, doneDate: Y, created: addDays(T, -2) }, { id: 'tB', text: 'B', done: true, doneDate: Y, created: Y }]));
+      setE({ [Y]: { mood: 7, tasksDone: 2, tasksPlanned: 2, habits: {}, updatedAt: new Date(Date.now() - 864e5).toISOString() } });
+      show('tasks'); document.getElementById('clear-done').click();
+      logDate = Y; show('today'); document.getElementById('save-entry').click();
+      ok('Tasks: after "Clear completed", editing yesterday keeps its 2 done (not 0)', DB.entry(Y).tasksDone === 2 && DB.entry(Y).tasksPlanned === 2, DB.entry(Y));
+      ok('…and its day page still shows them', /<b>2\/2<\/b><span class="hd-tl2">tasks done/.test(historyDayHTML(Y)));
+      localStorage.setItem('dp.tasks', JSON.stringify([{ id: 'tD', text: 'D', done: true, doneDate: T, created: T }]));
+      setE({ [T]: { mood: 7, tasksDone: 3, tasksPlanned: 3, habits: {} } });
+      ok('…while today follows the list (an untick lowers it)', taskCountsKept(T, DB.entry(T)).done === 1);
+      logDate = T;
+      // Write: the article list shows the local day of the last edit, not the UTC one
+      const late = new Date(T + 'T23:30:00'), early = new Date(T + 'T00:30:00');
+      ok('Write: an edit late in the evening lists on that day', docDay({ updated: late.toISOString() }) === T, late.toISOString());
+      ok('Write: an edit just after midnight lists on that day', docDay({ updated: early.toISOString() }) === T, early.toISOString());
+      ok('Write: a page with only a created day shows it', docDay({ created: '2026-01-05' }) === '2026-01-05');
+    } finally {
+      ttDate = was.ttDate; ttShowManual = was.ttShowManual; calSel = was.calSel; calMonth = was.calMonth; histDay = was.histDay; logDate = was.logDate; curDoc = was.curDoc;
+      keys.forEach(k => { if (snaps[k] == null) localStorage.removeItem(k); else localStorage.setItem(k, snaps[k]); });
+      reloadCfg();
     }
   }
 
