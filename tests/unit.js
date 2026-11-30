@@ -4036,7 +4036,7 @@
   // ---- Morning intention, closed in the evening ----
   (function () {
     const PK = ['dp.entries', 'dp.touched', 'dp.intentcfg', 'dp.cfgAt', 'dp.habitcfg'];   // what differs between the two phones
-    const keys = [...PK, 'dp.settings', 'dp.firstSeen', 'dp.insightSeen', 'dp.checkin', 'dp.onboarded', 'dp.freshSeen', 'dp.notifAsk', 'dp.backSeen', 'dp.listAt', 'dp.listDel', 'dp.milestones', 'dp.celeb'];
+    const keys = [...PK, 'dp.settings', 'dp.firstSeen', 'dp.insightSeen', 'dp.checkin', 'dp.onboarded', 'dp.freshSeen', 'dp.notifAsk', 'dp.backSeen', 'dp.listAt', 'dp.listDel', 'dp.milestones', 'dp.celeb', 'dp.timelog'];
     const snap = {}; keys.forEach(k => { snap[k] = localStorage.getItem(k); });
     const realToday = todayStr, realHour = intentHour, snapLog = logDate, fSnap = window.fetch, tSnap = window.toast, sent = [];
     const T = '2026-08-27';   // a Thursday in August: no landmark, no month film, no year card
@@ -4090,9 +4090,11 @@
       const before = facts();
       ok('(six logged days up to yesterday: a streak of 6)', before.streak === 6 && before.days === 6 && before.hand === 6, before);
       // through the real save paths: the Log's draft and its autosave, then the day page's write
-      logDate = T; loadDraft();
-      intentSet(draft, 'go for a walk'); autosaveDraft(); flushAutosave();
-      ok('ghost: the Log saves the line on today', (DB.entry(T) || {}).intent === 'go for a walk', DB.entry(T));
+      window.intentHour = () => 9; intentCfgSave({ on: true });
+      logDate = T; loadDraft(); renderToday();
+      const slot = () => document.querySelector('#s-today #intent-slot');
+      slot().querySelector('#intent-in').value = 'go for a walk'; intentCommit();
+      ok('ghost: the Log saves the line on today, and its draft follows', (DB.entry(T) || {}).intent === 'go for a walk' && draft.intent === 'go for a walk', DB.entry(T));
       ok('…under a stamp of its own', +objOf((DB.entry(T) || {}).fieldAt).intent > 0, (DB.entry(T) || {}).fieldAt);
       ok('…and the streak, days logged and week are what they were', canonJSON(facts()) === canonJSON(before), [before, facts()]);
       intentWrite(T, en => intentClose(en, 'yes')); intentWrite(T, en => intentNoteSet(en, 'before lunch'));
@@ -4102,11 +4104,24 @@
       ok('ghost: the evening "Log my day" reminder still sees today as not logged', nudgeInput().loggedToday === false);
       ok('ghost: an unchanged write stores nothing new', intentWrite(T, en => intentClose(en, 'yes')) === false);
       // a streak that reached a milestone elsewhere (another phone, a restore) is not celebrated by an intention
-      DB.saveEntries(logged(3)); localStorage.removeItem('dp.milestones'); localStorage.removeItem('dp.celeb'); loadDraft();
-      intentSet(draft, 'one thing'); autosaveDraft(); flushAutosave();
-      ok('ghost: saving an intention does not set off a streak celebration', loggedStreak() === 3 && !msOn() && localStorage.getItem('dp.milestones') === null, localStorage.getItem('dp.milestones'));
+      DB.saveEntries(logged(3)); localStorage.removeItem('dp.milestones'); localStorage.removeItem('dp.celeb'); loadDraft(); renderToday();
+      slot().querySelector('#intent-in').value = 'one thing'; intentCommit();
+      ok('ghost: saving an intention does not set off a streak celebration', loggedStreak() === 3 && (DB.entry(T) || {}).intent === 'one thing' && !msOn() && localStorage.getItem('dp.milestones') === null, localStorage.getItem('dp.milestones'));
       draft.mood = 6; autosaveDraft(); flushAutosave();
-      ok('…a real log still moves the streak', loggedStreak() === 4);
+      ok('…a real log still moves the streak, and keeps the line', loggedStreak() === 4 && DB.entry(T).intent === 'one thing' && DB.entry(T).mood === 6, DB.entry(T));
+      // the trap: the Log's draft is pre-filled with tracked sleep, and a save of the draft stores it
+      { const d0 = dayStartMs(T); localStorage.setItem('dp.timelog', JSON.stringify([{ id: 'slpI', act: 'sleep', start: d0 - 2 * 3600000, end: d0 + 6 * 3600000, upd: 1 }])); }
+      DB.saveEntries(logged(6)); loadDraft(); renderToday();
+      ok('(the Time tracker holds last night, so the Log draft is pre-filled with its sleep)', +draft.sleepHours > 0, draft.sleepHours);
+      slot().querySelector('#intent-in').value = 'an early night'; intentCommit();
+      ok('ghost: an intention typed on the Log does not save the tracked sleep with it', DB.entry(T).intent === 'an early night' && !('sleepHours' in DB.entry(T)) && !entryHasContent(DB.entry(T)) && loggedStreak() === 6, DB.entry(T));
+      slot().querySelector('[data-intent-edit]').click(); slot().querySelector('#intent-in').value = 'an early night, really'; intentCommit();
+      window.intentHour = () => 19; renderToday(); slot().querySelector('[data-intent-done="yes"]').click(); window.intentHour = () => 9;
+      ok('…nor does answering it in the evening', DB.entry(T).intentDone === 'yes' && DB.entry(T).intent === 'an early night, really' && !('sleepHours' in DB.entry(T)) && !entryHasContent(DB.entry(T)) && loggedStreak() === 6, DB.entry(T));
+      const stampWas = objOf(DB.entry(T).fieldAt).intent;
+      loadDraft(); draft.journal = 'slept well'; autosaveDraft(); flushAutosave();
+      ok('…and a real Log save later keeps the intention, under the stamp it had', DB.entry(T).intent === 'an early night, really' && DB.entry(T).journal === 'slept well' && objOf(DB.entry(T).fieldAt).intent === stampWas && +DB.entry(T).sleepHours > 0 && entryHasContent(DB.entry(T)), DB.entry(T));
+      localStorage.setItem('dp.timelog', '[]');
       // it does not bridge a gap, and it is not "the last day you logged"
       DB.saveEntries({ [addDays(T, -3)]: { mood: 6, habits: {} }, [addDays(T, -2)]: { mood: 6, habits: {} }, [addDays(T, -1)]: clone(only), [T]: { mood: 7, habits: {} } });
       ok('ghost: an intention-only day does not bridge a gap in the streak', loggedStreak() === 1, loggedStreak());
@@ -4160,28 +4175,32 @@
       intentCfgSave({ on: true }); DB.saveEntries(logged(3)); logDate = T; loadDraft();
       window.intentHour = () => 9;
       renderToday();
-      const slot = () => document.querySelector('#s-today #intent-slot');
       ok('Log: in the morning, the field', !!slot() && slot().dataset.k === 'ask' && !!slot().querySelector('#intent-in') && /Today I want to…/.test(slot().textContent), slot() && slot().dataset.k);
-      const inp = slot().querySelector('#intent-in'); inp.value = 'water the plants'; inp.dispatchEvent(new Event('input', { bubbles: true }));
-      ok('Log: typing goes into the draft, like any Log field', draft.intent === 'water the plants');
-      intentCommit();
-      ok('Log: set → the line, and the field is gone', slot().dataset.k === 'set' && /water the plants/.test(slot().querySelector('.intent-text').textContent) && !slot().querySelector('#intent-in') && !slot().querySelector('[data-intent-done]'), slot().dataset.k);
-      flushAutosave();
-      ok('…saved on today', (DB.entry(T) || {}).intent === 'water the plants');
+      slot().querySelector('#intent-in').value = 'water the pl';
+      ok('Log: nothing is stored while the line is being typed', !DB.entry(T));
+      renderToday();
+      ok('Log: drawn again under the field (a sync landing), what was typed is kept as the line', (DB.entry(T) || {}).intent === 'water the pl' && slot().dataset.k === 'set', DB.entry(T));
+      slot().querySelector('[data-intent-edit]').click(); slot().querySelector('#intent-in').value = 'water the plants';
+      slot().querySelector('#intent-in').dispatchEvent(new Event('focusout', { bubbles: true }));
+      ok('Log: leaving the field sets the line, and the field is gone', slot().dataset.k === 'set' && /water the plants/.test(slot().querySelector('.intent-text').textContent) && !slot().querySelector('#intent-in') && !slot().querySelector('[data-intent-done]'), slot().dataset.k);
+      ok('…saved on today, the Log draft in step', (DB.entry(T) || {}).intent === 'water the plants' && draft.intent === 'water the plants');
+      ok('…and still not a logged day', !entryHasContent(DB.entry(T)));
       slot().querySelector('[data-intent-edit]').click();
       ok('Log: the pencil turns the line back into a field', slot().dataset.k === 'set:edit' && slot().querySelector('#intent-in').value === 'water the plants');
-      slot().querySelector('#intent-in').value = 'water the <plants>'; slot().querySelector('#intent-in').dispatchEvent(new Event('input', { bubbles: true })); intentCommit();
+      slot().querySelector('#intent-in').value = 'water the <plants>'; intentCommit();
       ok('…and what is typed is shown as text, never as markup', slot().dataset.k === 'set' && slot().querySelector('.intent-text').textContent === 'water the <plants>' && !slot().querySelector('plants'));
       draft.mood = 7; autosaveDraft();
       ok('Log: a mood logged brings "Did it happen?" with the three choices', slot().dataset.k === 'close' && /Did it happen\?/.test(slot().textContent) && slot().querySelectorAll('[data-intent-done]').length === 3 && !slot().querySelector('[data-intent-note]'), slot().dataset.k);
       slot().querySelector('[data-intent-done="no"]').click();
       ok('Log: "Not today" is an answer like the others, with room for a line', draft.intentDone === 'no' && slot().dataset.k === 'close:no' && slot().querySelector('[data-intent-done="no"]').classList.contains('on') && !!slot().querySelector('[data-intent-note]'), slot().dataset.k);
       ok('…and nothing on the card scolds', !/miss|fail|streak|should/i.test(slot().textContent), slot().textContent);
-      const note = slot().querySelector('[data-intent-note]'); note.value = 'rain all day'; note.dispatchEvent(new Event('input', { bubbles: true }));
+      slot().querySelector('[data-intent-note]').value = 'rain all day';   // still typing: no blur, as on a phone with the keyboard up
       slot().querySelector('[data-intent-done="partly"]').click();
-      flushAutosave();
-      ok('Log: changed later the same day; the note stays', canonJSON(intentOf(DB.entry(T))) === canonJSON({ text: 'water the <plants>', done: 'partly', note: 'rain all day' }), DB.entry(T));
-      slot().querySelector('[data-intent-done="partly"]').click(); flushAutosave();
+      ok('Log: changed later the same day; a note still being typed is kept', canonJSON(intentOf(DB.entry(T))) === canonJSON({ text: 'water the <plants>', done: 'partly', note: 'rain all day' }) && slot().querySelector('[data-intent-note]').value === 'rain all day', DB.entry(T));
+      { const n2 = slot().querySelector('[data-intent-note]'); n2.value = 'rain, all day'; n2.dispatchEvent(new Event('change', { bubbles: true })); }
+      ok('Log: the note is saved when its field is left', DB.entry(T).intentNote === 'rain, all day' && draft.intentNote === 'rain, all day');
+      ok('Log: the day counts as logged by its mood, not by any of this', DB.entry(T).mood === 7 && entryHasContent(DB.entry(T)));
+      slot().querySelector('[data-intent-done="partly"]').click();
       ok('Log: the same answer again takes it back', !('intentDone' in DB.entry(T)) && !('intentNote' in DB.entry(T)) && DB.entry(T).intent === 'water the <plants>' && slot().dataset.k === 'close', DB.entry(T));
       window.intentHour = () => 20; DB.saveEntries(logged(3)); loadDraft(); renderToday();
       ok('Log: in the evening with nothing set, nothing is shown', slot().dataset.k === '' && slot().innerHTML === '');

@@ -3867,7 +3867,7 @@ function saveDraftNow(date, d) {
   const wrote = DB.putEntry(date, d);
   if (_draftBase.has(d)) _draftBase.set(d, JSON.parse(JSON.stringify(d)));
   refreshStreak();
-  if (date === todayStr() && entryHasContent(d)) checkStreakMilestone();   // full-screen reward at 3/5/7/10/14… days — only on a save that logged something: a morning intention alone must not set off a streak earned on another phone
+  if (date === todayStr()) checkStreakMilestone();   // full-screen reward at 3/5/7/10/14… days
   checkNewAwardsSoon(date);                          // tiered awards can land on any date edited
   pushWidgetData();                                  // keep the home-screen widget fresh (Play build 121+)
   scheduleInactivityReminder();
@@ -9967,6 +9967,9 @@ document.addEventListener('click', async (ev) => {
                   alone, answered or not, never makes the day count as logged. The streak,
                   awards, days logged, the welcome-back gap, the offer's own day count and
                   the evening "Log my day" reminder all read entryHasContent / loggedByHand.
+                  And it is written straight to the stored day (intentWrite), never through
+                  the Log's draft: a save of the draft would store the tracked sleep it was
+                  pre-filled with, and that IS content.
      the switch   dp.intentcfg = { on, asked } — a settings-like store: CFG_SYNC (saved with
                   cfgSave, stamped in dp.cfgAt), the push payload, BACKUP_KEYS. `asked` is
                   the day the offer was answered, either way; it travels with the switch, so
@@ -10010,17 +10013,31 @@ function intentNoteSet(en, text) {
   if (t) en.intentNote = t; else delete en.intentNote;
   return en;
 }
-/* From the day page: the stored day through the Log's own save, as hnoteSave does, so only the
-   field that changed gets a new stamp and the rest of the day is left as it is. */
+/* Every change to the three fields, from the Log and from the day page, goes through here: the
+   STORED day gets the change (stamped per field, as DB.putEntry does) and nothing else, and the
+   Log's open draft is kept in step — the way the Lift screen writes (liftWrite).
+   Not through the Log's draft and its autosave, on purpose. loadDraft pre-fills the draft with
+   tracked sleep and deep work, and a save of the draft stores them: typing an intention in the
+   morning would have saved last night's tracked sleep with it and made the day count as logged.
+   It also keeps an intention away from everything a Log save sets off (streak celebration,
+   awards, the rating ask). */
 function intentWrite(d, fn) {
-  flushAutosave();
-  const cur = DB.entry(d) || {}, en = JSON.parse(JSON.stringify(cur));
+  flushAutosave();   // a Log save still waiting lands first, or it would land later over this
+  const all = DB.entries(), cur = all[d] || {}, en = JSON.parse(JSON.stringify(cur));
   if (!en.habits) en.habits = {};
   fn(en);
   if (INTENT_FIELDS.every(k => en[k] === cur[k])) return false;
-  const ok = saveDraftNow(d, en);
-  if (logDate === d) loadDraft();
-  return ok !== false;
+  en.updatedAt = new Date().toISOString();
+  delete en.sample;   // a sample day you wrote in is yours now (as saveDraftNow does)
+  entryFieldStamp(all[d], en);
+  all[d] = en;
+  if (DB.saveEntries(all) === false) return false;
+  if (logDate === d && draft) {   // the draft AND what it was loaded from: to the next Log save these fields are unchanged, so they follow the stored day
+    const base = _draftBase.get(draft);
+    INTENT_FIELDS.forEach(k => [draft, base].forEach(o => { if (!o) return; if (en[k] !== undefined) o[k] = en[k]; else delete o[k]; }));
+  }
+  if (entryHasContent(en)) { try { syncEntry(d, en); } catch (e) {} }   // the readable Sheet row, for a day that has one; the synced state goes with saveEntries
+  return true;
 }
 
 /* ---------- the Log ---------- */
@@ -10050,25 +10067,29 @@ function intentSegHTML(done) {
 function intentNoteHTML(it) {
   return it.done ? `<input type="text" class="intent-note" data-intent-note maxlength="${INTENT_NOTE_MAX}" autocomplete="off" enterkeyhint="done" placeholder="A line about it, if you like" aria-label="A line about it" value="${escapeHtml(it.note)}">` : '';
 }
+/* The card carries its day (data-intent-day), as the day page's block does, so one set of handlers
+   serves both and a change always lands on the day the card was drawn for. */
 function intentLogHTML(k) {
   if (k === undefined) k = intentLogKey();
   if (!k) return '';
-  const it = intentOf(draft), past = /:past/.test(k), ph = k.split(':')[0];
-  if (ph === 'ask' || /:edit/.test(k)) return `<div class="card intent-card">
+  const it = intentOf(draft), past = /:past/.test(k), ph = k.split(':')[0], open = `<div class="card intent-card" data-intent-day="${escapeHtml(logDate)}">`;
+  if (ph === 'ask' || /:edit/.test(k)) return `${open}
       <label class="intent-eyebrow" for="intent-in">${past ? 'That day I wanted to…' : 'Today I want to…'}</label>
       <div class="intent-row"><input type="text" id="intent-in" maxlength="${INTENT_MAX}" autocomplete="off" enterkeyhint="done" placeholder="one thing, in a few words" value="${escapeHtml(it ? it.text : '')}">
         <button type="button" class="btn btn-primary btn-sm" data-intent-set>Set</button></div>
     </div>`;
   const line = `<div class="intent-line"><span class="intent-text">${escapeHtml(it.text)}</span><button type="button" class="intent-edit" data-intent-edit aria-label="Change the line">${icon('pencil', 15)}</button></div>`;
-  if (ph === 'set') return `<div class="card intent-card"><div class="intent-eyebrow">Today I want to…</div>${line}</div>`;
-  return `<div class="card intent-card">
+  if (ph === 'set') return `${open}<div class="intent-eyebrow">Today I want to…</div>${line}</div>`;
+  return `${open}
       <div class="intent-eyebrow">${past ? 'That day you wanted to…' : 'Today you wanted to…'}</div>${line}
       <div class="intent-q">Did it happen?</div>${intentSegHTML(it.done)}${intentNoteHTML(it)}
     </div>`;
 }
-function intentSlotHTML() { _intentEdit = false; const k = intentLogKey(); return `<div id="intent-slot" data-k="${k}">${intentLogHTML(k)}</div>`; }
+/* The Log being drawn again (a sync landing, a tab switch) replaces the field: what was typed in
+   it is saved first, so it is the line when the Log comes back. */
+function intentSlotHTML() { intentCommit(true); _intentEdit = false; const k = intentLogKey(); return `<div id="intent-slot" data-k="${k}">${intentLogHTML(k)}</div>`; }
 /* Called from autosaveDraft: a mood tapped brings the question. Not while one of its own fields
-   is being typed in (the first letter of a line would turn the field into the line). */
+   is being typed in. */
 function intentSlotRefresh(force) {
   const s = document.getElementById('intent-slot'); if (!s) return;
   const a = document.activeElement;
@@ -10076,34 +10097,42 @@ function intentSlotRefresh(force) {
   const k = intentLogKey(); if (!force && s.dataset.k === k) return;
   s.dataset.k = k; s.innerHTML = intentLogHTML(k);
 }
+/* The line is saved when its field is left (blur, Enter, Set), when the app is hidden, and when
+   the Log is drawn again under it — not per keystroke: it is one short line, and every save
+   writes the whole journal. An emptied field takes the answer and the note with it. */
 let _intentBusy = false;
-function intentCommit() {
+function intentCommit(quiet) {
   const inp = document.getElementById('intent-in');
-  if (_intentBusy || !inp || !draft) return;
+  if (_intentBusy || !inp) return;
   _intentBusy = true;   // drawing the slot again can blur the field it removes
   try {
-    const was = JSON.stringify(INTENT_FIELDS.map(k => draft[k]));
-    intentSet(draft, inp.value);
+    const card = inp.closest('[data-intent-day]');
+    intentWrite((card && card.dataset.intentDay) || logDate, en => intentSet(en, inp.value));
     _intentEdit = false;
-    if (JSON.stringify(INTENT_FIELDS.map(k => draft[k])) !== was) autosaveDraft();
-    intentSlotRefresh(true);
+    if (!quiet) intentSlotRefresh(true);
   } finally { _intentBusy = false; }
 }
-document.addEventListener('input', (ev) => {
-  const t = ev.target; if (!t || !t.closest || !draft || !t.closest('#intent-slot')) return;
-  // Every keystroke goes into the draft and its autosave, like any Log field. Only the line itself
-  // here: its answer goes with it when the field is left empty (intentCommit), not mid-edit.
-  if (t.id === 'intent-in') { const v = intentText(t.value, INTENT_MAX); if (v) draft.intent = v; else delete draft.intent; autosaveDraft(); }
-  else if (t.hasAttribute('data-intent-note')) { intentNoteSet(draft, t.value); autosaveDraft(); }
-});
+/* A note still being typed, on the Log or on the day page: saved with whatever is about to
+   redraw its card (an answer tapped while the keyboard is up does not blur the field on a phone). */
+function intentPendingNote(card, en) {
+  const n = card && card.querySelector('[data-intent-note]');
+  if (n) intentNoteSet(en, n.value);
+}
+function intentFlush() {   // the app is going away: nothing typed may be lost
+  intentCommit();
+  const a = document.activeElement, card = a && a.closest && a.hasAttribute('data-intent-note') ? a.closest('[data-intent-day]') : null;
+  if (card) intentWrite(card.dataset.intentDay, en => intentNoteSet(en, a.value));
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) intentFlush(); });
+window.addEventListener('pagehide', intentFlush);
 document.addEventListener('focusout', (ev) => { if (ev.target && ev.target.id === 'intent-in') intentCommit(); });
 document.addEventListener('keydown', (ev) => {
   const t = ev.target;
   if (ev.key === 'Enter' && t && t.matches && t.matches('#intent-in, [data-intent-note]')) { ev.preventDefault(); t.blur(); }
 });
-document.addEventListener('change', (ev) => {   // the note on the day page
-  const t = ev.target, day = t && t.closest && t.hasAttribute('data-intent-note') ? t.closest('[data-intent-day]') : null;
-  if (day) intentWrite(day.dataset.intentDay, en => intentNoteSet(en, t.value));
+document.addEventListener('change', (ev) => {   // the note, when its field is left
+  const t = ev.target, card = t && t.closest && t.hasAttribute('data-intent-note') ? t.closest('[data-intent-day]') : null;
+  if (card) intentWrite(card.dataset.intentDay, en => intentNoteSet(en, t.value));
 });
 document.addEventListener('click', (ev) => {
   const t = ev.target; if (!t || !t.closest) return;
@@ -10126,18 +10155,19 @@ document.addEventListener('click', (ev) => {
     toast(on ? 'Morning intention is on' : 'Morning intention is off. What you wrote stays in History'); return;
   }
   if (t.closest('[data-intent-set]')) { intentCommit(); return; }
+  const card = t.closest('[data-intent-day]'); if (!card) return;
+  const d = card.dataset.intentDay, onLog = !!card.closest('#intent-slot');
   if (t.closest('[data-intent-edit]')) {
+    intentWrite(d, en => intentPendingNote(card, en));
     _intentEdit = true; intentSlotRefresh(true);
     const i = document.getElementById('intent-in');
     if (i) { try { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } catch (e) {} }
     return;
   }
-  const b = t.closest('[data-intent-done]');
-  if (!b) return;
-  const v = b.dataset.intentDone, day = b.closest('[data-intent-day]');
-  const pick = en => intentClose(en, (intentOf(en) || {}).done === v ? '' : v);   // the same one again takes it back
-  if (day) { intentWrite(day.dataset.intentDay, pick); histDayRefresh(); }
-  else if (b.closest('#intent-slot') && draft) { pick(draft); autosaveDraft(); intentSlotRefresh(true); }
+  const b = t.closest('[data-intent-done]'); if (!b) return;
+  const v = b.dataset.intentDone;
+  intentWrite(d, en => { intentPendingNote(card, en); intentClose(en, (intentOf(en) || {}).done === v ? '' : v); });   // the same one again takes it back
+  if (onLog) intentSlotRefresh(true); else histDayRefresh();
   buzz(8);
 });
 

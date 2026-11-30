@@ -31,9 +31,10 @@
              edit, delete (timelogForget), each followed by the debounced syncTimelogNow that
              re-sums the day's timeSummary — or, sometimes, the app is killed before it fires;
              gym ticks, un-ticks and logs (persistGym); the morning intention: its line, its
-             answer and its note, each a day field with its own stamp, saved as the Log does
-             (saveDraftNow) or as the day page does (intentWrite), and its on/off switch
-             (intentCfgSave, a settings-like store).
+             answer and its note, each a day field with its own stamp, written as the Log and
+             the day page write them (intentWrite), and its on/off switch (intentCfgSave, a
+             settings-like store). The mood / journal / habit saves of the same day carry the
+             three fields along, as a Log save does.
      sync    pull (apply the Sheet now); pull-start / pull-end (the reply is applied later, after
              this phone and others did more — the JSONP round trip); stale pull (an older Sheet
              version); the 1.2 s push debounce firing; going offline / online (pushes fail); a slow
@@ -345,10 +346,8 @@
       const d = at(DAYS, r[0]), k = at(HK, r[1]), txt = r[2] < 0.2 ? '' : 'N' + (++ver);
       hnoteSave(k, d, txt); what = 'hnote ' + d.slice(5) + ' ' + k + '=' + JSON.stringify(txt);
     } else if (op.k === 'intent') {   // the morning intention: three day fields, and the switch
-      const d = at(DAYS, r[0]), page = r[3] < 0.5;
-      // as the day page writes it (intentWrite) or as the Log's autosave does (saveDraftNow)
-      const write = fn => { if (page) intentWrite(d, fn); else saveDay(d, fn, 'intent'); };
-      const via = page ? ' (day page)' : ' (Log)';
+      const d = at(DAYS, r[0]), via = '';
+      const write = fn => intentWrite(d, fn);   // the one path the app writes them by, from the Log and from the day page
       if (r[1] < 0.12) { intentCfgSave({ on: !intentOn(), asked: DAYS[2] }); what = 'intention switch ' + (intentOn() ? 'on' : 'off'); }
       else if (r[1] < 0.5) { const v = r[2] < 0.15 ? '' : 'I' + (++ver); write(en => { intentSet(en, v); }); what = 'intent ' + d.slice(5) + '=' + JSON.stringify(v) + via; }
       else if (r[1] < 0.82) { const v = at(['yes', 'partly', 'no', ''], r[2]); write(en => { intentClose(en, v); }); what = 'intent answer ' + d.slice(5) + '=' + JSON.stringify(v) + via; }
