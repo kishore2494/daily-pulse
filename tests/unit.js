@@ -4498,6 +4498,7 @@
       host.querySelector('[data-intent-done="yes"]').click();
       ok('day page: the same answer again takes it back, with its note', !('intentDone' in DB.entry(D)) && !('intentNote' in DB.entry(D)) && DB.entry(D).intent === 'finish <the> draft', DB.entry(D));
       ok('day page: an intention-only day shows it too', /hd-intent/.test((() => { DB.saveEntries({ [D]: { intent: 'only this', habits: {} } }); return historyDayHTML(D); })()) && !/Nothing was logged/.test(historyDayHTML(D)));
+      ok('day page: …but that day is not a row in History, nor one of its "N entries" (it is not a logged day)', !histDays().includes(D) && histDays(Object.assign({}, DB.entries(), { [addDays(D, 1)]: { mood: 5, intent: 'and a mood' } })).join() === addDays(D, 1), histDays());
       host.innerHTML = '';
 
       // -- Stats: nothing before 7 answered; moods compared from 5 days on each side --
