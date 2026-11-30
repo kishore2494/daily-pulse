@@ -4336,6 +4336,8 @@
       intentClose(e1, 'no'); intentNoteSet(e1, 'x'); intentSet(e1, '');
       ok('intent: an emptied line takes the answer and note with it', INTENT_FIELDS.every(k => !(k in e1)), e1);
       ok('intent: an answer left without its line is not shown', intentOf({ intentDone: 'yes', intentNote: 'x' }) === null);
+      ok('intent: …and does not attach itself to the next line typed (a new line starts unanswered)', canonJSON(intentSet({ intentDone: 'yes', intentNote: 'x', mood: 5 }, 'a new one')) === canonJSON({ intent: 'a new one', mood: 5 }));
+      ok('intent: rewording a line keeps its answer', canonJSON(intentSet({ intent: 'old', intentDone: 'no', intentNote: 'n' }, 'new')) === canonJSON({ intent: 'new', intentDone: 'no', intentNote: 'n' }));
       ok('intent: three choices, and "Not today" is one of them', INTENT_OUT.map(o => o[1]).join() === 'Yes,Partly,Not today');
 
       // -- when the Log shows what --
@@ -4458,6 +4460,14 @@
       slot().querySelector('[data-intent-edit]').click();
       ok('Log: the pencil turns the line back into a field', slot().dataset.k === 'set:edit' && slot().querySelector('#intent-in').value === 'water the plants');
       slot().querySelector('#intent-in').value = 'water the <plants>'; intentCommit();
+      // an emptied field: only leaving it on purpose removes the intention
+      slot().querySelector('[data-intent-edit]').click(); slot().querySelector('#intent-in').value = '';
+      intentFlush();
+      ok('Log: the app hidden while the field is empty mid-edit removes nothing, and the field stays', DB.entry(T).intent === 'water the <plants>' && !!slot().querySelector('#intent-in'), DB.entry(T));
+      slot().querySelector('#intent-in').value = 'water the <plants> '; intentFlush();
+      ok('…and with text in it, the text is saved and the field stays for when they come back', DB.entry(T).intent === 'water the <plants>' && !!slot().querySelector('#intent-in'));
+      slot().querySelector('#intent-in').value = ''; renderToday();
+      ok('Log: drawn again under an emptied field (a sync landing) removes nothing either', DB.entry(T).intent === 'water the <plants>' && slot().dataset.k === 'set', DB.entry(T));
       ok('…and what is typed is shown as text, never as markup', slot().dataset.k === 'set' && slot().querySelector('.intent-text').textContent === 'water the <plants>' && !slot().querySelector('plants'));
       draft.mood = 7; autosaveDraft();
       ok('Log: a mood logged brings "Did it happen?" with the three choices', slot().dataset.k === 'close' && /Did it happen\?/.test(slot().textContent) && slot().querySelectorAll('[data-intent-done]').length === 3 && !slot().querySelector('[data-intent-note]'), slot().dataset.k);
@@ -4472,6 +4482,8 @@
       ok('Log: the day counts as logged by its mood, not by any of this', DB.entry(T).mood === 7 && entryHasContent(DB.entry(T)));
       slot().querySelector('[data-intent-done="partly"]').click();
       ok('Log: the same answer again takes it back', !('intentDone' in DB.entry(T)) && !('intentNote' in DB.entry(T)) && DB.entry(T).intent === 'water the <plants>' && slot().dataset.k === 'close', DB.entry(T));
+      slot().querySelector('[data-intent-edit]').click(); slot().querySelector('#intent-in').value = '  '; intentCommit();
+      ok('Log: leaving the field empty on purpose removes the intention; the day keeps its mood', INTENT_FIELDS.every(k => !(k in DB.entry(T))) && DB.entry(T).mood === 7 && slot().dataset.k === 'ask', DB.entry(T));
       window.intentHour = () => 20; DB.saveEntries(logged(3)); loadDraft(); renderToday();
       ok('Log: in the evening with nothing set, nothing is shown', slot().dataset.k === '' && slot().innerHTML === '');
       window.intentHour = () => 9; DB.saveEntries(Object.assign(logged(3), { [addDays(T, -1)]: { intent: 'yesterday\'s line', habits: {} } }));

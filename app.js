@@ -10088,9 +10088,12 @@ function intentOf(en) {
   const done = INTENT_OUT.some(o => o[0] === en.intentDone) ? en.intentDone : null;
   return { text, done, note: done && typeof en.intentNote === 'string' ? en.intentNote.trim() : '' };
 }
-function intentSet(en, text) {   // an emptied line takes its answer and note with it
-  const t = intentText(text, INTENT_MAX);
-  if (t) en.intent = t; else INTENT_FIELDS.forEach(k => { delete en[k]; });
+/* An emptied line takes its answer and note with it. A NEW line starts unanswered: an answer left
+   behind without its line (see intentOf) must not attach itself to the next thing typed. */
+function intentSet(en, text) {
+  const t = intentText(text, INTENT_MAX), had = !!intentOf(en);
+  if (!t || !had) { delete en.intentDone; delete en.intentNote; }
+  if (t) en.intent = t; else delete en.intent;
   return en;
 }
 function intentClose(en, done) {   // anything but yes / partly / no takes the answer back, and its note
@@ -10188,17 +10191,20 @@ function intentSlotRefresh(force) {
 }
 /* The line is saved when its field is left (blur, Enter, Set), when the app is hidden, and when
    the Log is drawn again under it — not per keystroke: it is one short line, and every save
-   writes the whole journal. An emptied field takes the answer and the note with it. */
+   writes the whole journal. Leaving the field empty on purpose removes the intention, with its
+   answer and note. `quiet` is for the times nobody chose to leave it (the app hidden, the Log
+   redrawn by a sync): what was typed is saved, an empty field removes nothing, and the field is
+   left as it is. */
 let _intentBusy = false;
 function intentCommit(quiet) {
   const inp = document.getElementById('intent-in');
   if (_intentBusy || !inp) return;
+  if (quiet && !intentText(inp.value, INTENT_MAX)) return;
   _intentBusy = true;   // drawing the slot again can blur the field it removes
   try {
     const card = inp.closest('[data-intent-day]');
     intentWrite((card && card.dataset.intentDay) || logDate, en => intentSet(en, inp.value));
-    _intentEdit = false;
-    if (!quiet) intentSlotRefresh(true);
+    if (!quiet) { _intentEdit = false; intentSlotRefresh(true); }
   } finally { _intentBusy = false; }
 }
 /* A note still being typed, on the Log or on the day page: saved with whatever is about to
@@ -10208,13 +10214,14 @@ function intentPendingNote(card, en) {
   if (n) intentNoteSet(en, n.value);
 }
 function intentFlush() {   // the app is going away: nothing typed may be lost
-  intentCommit();
+  intentCommit(true);
   const a = document.activeElement, card = a && a.closest && a.hasAttribute('data-intent-note') ? a.closest('[data-intent-day]') : null;
   if (card) intentWrite(card.dataset.intentDay, en => intentNoteSet(en, a.value));
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) intentFlush(); });
 window.addEventListener('pagehide', intentFlush);
-document.addEventListener('focusout', (ev) => { if (ev.target && ev.target.id === 'intent-in') intentCommit(); });
+// leaving the field sets the line; the whole window losing focus (another app, another tab) is not leaving the field
+document.addEventListener('focusout', (ev) => { if (ev.target && ev.target.id === 'intent-in') intentCommit(!document.hasFocus()); });
 document.addEventListener('keydown', (ev) => {
   const t = ev.target;
   if (ev.key === 'Enter' && t && t.matches && t.matches('#intent-in, [data-intent-note]')) { ev.preventDefault(); t.blur(); }
