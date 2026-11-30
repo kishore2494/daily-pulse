@@ -381,8 +381,11 @@ function listSave(store, list, when) {
     const key = store.slice(3), now = Date.now(), t = +when || now, at = listMeta('dp.listAt'), del = listMeta('dp.listDel');
     if (key === 'plans') planPartsSave(at, del, list, prev, changed, gone, t);   // before the plan stamps move
     const a = at[key] || (at[key] = {}), d = del[key] || (del[key] = {});
-    changed.forEach(id => { a[id] = t; delete d[id]; });
-    gone.forEach(id => { d[id] = t; delete a[id]; });
+    // audit 4: after the stamp it replaces, as day fields and settings do (v281): on a phone whose clock
+    // runs behind the one that saved the item last, a plain "now" was OLDER, so the edit or delete lost.
+    const after = id => when ? t : Math.max(t, (+a[id] || 0) + 1, (+d[id] || 0) + 1);
+    changed.forEach(id => { a[id] = after(id); delete d[id]; });
+    gone.forEach(id => { d[id] = after(id); delete a[id]; });
     Object.keys(d).forEach(id => { if (now - d[id] > LIST_DEL_KEEP) delete d[id]; });
     listMetaSave(at, del);
   }
@@ -484,14 +487,15 @@ function planPartsSave(at, del, list, prev, changed, gone, now) {
   changed.forEach(pid => {
     const p = byId.get(pid), was = safeParse(prev.get(pid), null);
     const old = pid in PF ? 0 : +objOf(at.plans)[pid] || 0;
-    if (!was || planFieldsJSON(was) !== planFieldsJSON(p)) PF[pid] = now;
+    // audit 4: each stamp after the one it replaces, as in listSave (a phone whose clock runs behind)
+    if (!was || planFieldsJSON(was) !== planFieldsJSON(p)) PF[pid] = Math.max(now, (+PF[pid] || 0) + 1);
     else if (!(pid in PF)) PF[pid] = old;
     const a = objOf(PI[pid]), d = objOf(PD[pid]), before = idJSON(planItemsOf(was));
     idJSON(planItemsOf(p)).forEach((s, id) => {
-      if (before.get(id) !== s) { a[id] = now; delete d[id]; } else if (old) a[id] = old;
+      if (before.get(id) !== s) { a[id] = Math.max(now, (+a[id] || 0) + 1, (+d[id] || 0) + 1); delete d[id]; } else if (old) a[id] = old;
       before.delete(id);
     });
-    before.forEach((s, id) => { d[id] = now; delete a[id]; });
+    before.forEach((s, id) => { d[id] = Math.max(now, (+a[id] || 0) + 1); delete a[id]; });
     Object.keys(d).forEach(id => { if (now - d[id] > LIST_DEL_KEEP) delete d[id]; });
     PI[pid] = a; PD[pid] = d;
   });

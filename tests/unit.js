@@ -1400,6 +1400,40 @@
     } finally { ks.forEach(k => { if (sn[k] != null) localStorage.setItem(k, sn[k]); else localStorage.removeItem(k); }); }
   }
 
+  // ---- audit 4: list items keep their order when a phone's clock runs behind ----
+  // v281 made day fields and settings stamp max(now, last + 1); list items still stamped plain now.
+  // A note edited on a phone 5 minutes behind the one that last saved it was stamped OLDER than the
+  // copy it replaced, so the next sync gave both phones the old text back (and a delete lost too).
+  {
+    const ks = ['dp.notes', 'dp.listAt', 'dp.listDel', 'dp.settings']; const plSnap = localStorage.getItem('dp.plans');
+    const sn = {}; ks.forEach(k => { sn[k] = localStorage.getItem(k); });
+    try {
+      localStorage.setItem('dp.settings', JSON.stringify({ syncUrl: '' }));
+      const ahead = Date.now() + 5 * 60000;   // the other phone's stamp, from a clock 5 min ahead
+      const old = { id: 'nSk', text: 'old text', color: '', created: todayStr() };
+      localStorage.setItem('dp.notes', JSON.stringify([old, { id: 'nSk2', text: 'to delete', color: '', created: todayStr() }]));
+      localStorage.setItem('dp.listAt', JSON.stringify({ notes: { nSk: ahead, nSk2: ahead } })); localStorage.setItem('dp.listDel', '{}');
+      DB.saveNotes([Object.assign({}, old, { text: 'new text' })]);   // edit one, delete the other
+      const at = listMeta('dp.listAt').notes || {}, del = listMeta('dp.listDel').notes || {};
+      ok('audit 4 lists: an edit is stamped after the stamp it replaced, whatever this clock says', +at.nSk === ahead + 1, { at: at.nSk, ahead });
+      ok('audit 4 lists: …and so is a delete', +del.nSk2 === ahead + 1, { del: del.nSk2 });
+      const m = mergeList(DB.notes(), [old, { id: 'nSk2', text: 'to delete', color: '', created: todayStr() }], at, { nSk: ahead, nSk2: ahead }, del, {}, true);
+      ok('audit 4 lists: …so the merge keeps the edit and the delete, not the copy they replaced', m.list.length === 1 && m.list[0].text === 'new text', m.list);
+      // a plan's own checklist items, the same
+      const pl = { id: 'pSk', name: 'Trip', items: [{ id: 'i1', text: 'tickets', done: false }, { id: 'i2', text: 'bag', done: false }] };
+      localStorage.setItem('dp.plans', JSON.stringify([pl]));
+      localStorage.setItem('dp.listAt', JSON.stringify({ plans: { pSk: ahead }, planFields: { pSk: ahead }, planItems: { pSk: { i1: ahead, i2: ahead } } }));
+      localStorage.setItem('dp.listDel', '{}');
+      DB.savePlans([Object.assign({}, pl, { name: 'Trip!', items: [{ id: 'i1', text: 'tickets', done: true }] })]);
+      const la = listMeta('dp.listAt'), ld = listMeta('dp.listDel');
+      ok('audit 4 lists: a plan\'s name, a ticked step and a removed step are stamped after the stamps they replaced',
+        +la.plans.pSk === ahead + 1 && +la.planFields.pSk === ahead + 1 && +la.planItems.pSk.i1 === ahead + 1 && +((ld.planItems || {}).pSk || {}).i2 === ahead + 1, { la, ld });
+    } finally {
+      ks.forEach(k => { if (sn[k] != null) localStorage.setItem(k, sn[k]); else localStorage.removeItem(k); });
+      if (plSnap != null) localStorage.setItem('dp.plans', plSnap); else localStorage.removeItem('dp.plans');
+    }
+  }
+
   // ---- v281: habit notes merge per habit ----
   {
     const now0 = Date.now();
