@@ -5,7 +5,7 @@
 
 'use strict';
 
-const APP_VERSION = 'v281';   // shown in More ▸ About so you can confirm the build on each device
+const APP_VERSION = 'v282';   // shown in More ▸ About so you can confirm the build on each device
 
 /* Corruption-proof localStorage reads: one interrupted write (force-kill mid-save is a
    real Android failure mode) must degrade to defaults, never white-screen the boot. */
@@ -2156,8 +2156,10 @@ function renderDeepSections() {
    Testers get silent web updates; this makes improvements visible so they keep
    giving feedback. Bump WHATS_NEW.v to re-show with new items. */
 const WHATS_NEW = {
-  v: 'w43',
+  v: 'w44',
   items: [
+    '🌅 <b>Morning intention (optional)</b> — one line in the morning, "Today I want to…", and in the evening the Log asks if it happened: Yes, Partly or Not today. It never touches your streak. Switch it on in Settings ▸ Log screen.',
+    '🛠️ <b>Lots of fixes</b> — focus minutes in Stats no longer change when you change the focus length; Back closes the year cards, tag and chapter pages; reminders keep ringing when Daylog stays open for days or you change time zone; a backup restore can no longer push older data over your Google Sheet; empty days no longer count in History, Calendar or Stats; #tags with hyphens or Tamil and Hindi letters are counted whole; spreadsheet import copes with odd files.',
     '📖 <b>Chapters of your life</b> — Stats ▸ Chapters: name a stretch (a job, a city, a year at college) and see it whole: days logged, mood and sleep next to your overall average, your top #tags and habits. They sync and back up like everything else.',
     '#️⃣ <b>A page for each #tag</b> — tap a topic in Stats ▸ Your topics: how often it comes up month by month, when you first and last wrote it, your mood and sleep on those days next to the others, and the latest mentions to open.',
     '🔁 <b>Rediscover an older day</b> — On this day now also brings back a random day you wrote about, weeks or years ago (never a low-mood one). Tap ↻ another day for a different one. <b>Year in pixels</b> has ‹ › to see other years.',
