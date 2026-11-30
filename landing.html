@@ -5,22 +5,39 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0c0e21">
 <title>Daylog: Lifelog, Mood &amp; Habits — your days, beautifully kept</title>
-<meta name="description" content="A private, offline lifelog for your mood and habits: memories with photos, a 24-hour time tracker and insights from your own data. Five looks. No account, no cloud.">
+<meta name="description" content="A private, offline lifelog for Android and the web: mood, habits, photo memories, a 24-hour time tracker and patterns from your own data. Free, no account.">
+<link rel="canonical" href="https://kishore2494.github.io/daily-pulse/landing.html">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://kishore2494.github.io/daily-pulse/landing.html">
 <meta property="og:title" content="Daylog: Lifelog, Mood &amp; Habits — your days, beautifully kept">
-<meta property="og:description" content="Mood, habits, memories and time in one private, offline lifelog. Five looks. No account, no cloud.">
+<meta property="og:description" content="Mood, habits, memories and time in one private, offline lifelog. Eight looks, every feature free, no account.">
 <meta property="og:image" content="https://kishore2494.github.io/daily-pulse/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Daylog: your days, beautifully kept">
 <meta property="og:site_name" content="Daylog">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Daylog: Lifelog, Mood &amp; Habits — your days, beautifully kept">
+<meta name="twitter:description" content="Mood, habits, memories and time in one private, offline lifelog. Eight looks, every feature free, no account.">
 <meta name="twitter:image" content="https://kishore2494.github.io/daily-pulse/og-card.png">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"MobileApplication","name":"Daylog","alternateName":"Daylog: Lifelog, Mood & Habits","description":"A private, offline lifelog for Android and the web: mood, habits, memories with photos, a 24-hour time tracker and patterns worked out on your phone. No account, no ads.","applicationCategory":"LifestyleApplication","operatingSystem":"Android","url":"https://kishore2494.github.io/daily-pulse/landing.html","installUrl":"https://play.google.com/store/apps/details?id=io.github.kishore2494.dailypulse","downloadUrl":"https://play.google.com/store/apps/details?id=io.github.kishore2494.dailypulse","sameAs":["https://play.google.com/store/apps/details?id=io.github.kishore2494.dailypulse"],"image":"https://kishore2494.github.io/daily-pulse/icons/icon-512.png","screenshot":["https://kishore2494.github.io/daily-pulse/site/img/s1-memory.webp","https://kishore2494.github.io/daily-pulse/site/img/s3-habits.webp","https://kishore2494.github.io/daily-pulse/site/img/s4-patterns.webp"],"inLanguage":"en","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"featureList":["Habit tracker with streaks, skip days and a strength score","Mood and energy in one tap","Journal with photos and voice notes","Memories with photos and videos","24-hour time tracker and focus timer","Automatic screen time on Android","Patterns worked out on the phone","Year in pixels and a year in review","Letters to your future self","Eight looks","App lock with a PIN","Backup to a file, CSV import from Daylio"]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Is Daylog really free?","acceptedAnswer":{"@type":"Answer","text":"Yes. Every feature is free and there are no ads. Optional tips through Google Play unlock nothing."}},{"@type":"Question","name":"Do I need an account?","acceptedAnswer":{"@type":"Answer","text":"No. There is no sign-up. Open it and start logging."}},{"@type":"Question","name":"Where is my data kept?","acceptedAnswer":{"@type":"Answer","text":"On your phone. Daylog has no server of its own, so the developer never sees your entries. The few features that use the internet are optional, off by default and listed in the privacy policy."}},{"@type":"Question","name":"What happens if I change phones?","acceptedAnswer":{"@type":"Answer","text":"Export a backup file from Settings ▸ Backup & restore and import it on the new phone. It holds everything, photos and voice notes included. There is no cloud copy, so uninstalling without a backup erases your data."}},{"@type":"Question","name":"Can I bring my days from Daylio or a spreadsheet?","acceptedAnswer":{"@type":"Answer","text":"Yes. Settings ▸ Backup & restore ▸ Import days from a CSV reads a Daylio export, or any sheet with a date column. It shows what it will add before it adds anything, and it only fills what is empty."}},{"@type":"Question","name":"Is there an iPhone app?","acceptedAnswer":{"@type":"Answer","text":"Not yet. On an iPhone you can use the web app and add it to your home screen."}},{"@type":"Question","name":"Does Daylog use AI?","acceptedAnswer":{"@type":"Answer","text":"No. The patterns it shows are statistics worked out on your phone. Nothing is sent to an AI service."}}]}</script>
+<!-- The two text fonts are needed for the first screen: fetch them with the page, not after the CSS is parsed. -->
+<link rel="preload" href="fonts/self/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/self/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
 <!-- Fonts are self-hosted, like the app's: a page selling "no trackers" must not call Google Fonts on every visit. -->
 <style>
   @font-face { font-family: 'Bricolage Grotesque'; font-weight: 500 800; font-display: swap; src: url('fonts/self/bricolage.woff2') format('woff2'); }
   @font-face { font-family: 'DM Sans'; font-weight: 400 700; font-display: swap; src: url('fonts/self/dm-sans.woff2') format('woff2'); }
-  @font-face { font-family: 'Newsreader'; font-weight: 500 700; font-display: swap; src: url('fonts/self/newsreader.woff2') format('woff2'); }
-  @font-face { font-family: 'Cormorant Garamond'; font-weight: 400 700; font-display: swap; src: url('fonts/self/cormorant.woff2') format('woff2'); }
-  @font-face { font-family: 'Fredoka'; font-weight: 400 700; font-display: swap; src: url('fonts/self/fredoka.woff2') format('woff2'); }
+  /* Each look's name is set in that look's own typeface. These five files hold only the letters of
+     that one word (about 1 KB each, cut from fonts/self/ at one weight), not the whole font. */
+  @font-face { font-family: 'Look Paper'; font-weight: 600; font-display: swap; src: url('site/fonts/look-paper.woff2') format('woff2'); }
+  @font-face { font-family: 'Look Luxe'; font-weight: 600; font-display: swap; src: url('site/fonts/look-luxe.woff2') format('woff2'); }
+  @font-face { font-family: 'Look Bloom'; font-weight: 600; font-display: swap; src: url('site/fonts/look-bloom.woff2') format('woff2'); }
+  @font-face { font-family: 'Look Clay'; font-weight: 600; font-display: swap; src: url('site/fonts/look-clay.woff2') format('woff2'); }
+  @font-face { font-family: 'Look Dot'; font-weight: 700; font-display: swap; src: url('site/fonts/look-dot.woff2') format('woff2'); }
   :root {
     --ink: #0c0e21; --ink-2: #15172f; --ink-3: #1d1f3e; --line: rgba(255,255,255,.09); --line-2: rgba(255,255,255,.16);
     --cream: #fff4e6; --dim: #c3bfd3; --faint: #9a96ad;
@@ -39,7 +56,7 @@
 
   header { position: sticky; top: 0; z-index: 30; background: rgba(12,14,33,.72); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid var(--line); }
   .nav { display: flex; align-items: center; justify-content: space-between; height: 64px; }
-  .brand { display: flex; align-items: center; gap: 10px; font: 800 21px/1 var(--display); letter-spacing: -.6px; }
+  .brand { display: flex; align-items: center; gap: 10px; min-height: 44px; font: 800 21px/1 var(--display); letter-spacing: -.6px; }
   .brand img { width: 34px; height: 34px; border-radius: 9px; }
   .links { display: flex; align-items: center; gap: 26px; font-size: 15px; color: var(--dim); font-weight: 600; }
   .links a:hover { color: var(--cream); }
@@ -48,7 +65,7 @@
   .btn-sun { background: var(--sun-x); color: #1b0f0a; box-shadow: 0 10px 30px -8px rgba(255,120,80,.6); }
   .btn-sun:hover { filter: brightness(1.06); }
   .btn-ghost { background: rgba(255,255,255,.06); color: var(--cream); border: 1px solid var(--line-2); }
-  .btn-sm { padding: 11px 16px; font-size: 14px; border-radius: 12px; }
+  .btn-sm { padding: 11px 16px; min-height: 44px; font-size: 14px; border-radius: 12px; }
   .btn svg { width: 18px; height: 18px; }
   @media (max-width: 700px) { .links a:not(.btn) { display: none; } }
 
@@ -102,12 +119,18 @@
   .look .ph img { border-radius: 25px; }
   .look b { display: block; margin-top: 14px; font-size: 22px; }
   .look span { display: block; font-size: 14px; color: var(--faint); margin-top: 2px; }
-  .look.midnight b { font: 700 22px 'DM Sans'; } .look.paper b { font: 600 24px 'Newsreader', serif; } .look.luxe b { font: 600 27px 'Cormorant Garamond', serif; }
-  .look.aurora b { font: 800 22px var(--display); } .look.bloom b { font: 600 23px 'Fredoka', sans-serif; }
-  @media (max-width: 1100px) { .strip { justify-content: flex-start; } }
+  .look.midnight b { font: 700 22px 'DM Sans'; } .look.paper b { font: 600 24px 'Look Paper', Georgia, serif; } .look.luxe b { font: 600 27px 'Look Luxe', Georgia, serif; }
+  .look.aurora b { font: 800 22px var(--display); } .look.bloom b { font: 600 23px 'Look Bloom', 'DM Sans', sans-serif; }
+  .look.clay b { font: 600 24px 'Look Clay', Georgia, serif; } .look.dot b { font: 700 24px 'Look Dot', ui-monospace, monospace; letter-spacing: .06em; }
+  .look.glass b { font: 700 22px -apple-system, 'SF Pro Display', 'Segoe UI', Roboto, system-ui, sans-serif; letter-spacing: -.3px; }
+  /* Eight looks: two rows of four on a wide screen, one swipeable row on a phone. */
+  @media (min-width: 900px) { .strip { flex-wrap: wrap; max-width: 900px; margin-left: auto; margin-right: auto; overflow: visible; row-gap: 34px; } }
+  @media (max-width: 899px) { .strip { justify-content: flex-start; } }
+  .swipe { display: none; font-size: 14px; color: var(--faint); margin-top: 6px; }
+  @media (max-width: 899px) { .swipe { display: block; } }
 
   /* grid of the rest */
-  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 40px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 40px; text-align: left; }
   .card { border: 1px solid var(--line); border-radius: 22px; padding: 24px; background: linear-gradient(160deg, rgba(255,255,255,.05), rgba(255,255,255,.015)); }
   .card h3 { font: 700 19px/1.2 var(--display); letter-spacing: -.3px; margin: 14px 0 8px; }
   .card p { font-size: 15px; color: var(--dim); }
@@ -120,6 +143,19 @@
   .private .lead { margin: 0 auto; }
   .private ul { list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 26px; }
   .private li { font-weight: 600; font-size: 15px; padding: 11px 16px; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(255,255,255,.04); }
+  .private .note { font-size: 15px; color: var(--faint); margin-top: 22px; }
+  @media (max-width: 560px) { .private { padding: 44px 22px; } }
+
+  /* questions */
+  .faq-wrap { text-align: center; }
+  .faq { max-width: 760px; margin: 34px auto 0; display: grid; gap: 10px; text-align: left; }
+  .faq details { border: 1px solid var(--line); border-radius: 18px; background: linear-gradient(160deg, rgba(255,255,255,.05), rgba(255,255,255,.015)); }
+  .faq summary { cursor: pointer; list-style: none; position: relative; display: flex; align-items: center; min-height: 56px; padding: 14px 52px 14px 20px; font: 700 17px/1.3 var(--display); letter-spacing: -.2px; }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary::after { content: '+'; position: absolute; right: 20px; top: 50%; transform: translateY(-50%); color: var(--amber); font: 600 24px/1 'DM Sans', sans-serif; }
+  .faq details[open] summary::after { content: '\2013'; }
+  .faq details p { padding: 0 20px 18px; color: var(--dim); font-size: 15.5px; }
+  .faq details a { color: var(--amber); text-decoration: underline; text-underline-offset: 3px; }
 
   .final { text-align: center; padding-top: 90px; padding-bottom: 40px; }
   .final img { width: 92px; height: 92px; border-radius: 24px; margin: 0 auto 26px; box-shadow: 0 24px 50px -10px rgba(255,120,80,.45); }
@@ -129,7 +165,8 @@
   footer { border-top: 1px solid var(--line); padding: 34px 0; margin-top: 50px; color: var(--faint); font-size: 14px; }
   .foot { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
   .foot .brand { font-size: 17px; color: var(--dim); } .foot .brand img { width: 26px; height: 26px; border-radius: 7px; }
-  .foot-links { display: flex; flex-wrap: wrap; gap: 20px; }
+  .foot-links { display: flex; flex-wrap: wrap; gap: 0 22px; }
+  .foot-links a { display: inline-flex; align-items: center; min-height: 44px; }
   .foot-links a:hover { color: var(--cream); }
 
   .reveal { animation: rise .8s cubic-bezier(.2,.7,.2,1) both; }
@@ -143,10 +180,11 @@
 <header><div class="wrap nav">
   <a class="brand" href="#"><img src="icons/icon-192.png" alt="" width="34" height="34">Daylog</a>
   <nav class="links">
-    <a href="#memories">Memories</a>
-    <a href="#styles">Styles</a>
-    <a href="#widget">Widget</a>
+    <a href="#styles">Looks</a>
+    <a href="#patterns">Patterns</a>
+    <a href="#lookback">Look back</a>
     <a href="#private">Privacy</a>
+    <a href="#questions">Questions</a>
     <a class="btn btn-sun btn-sm" href="https://play.google.com/store/apps/details?id=io.github.kishore2494.dailypulse&amp;referrer=utm_source%3Dlanding%26utm_medium%3Dweb%26utm_campaign%3Dheader">Get the app</a>
   </nav>
 </div></header>
@@ -161,12 +199,12 @@
         <a class="btn btn-sun" href="https://play.google.com/store/apps/details?id=io.github.kishore2494.dailypulse&amp;referrer=utm_source%3Dlanding%26utm_medium%3Dweb%26utm_campaign%3Dhero"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 2.8v18.4c0 .5.5.8 1 .6l15.6-9.2c.4-.3.4-.9 0-1.2L5 2.2c-.5-.2-1 .1-1 .6z"/></svg>Get it on Google Play</a>
         <a class="btn btn-ghost" href="index.html">Use it in your browser</a>
       </div>
-      <div class="trust reveal d3"><span>No account</span><span>Works offline</span><span>No ads or trackers</span><span>Five looks</span></div>
+      <div class="trust reveal d3"><span>No account</span><span>Works offline</span><span>No ads or trackers</span><span>Every feature free</span></div>
     </div>
     <div class="fan reveal d2" aria-hidden="true">
-      <div class="ph a"><img src="site/img/s2-look-luxe.webp" alt="" width="560" height="1213"></div>
-      <div class="ph b"><img src="site/img/s1-memory.webp" alt="" width="560" height="1213"></div>
-      <div class="ph c"><img src="site/img/s2-look-bloom.webp" alt="" width="560" height="1213"></div>
+      <div class="ph a"><img src="site/img/s2-look-luxe.webp" alt="" width="560" height="1212" decoding="async"></div>
+      <div class="ph b"><img src="site/img/s1-memory.webp" alt="" width="560" height="1212" decoding="async"></div>
+      <div class="ph c"><img src="site/img/s2-look-bloom.webp" alt="" width="560" height="1212" decoding="async"></div>
     </div>
   </div>
 
@@ -181,20 +219,24 @@
         <div><i>3</i><span><b>Link pages together</b> and see what happened on this day in earlier years.</span></div>
       </div>
     </div>
-    <div class="shot"><div class="ph"><img src="site/img/s9-memtimeline.webp" alt="The Memories timeline" width="560" height="1213" loading="lazy"></div></div>
+    <div class="shot"><div class="ph"><img src="site/img/s9-memtimeline.webp" alt="The Memories timeline" width="560" height="1212" loading="lazy" decoding="async"></div></div>
   </div></section>
 
   <section id="styles" class="styles"><div class="wrap">
-    <div class="kicker">Styles</div>
-    <h2>Five looks. Pick yours.</h2>
-    <p class="lead">Not a colour swap: each style has its own typeface, cards and feel. Change it any time.</p>
+    <div class="kicker">Looks</div>
+    <h2>Eight looks. Pick yours.</h2>
+    <p class="lead">Not a colour swap: each look has its own typeface, cards and feel. Change it any time in Settings.</p>
+    <p class="swipe">Swipe to see all eight.</p>
   </div>
-  <div class="strip">
-    <div class="look midnight"><div class="ph"><img src="site/img/s2-look-midnight.webp" alt="Midnight style" width="560" height="1213" loading="lazy"></div><b>Midnight</b><span>Deep navy, glowing colour</span></div>
-    <div class="look paper"><div class="ph"><img src="site/img/s2-look-paper.webp" alt="Paper style" width="560" height="1213" loading="lazy"></div><b>Paper</b><span>Clean as a notebook page</span></div>
-    <div class="look luxe"><div class="ph"><img src="site/img/s2-look-luxe.webp" alt="Luxe style" width="560" height="1213" loading="lazy"></div><b>Luxe</b><span>Black and champagne gold</span></div>
-    <div class="look aurora"><div class="ph"><img src="site/img/s2-look-aurora.webp" alt="Aurora style" width="560" height="1213" loading="lazy"></div><b>Aurora</b><span>Northern lights, frosted glass</span></div>
-    <div class="look bloom"><div class="ph"><img src="site/img/s2-look-bloom.webp" alt="Bloom style" width="560" height="1213" loading="lazy"></div><b>Bloom</b><span>Soft cream and coral</span></div>
+  <div class="strip" tabindex="0" role="group" aria-label="The eight looks">
+    <div class="look midnight"><div class="ph"><img src="site/img/s2-look-midnight.webp" alt="The Log in the Midnight look" width="560" height="1212" loading="lazy" decoding="async"></div><b>Midnight</b><span>Deep navy, glowing colour</span></div>
+    <div class="look paper"><div class="ph"><img src="site/img/s2-look-paper.webp" alt="The Log in the Paper look" width="560" height="1212" loading="lazy" decoding="async"></div><b>Paper</b><span>Clean as a notebook page</span></div>
+    <div class="look luxe"><div class="ph"><img src="site/img/s2-look-luxe.webp" alt="The Log in the Luxe look" width="560" height="1212" loading="lazy" decoding="async"></div><b>Luxe</b><span>Black and champagne gold</span></div>
+    <div class="look aurora"><div class="ph"><img src="site/img/s2-look-aurora.webp" alt="The Log in the Aurora look" width="560" height="1212" loading="lazy" decoding="async"></div><b>Aurora</b><span>Northern lights, frosted glass</span></div>
+    <div class="look bloom"><div class="ph"><img src="site/img/s2-look-bloom.webp" alt="The Log in the Bloom look" width="560" height="1212" loading="lazy" decoding="async"></div><b>Bloom</b><span>Soft cream and coral</span></div>
+    <div class="look clay"><div class="ph"><img src="site/img/s2-look-clay.webp" alt="The Log in the Clay look" width="560" height="1212" loading="lazy" decoding="async"></div><b>Clay</b><span>Warm ivory and terracotta</span></div>
+    <div class="look dot"><div class="ph"><img src="site/img/s2-look-dot.webp" alt="The Log in the Dot look" width="560" height="1212" loading="lazy" decoding="async"></div><b>Dot</b><span>Pure black, dot-matrix numbers</span></div>
+    <div class="look glass"><div class="ph"><img src="site/img/s2-look-glass.webp" alt="The Log in the Glass look" width="560" height="1212" loading="lazy" decoding="async"></div><b>Glass</b><span>Frosted bars and crisp blue</span></div>
   </div></section>
 
   <section><div class="wrap split rev">
@@ -204,10 +246,11 @@
       <p class="lead">One tap a day, from the Log or the Habits screen. Every week becomes a column, every good day a green square.</p>
       <div class="bullets">
         <div><i>✓</i><span><b>Rest days don't break streaks.</b> Skip a day and your streak stays alive.</span></div>
+        <div><i>✓</i><span><b>Not every habit is daily.</b> Set one for certain weekdays, or for a number of times a week.</span></div>
         <div><i>✓</i><span><b>A strength score</b> shows the trend, so one missed day never erases months.</span></div>
       </div>
     </div>
-    <div class="shot"><div class="ph"><img src="site/img/s3-habits.webp" alt="Habits with a weekly heatmap" width="560" height="1213" loading="lazy"></div></div>
+    <div class="shot"><div class="ph"><img src="site/img/s3-habits.webp" alt="Habits with a weekly heatmap" width="560" height="1212" loading="lazy" decoding="async"></div></div>
   </div></section>
 
   <section id="widget"><div class="wrap">
@@ -221,25 +264,65 @@
     </div>
   </div></section>
 
-  <section><div class="wrap split">
+  <section id="patterns"><div class="wrap split">
     <div class="text">
       <div class="kicker">Your patterns</div>
       <h2>See what really lifts your mood.</h2>
       <p class="lead">Daylog finds your own patterns, worked out on your phone and never uploaded: your sleep sweet spot, which habit lifts tomorrow's mood, what heavy screen days cost you.</p>
+      <div class="bullets">
+        <div><i>✓</i><span><b>Screen time, measured for you.</b> On Android, Daylog reads your screen time once you allow it, and steps and sleep from Health Connect. Each has its own switch.</span></div>
+        <div><i>✓</i><span><b>In plain words.</b> It reads like this: “Heavy screen days cost you −1.2 mood”, or “Walking today → mood +0.7 tomorrow”.</span></div>
+        <div><i>✓</i><span><b>Only when it is sure.</b> A pattern waits for enough days, and says how many it used.</span></div>
+      </div>
     </div>
-    <div class="shot"><div class="ph"><img src="site/img/s4-patterns.webp" alt="Patterns found in your own data" width="560" height="1213" loading="lazy"></div></div>
+    <div class="shot"><div class="ph"><img src="site/img/s4-patterns.webp" alt="Patterns found in your own data" width="560" height="1212" loading="lazy" decoding="async"></div></div>
+  </div></section>
+
+  <section id="time"><div class="wrap split rev">
+    <div class="text">
+      <div class="kicker">Time</div>
+      <h2>See where your 24 hours go.</h2>
+      <p class="lead">Tap what you are doing when you start, and tap the next thing when you switch. Your day draws itself on a 24-hour timeline.</p>
+      <div class="bullets">
+        <div><i>✓</i><span><b>Fix it later.</b> Tap any block on the timeline to change it, or add one you forgot.</span></div>
+        <div><i>✓</i><span><b>Totals for each activity,</b> so you can see what a normal day is made of.</span></div>
+        <div><i>✓</i><span><b>A focus timer.</b> Pomodoro and timeboxing. On Android the alarm rings even when the app is closed.</span></div>
+      </div>
+    </div>
+    <div class="shot"><div class="ph"><img src="site/img/s5-time.webp" alt="The Time screen: a running timer, activities and a 24-hour timeline" width="560" height="1212" loading="lazy" decoding="async"></div></div>
+  </div></section>
+
+  <section id="lookback"><div class="wrap">
+    <div class="split">
+      <div class="text">
+        <div class="kicker">Look back</div>
+        <h2>A year you can see.</h2>
+        <p class="lead">Every day becomes one coloured square. Tap any square to open that day, and step back through earlier years.</p>
+        <div class="bullets">
+          <div><i>✓</i><span><b>Your year in six cards:</b> days logged, mood month by month, your habits and what you wrote.</span></div>
+          <div><i>✓</i><span><b>On this day</b> brings back your entry and photos from a week, a month and a year ago.</span></div>
+          <div><i>✓</i><span><b>Rediscover</b> an older day you wrote about, picked at random.</span></div>
+        </div>
+      </div>
+      <div class="shot"><div class="ph"><img src="site/img/s10-year.webp" alt="Year in pixels: every day of the year as a coloured square" width="560" height="1212" loading="lazy" decoding="async"></div></div>
+    </div>
+    <div class="grid">
+      <div class="card"><div class="ico">✉️</div><h3>Letters to future you</h3><p>Write a letter today and seal it until a day you choose. Until then nobody can read it, not even you.</p></div>
+      <div class="card"><div class="ico">🏷️</div><h3>Chapters and #tags</h3><p>Name a stretch of your life, like a job or a city, and see it whole. Every #tag you use gets a page of its own.</p></div>
+      <div class="card"><div class="ico">🎬</div><h3>Your month as a film</h3><p>Last month in thirty seconds: every day as a colour, your best day, the habits you kept and a photo.</p></div>
+    </div>
   </div></section>
 
   <section><div class="wrap">
     <div class="kicker">And the rest</div>
     <h2>Everything a day holds.</h2>
     <div class="grid">
-      <div class="card"><div class="ico">⏱️</div><h3>24-hour time tracker</h3><p>Tap Work, then Gym, then Sleep. Your day draws itself on a timeline.</p></div>
       <div class="card"><div class="ico">🙂</div><h3>Mood in one square</h3><p>One tap sets mood and energy, then Daylog hands you the words for it.</p></div>
+      <div class="card"><div class="ico">📷</div><h3>Photos and voice notes</h3><p>Add photos and a voice note to any day. They stay on your phone and go into your backup file.</p></div>
       <div class="card"><div class="ico">🔎</div><h3>Find anything</h3><p>Search every journal, note and memory in a second, even offline.</p></div>
-      <div class="card"><div class="ico">🍅</div><h3>Focus timer</h3><p>Pomodoro and timeboxing with alarms that ring even when the app is closed.</p></div>
       <div class="card"><div class="ico">💪</div><h3>Gym log</h3><p>Your split, animated form demos and the reps you lifted last time.</p></div>
       <div class="card"><div class="ico">₹</div><h3>Money, meals, plans</h3><p>A simple money tracker, a weekly meal planner with a shopping list, to-dos that roll over, plans and projects.</p></div>
+      <div class="card"><div class="ico">📥</div><h3>Bring your old days</h3><p>Import a Daylio export or any spreadsheet with a date column. Daylog shows what it will add first, and Undo puts it all back.</p></div>
     </div>
   </div></section>
 
@@ -247,13 +330,28 @@
     <div class="private">
       <div class="kicker">Private by design</div>
       <h2>No account. No cloud. No ads.</h2>
-      <p class="lead">Everything you log lives on your phone. Back it up to a file whenever you like; it is yours to keep and take anywhere.</p>
-      <ul><li>No sign-up</li><li>No servers</li><li>No analytics or trackers</li><li>Works offline</li><li>Nothing locked behind a paywall</li></ul>
+      <p class="lead">Everything you log lives on your phone. Back it up to one file whenever you like and take it anywhere. Set a PIN so nobody else can open it.</p>
+      <ul><li>No sign-up</li><li>No Daylog server</li><li>No analytics or trackers</li><li>Works offline</li><li>App lock with a PIN</li><li>Every feature free</li></ul>
+      <p class="note">Daylog is free. Optional tips through Google Play unlock nothing.</p>
+    </div>
+  </div></section>
+
+  <section id="questions"><div class="wrap faq-wrap">
+    <div class="kicker">Questions</div>
+    <h2>Good to know.</h2>
+    <div class="faq">
+      <details><summary>Is Daylog really free?</summary><p>Yes. Every feature is free and there are no ads. Optional tips through Google Play unlock nothing.</p></details>
+      <details><summary>Do I need an account?</summary><p>No. There is no sign-up. Open it and start logging.</p></details>
+      <details><summary>Where is my data kept?</summary><p>On your phone. Daylog has no server of its own, so the developer never sees your entries. The few features that use the internet are optional, off by default and listed in the <a href="privacy.html">privacy policy</a>.</p></details>
+      <details><summary>What happens if I change phones?</summary><p>Export a backup file from Settings ▸ Backup &amp; restore and import it on the new phone. It holds everything, photos and voice notes included. There is no cloud copy, so uninstalling without a backup erases your data.</p></details>
+      <details><summary>Can I bring my days from Daylio or a spreadsheet?</summary><p>Yes. Settings ▸ Backup &amp; restore ▸ Import days from a CSV reads a Daylio export, or any sheet with a date column. It shows what it will add before it adds anything, and it only fills what is empty.</p></details>
+      <details><summary>Is there an iPhone app?</summary><p>Not yet. On an iPhone you can use the web app and add it to your home screen.</p></details>
+      <details><summary>Does Daylog use AI?</summary><p>No. The patterns it shows are statistics worked out on your phone. Nothing is sent to an AI service.</p></details>
     </div>
   </div></section>
 
   <div class="wrap final">
-    <img src="icons/icon-512.png" alt="Daylog" width="92" height="92" loading="lazy">
+    <img src="icons/icon-192.png" alt="Daylog" width="92" height="92" loading="lazy" decoding="async">
     <h2>Start keeping your days.</h2>
     <p class="lead">Free and private, and set up in two screens. Get it on Google Play, or use it right in your browser.</p>
     <div class="cta">
@@ -271,6 +369,7 @@
     <a href="guide.html">How to use</a>
     <a href="lifelog-app.html">Lifelog app</a>
     <a href="photo-voice-journal.html">Photo &amp; voice journal</a>
+    <a href="use-cases.html">All guides</a>
     <a href="privacy.html">Privacy policy</a>
   </div>
 </div></footer>

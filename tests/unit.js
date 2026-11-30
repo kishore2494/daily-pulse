@@ -1310,6 +1310,130 @@
     }
   }
 
+  // ---- audit 4: CSV import with odd and hostile files ----
+  {
+    const hSnap = localStorage.getItem('dp.habitcfg');
+    try {
+      localStorage.setItem('dp.habitcfg', JSON.stringify([{ key: 'workout', emoji: '💪', label: 'Workout' }, { key: 'reading', emoji: '📚', label: 'Reading' }])); reloadCfg();
+      // BOM, CRLF, a quoted newline, an empty column, a duplicate date: the plain cases still hold
+      const A = entriesFromCSV('﻿date,mood,,notes\r\n2026-07-01,7,,"line one\r\nline two"\r\n2026-07-01,9,,second\r\n');
+      ok('audit 4 csv: BOM + CRLF + quoted newline + empty column + a repeated date read as one day', !A.error && A.days['2026-07-01'].mood === 8 && A.days['2026-07-01'].journal === 'line one\nline two\n\nsecond' && A.bad === 0, A);
+      // a "Day" column of weekday names before the "Date" column
+      const D = entriesFromCSV('Day,Date,Mood\nMonday,2026-11-23,7\nTuesday,2026-11-24,6\n');
+      ok('audit 4 csv: a weekday "Day" column before "Date" does not hide the dates', !D.error && D.days['2026-11-23'] && D.days['2026-11-23'].mood === 7 && D.days['2026-11-24'] && D.bad === 0, D);
+      const D2 = entriesFromCSV('Date,Day,Mood\n2026-11-23,Monday,7\n');
+      ok('audit 4 csv: …and the usual order still works', !D2.error && D2.days['2026-11-23'].mood === 7, D2);
+      // a quote inside an unquoted cell is a character, not the start of a quoted cell
+      const Q = entriesFromCSV('date,notes,mood\n2026-07-01,my 5" screen cracked,6\n2026-07-02,fine,7\n2026-07-03,"quoted, with comma",8\n');
+      ok('audit 4 csv: a stray quote mid-cell does not swallow the rest of the file', !Q.error && Q.days['2026-07-01'] && Q.days['2026-07-01'].journal === 'my 5" screen cracked' && Q.days['2026-07-01'].mood === 6
+        && Q.days['2026-07-02'] && Q.days['2026-07-02'].mood === 7 && Q.days['2026-07-03'] && Q.days['2026-07-03'].journal === 'quoted, with comma', Q.days);
+      ok('audit 4 csv: csvParse keeps a mid-cell quote and still reads "" inside quotes', JSON.stringify(csvParse('a,b"c,"d ""e"""\n')) === JSON.stringify([['a', 'b"c', 'd "e"']]), csvParse('a,b"c,"d ""e"""\n'));
+      // Daylio: entities decoded once, numeric ones too
+      const E = entriesFromCSV('full_date,date,weekday,time,mood,activities,note_title,note\n2026-07-03,Jul 3,Friday,21:10,good,,,"I typed &amp;lt;3 &#8217;ok&#x2019; &amp;amp;"\n');
+      ok('audit 4 csv: a Daylio note decodes each entity once (&amp;lt; stays &lt;), numeric ones included', E.days['2026-07-03'].journal === 'I typed &lt;3 ’ok’ &amp;', E.days['2026-07-03']);
+      // names that live on every object's prototype
+      const P = entriesFromCSV('date,constructor,mood\n2026-07-04,yes,constructor\n');
+      ok('audit 4 csv: a column or mood called "constructor" is not read as a habit, a field or a mood', !!P.error && /nothing Daylog can use/.test(P.error), P);
+      const P2 = entriesFromCSV('full_date,date,weekday,time,mood,activities,note_title,note\n2026-07-04,Jul 4,Saturday,10:00,good,constructor | Workout,,\n');
+      ok('audit 4 csv: …nor a Daylio activity called "constructor"', P2.days['2026-07-04'].habits && Object.keys(P2.days['2026-07-04'].habits).join() === 'workout' && /constructor/.test(P2.days['2026-07-04'].journal) && P2.unmatched.includes('constructor'), P2.days['2026-07-04']);
+      // future dates: the Log cannot be written ahead (its date picker stops at today), and neither can an import
+      const fut = addDays(todayStr(), 3);
+      const F = entriesFromCSV('date,mood\n' + fut + ',7\n2026-07-05,6\n');
+      ok('audit 4 csv: a day in the future is skipped and counted, like the Money import does', !F.error && !F.days[fut] && F.days['2026-07-05'] && F.future === 1, F);
+      const F2 = entriesFromCSV('date,mood\n' + fut + ',7\n');
+      ok('audit 4 csv: …a file with only future days says why', !!F2.error && /after today/.test(F2.error), F2);
+      // a big file stays quick
+      let big = 'date,mood,notes\n'; const d0 = new Date('2000-01-01T12:00:00');
+      for (let i = 0; i < 6000; i++) { const dd = new Date(d0); dd.setDate(dd.getDate() + i); big += todayStr(dd) + ',' + (1 + i % 10) + ',"day ' + i + ', a note with ""quotes"" and a comma"\n'; }
+      const t0 = Date.now(), B = entriesFromCSV(big), ms = Date.now() - t0;
+      ok('audit 4 csv: 6,000 rows read in well under 2 s', !B.error && Object.keys(B.days).length === 6000 && ms < 2000, { ms, n: Object.keys(B.days || {}).length });
+    } finally {
+      if (hSnap != null) localStorage.setItem('dp.habitcfg', hSnap); else localStorage.removeItem('dp.habitcfg');
+      reloadCfg();
+    }
+  }
+
+  // ---- audit 4: the lock and a clock set back only PART of the way ----
+  // v281 asked for the PIN when the clock was set back past the moment Daylog left. Set back to a
+  // minute after it left, 20 minutes later, the wall clock said "away 30 s" and the lock came down.
+  {
+    const oOn = window.lockOn, oShow = window.lockShow, oHide = window.lockHide, oAfter = window.lockAfterMin; let hid = 0;
+    try {
+      window.lockOn = () => true; window.lockShow = () => {}; window.lockHide = () => { hid++; }; window.lockAfterMin = () => 1;
+      _lk = null; _lockAway = 0; lockAway(); _lk = { mode: 'unlock', soft: true };
+      _lockAway = Date.now() - 30000;                         // the wall clock says: away 30 s
+      _lockAwayMono = lockMono() - 20 * 60000;                 // the monotonic clock says: 20 minutes
+      lockBack();
+      ok('audit 4 lock: a clock set back part of the way while away still asks for the PIN', hid === 0 && _lk.soft === false, { hid, lk: _lk });
+      _lk = null; _lockAway = 0; lockAway(); _lk = { mode: 'unlock', soft: true }; hid = 0;
+      _lockAway = Date.now() - 30 * 60000;                    // phone asleep: the wall clock ran on, the monotonic one barely
+      _lockAwayMono = lockMono() - 20000;
+      lockBack();
+      ok('audit 4 lock: …a long sleep (wall clock ahead of the monotonic one) is an ordinary long absence', hid === 0 && _lk.soft === false, { hid });
+      _lk = null; _lockAway = 0; lockAway(); _lk = { mode: 'unlock', soft: true }; hid = 0;
+      _lockAway = Date.now() - 20000; _lockAwayMono = lockMono() - 19000;
+      lockBack();
+      ok('audit 4 lock: …and a short honest absence still opens without the PIN', hid === 1, { hid });
+    } finally { window.lockOn = oOn; window.lockShow = oShow; window.lockHide = oHide; window.lockAfterMin = oAfter; _lk = null; _lockAway = 0; _lockAwayMono = null; }
+  }
+
+  // ---- audit 4: a pull whose days are not days ----
+  // A null, a string or a non-date key in the Sheet's entries (a hand-edited _State or backup, an old
+  // bug) used to land as-is: null and junk keys were stored (Stats reads every key as a date), a
+  // string was spread into the day as "0", "1", … fields, and a null over a day this phone had threw,
+  // failing every pull — for ever, under a dp.pullFirst hold, since then nothing ever pushed.
+  {
+    const ks = ['dp.entries', 'dp.touched', 'dp.settings'];
+    const sn = {}; ks.forEach(k => { sn[k] = localStorage.getItem(k); });
+    try {
+      localStorage.setItem('dp.settings', JSON.stringify({ syncUrl: '' }));
+      const D1 = addDays(todayStr(), -40), D2 = addDays(todayStr(), -41), D3 = addDays(todayStr(), -42), D4 = addDays(todayStr(), -43);
+      const iso = new Date(Date.now() - 864e5).toISOString();
+      localStorage.setItem('dp.entries', JSON.stringify({ [D2]: { mood: 6, updatedAt: iso }, [D3]: { mood: 4, updatedAt: iso } }));
+      localStorage.setItem('dp.touched', String(Date.now() - 864e5));
+      let threw = null;
+      try { applyRemoteState({ touched: Date.now(), entries: { [D1]: null, [D2]: 'oops', [D3]: null, '': { mood: 9 }, 'not-a-day': { mood: 9 }, [D4]: { mood: 8, updatedAt: new Date().toISOString() } } }); }
+      catch (e) { threw = String(e && e.message || e); }
+      const E = DB.entries();
+      ok('audit 4 pull: days that are not days are ignored, the real one still merges', threw === null && !(D1 in E) && !('' in E) && !('not-a-day' in E) && E[D4] && E[D4].mood === 8, { threw, keys: Object.keys(E) });
+      ok('audit 4 pull: …and the days this phone holds are left as they were', E[D2] && E[D2].mood === 6 && !('0' in E[D2]) && E[D3] && E[D3].mood === 4, { d2: E[D2], d3: E[D3] });
+    } finally { ks.forEach(k => { if (sn[k] != null) localStorage.setItem(k, sn[k]); else localStorage.removeItem(k); }); }
+  }
+
+  // ---- audit 4: list items keep their order when a phone's clock runs behind ----
+  // v281 made day fields and settings stamp max(now, last + 1); list items still stamped plain now.
+  // A note edited on a phone 5 minutes behind the one that last saved it was stamped OLDER than the
+  // copy it replaced, so the next sync gave both phones the old text back (and a delete lost too).
+  {
+    const ks = ['dp.notes', 'dp.listAt', 'dp.listDel', 'dp.settings']; const plSnap = localStorage.getItem('dp.plans');
+    const sn = {}; ks.forEach(k => { sn[k] = localStorage.getItem(k); });
+    try {
+      localStorage.setItem('dp.settings', JSON.stringify({ syncUrl: '' }));
+      const ahead = Date.now() + 5 * 60000;   // the other phone's stamp, from a clock 5 min ahead
+      const old = { id: 'nSk', text: 'old text', color: '', created: todayStr() };
+      localStorage.setItem('dp.notes', JSON.stringify([old, { id: 'nSk2', text: 'to delete', color: '', created: todayStr() }]));
+      localStorage.setItem('dp.listAt', JSON.stringify({ notes: { nSk: ahead, nSk2: ahead } })); localStorage.setItem('dp.listDel', '{}');
+      DB.saveNotes([Object.assign({}, old, { text: 'new text' })]);   // edit one, delete the other
+      const at = listMeta('dp.listAt').notes || {}, del = listMeta('dp.listDel').notes || {};
+      ok('audit 4 lists: an edit is stamped after the stamp it replaced, whatever this clock says', +at.nSk === ahead + 1, { at: at.nSk, ahead });
+      ok('audit 4 lists: …and so is a delete', +del.nSk2 === ahead + 1, { del: del.nSk2 });
+      const m = mergeList(DB.notes(), [old, { id: 'nSk2', text: 'to delete', color: '', created: todayStr() }], at, { nSk: ahead, nSk2: ahead }, del, {}, true);
+      ok('audit 4 lists: …so the merge keeps the edit and the delete, not the copy they replaced', m.list.length === 1 && m.list[0].text === 'new text', m.list);
+      // a plan's own checklist items, the same
+      const pl = { id: 'pSk', name: 'Trip', items: [{ id: 'i1', text: 'tickets', done: false }, { id: 'i2', text: 'bag', done: false }] };
+      localStorage.setItem('dp.plans', JSON.stringify([pl]));
+      localStorage.setItem('dp.listAt', JSON.stringify({ plans: { pSk: ahead }, planFields: { pSk: ahead }, planItems: { pSk: { i1: ahead, i2: ahead } } }));
+      localStorage.setItem('dp.listDel', '{}');
+      DB.savePlans([Object.assign({}, pl, { name: 'Trip!', items: [{ id: 'i1', text: 'tickets', done: true }] })]);
+      const la = listMeta('dp.listAt'), ld = listMeta('dp.listDel');
+      ok('audit 4 lists: a plan\'s name, a ticked step and a removed step are stamped after the stamps they replaced',
+        +la.plans.pSk === ahead + 1 && +la.planFields.pSk === ahead + 1 && +la.planItems.pSk.i1 === ahead + 1 && +((ld.planItems || {}).pSk || {}).i2 === ahead + 1, { la, ld });
+    } finally {
+      ks.forEach(k => { if (sn[k] != null) localStorage.setItem(k, sn[k]); else localStorage.removeItem(k); });
+      if (plSnap != null) localStorage.setItem('dp.plans', plSnap); else localStorage.removeItem('dp.plans');
+    }
+  }
+
   // ---- v281: habit notes merge per habit ----
   {
     const now0 = Date.now();

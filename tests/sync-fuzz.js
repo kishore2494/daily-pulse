@@ -197,8 +197,10 @@
     const p = cur, now = Date.now();
     STORES.forEach(s => {
       const a = ids(readList(s));
-      a.forEach((j, id) => { if (b.lists[s].get(id) !== j) stampIt(truth.list[s], id, { stamp: now, phone: p, del: false, json: j }); });
-      b.lists[s].forEach((j, id) => { if (!a.has(id)) stampIt(truth.list[s], id, { stamp: now, phone: p, del: true }); });
+      // the stamp the app wrote (audit 4: max(now, last + 1), like the day fields' fieldAt)
+      const la = objOf(listMeta('dp.listAt')[s]), ld = objOf(listMeta('dp.listDel')[s]);
+      a.forEach((j, id) => { if (b.lists[s].get(id) !== j) stampIt(truth.list[s], id, { stamp: +la[id] || now, phone: p, del: false, json: j }); });
+      b.lists[s].forEach((j, id) => { if (!a.has(id)) stampIt(truth.list[s], id, { stamp: +ld[id] || now, phone: p, del: true }); });
     });
     const tl = ids(DB.timelog());
     tl.forEach((j, id) => { if (b.tl.get(id) !== j) stampIt(truth.tl, id, { stamp: now, phone: p, del: false, json: j }); });

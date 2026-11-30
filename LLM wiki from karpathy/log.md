@@ -1,3 +1,30 @@
+## 2026-11-30 — audit 4 (three parallel agents): 29 fixes merged, not deployed
+
+Kishore: "use the tokens before the reset". Three audit agents in worktrees, merged into main one at a time
+(2338 tests in 4 TZ, every check, strict fuzz 300 seeds + 1001–1300). Code.gs unchanged.
+- **v281 features (11):** Back closes the year deck / Threads / chapter sheets; Threads closes the deck before
+  opening History/Search; `tagsIn()` = one tag reader with `hasTag`'s edges (#self-care, #café, Tamil/Hindi vowel
+  signs) — Your topics now counts days per lower-case tag; chapter % of days so far; Rediscover cache keyed on photo
+  days; On this day skips ghost days; Year in pixels falls back when a year empties; Your year offer only marked seen
+  for the offered year in its window; `yrDefault` for the My year card; Log hero streak redrawn after autosave.
+- **Stats / History / Write / Lists (focus + 10):** focus minutes per session (`dp.pomomin` {base, days}, backed up,
+  not synced; old sessions frozen at the length at upgrade); ghost days out of Polymath, weekly review, History list,
+  Calendar; rest days not "missed" on the day page; patterns: next-day habit effect ignores days without a
+  checklist, mood trend uses real day gaps; Lists drag ignored after a pull re-render (was deleting pulled items);
+  past-day task counts kept after Clear completed; Write list uses the phone's date; 23:00→07:00 block = last night.
+- **Data paths (8):** a restore holds pushes until the Sheet is read (`dp.pullFirst`); CSV: Day-before-Date, stray
+  quotes, entity decoding, "constructor", future rows skipped; App lock also compares `performance.now()` (clock set
+  back part-way); reminders re-planned on return (other day / 12 h / other TZ), event alarms no longer cancelled,
+  event ids capped below 399; `check-backup-keys` now catches stores written through helpers; pulled null/odd days
+  skipped; impossible Health readings dropped; list/plan stamps `max(now, last+1)`.
+- **Left for Kishore (judgment):** imported "From my old sheets" text counts as writing in Your year; Your year vs
+  Awards run (timer-only days, same as the `timeSummary` question); best/hardest month on tiny gaps; habits added
+  later count as missed before they existed; ✅ x/N includes rest days; restore replaces settings (sync link) whole;
+  Code.gs clear-then-write race (fix with the next Code.gs change); gym ticks and time blocks still plain-time stamps.
+- Landing + 137 SEO pages reworked on branch `worktree-agent-afd8f5100cbdccafa` (not merged: needs a 360 px look).
+  Found: privacy.html says no audio is recorded (Recordings/voice notes do save audio) and Google Analytics runs on
+  the SEO pages undisclosed — both asked of Kishore.
+
 ## 2026-11-29 — promo video v3: 57 s with a feature tour
 
 - Kishore: "longer? our unique things are not there". v3 keeps v2's first 27 s, then a 21 s tour of what

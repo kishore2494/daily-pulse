@@ -1440,6 +1440,115 @@
       window.toast = tSnap; settingsPage = null; navigateTo('today');
     }
   }
+  /* ---------- audit 4: a restore is read-before-write too (dp.pullFirst) ----------
+     The pull a restore starts can fail (offline, a slow script). The next save then pushed the
+     restored, older state, and the Sheet's saveState_ replaces _State whole: days logged since the
+     backup were gone from the Sheet, which on a new phone was their only copy. */
+  {
+    const ks = ['dp.settings', 'dp.pullFirst', 'dp.notes', 'dp.listAt', 'dp.listDel', 'dp.touched', 'dp.cfgAt', 'dp.sampleMeta'];
+    const sn = {}; ks.forEach(k => { sn[k] = localStorage.getItem(k); });
+    const pullSnap = window.pullState, fetchSnap = window.fetch, confSnapR = window.confirm;
+    let posts = 0;
+    try {
+      window.pullState = () => {};   // the restore's pull never lands (offline)
+      window.fetch = () => { posts++; return Promise.resolve(); };
+      window.confirm = () => true;
+      const URL1 = 'https://script.google.com/macros/s/RESTORE1/exec', URL2 = 'https://script.google.com/macros/s/RESTORE2/exec';
+      localStorage.removeItem('dp.pullFirst');
+      localStorage.setItem('dp.settings', JSON.stringify({ syncUrl: URL1 }));
+      const restore = async obj => { let r = null; importData(new File([JSON.stringify(obj)], 'b.json', { type: 'application/json' }), okk => { r = okk; }); await until(() => r !== null); return r; };
+      const r1 = await restore({ _at: Date.now() - 864e5, notes: [{ id: 'nA4', text: 'from the backup', color: '', created: T }] });
+      posts = 0; pushState(true);
+      ok('audit 4 restore: a linked phone holds its pushes until the Sheet has been read', r1 === true && localStorage.getItem('dp.pullFirst') === URL1 && posts === 0, { r1, hold: localStorage.getItem('dp.pullFirst'), posts });
+      localStorage.removeItem('dp.pullFirst');
+      localStorage.setItem('dp.settings', JSON.stringify({ syncUrl: '' }));
+      const r2 = await restore({ _at: Date.now() - 864e5, settings: { syncUrl: URL2, name: 'Me' }, notes: [{ id: 'nA5', text: 'x', color: '', created: T }] });
+      posts = 0; pushState(true);
+      ok('audit 4 restore: …and so does a link that arrives inside the backup', r2 === true && DB.settings().syncUrl === URL2 && localStorage.getItem('dp.pullFirst') === URL2 && posts === 0, { r2, hold: localStorage.getItem('dp.pullFirst'), posts });
+      localStorage.setItem('dp.settings', JSON.stringify({ syncUrl: '' })); localStorage.removeItem('dp.pullFirst');
+      const r3 = await restore({ notes: [{ id: 'nA6', text: 'y', color: '', created: T }] });
+      ok('audit 4 restore: …while a phone with no link gets no hold', r3 === true && !localStorage.getItem('dp.pullFirst'));
+    } finally {
+      window.pullState = pullSnap; window.fetch = fetchSnap; window.confirm = confSnapR;
+      ks.forEach(k => { if (sn[k] != null) localStorage.setItem(k, sn[k]); else localStorage.removeItem(k); });
+    }
+  }
+  /* ---------- audit 4: native reminder scheduling ---------- */
+  {
+    const ks = ['dp.reminders', 'dp.events', 'dp.listAt', 'dp.listDel'];
+    const sn = {}; ks.forEach(k => { sn[k] = localStorage.getItem(k); });
+    const capSnapA = window.Capacitor;
+    let fs = [], ln = [], asked = 0, perm = 'granted';
+    window.Capacitor = { Plugins: {
+      LocalNotifications: { checkPermissions: async () => ({ display: perm }), requestPermissions: async () => { asked++; return { display: perm }; },
+        getPending: async () => ({ notifications: [] }), cancel: async () => {}, schedule: async (o) => { ln.push(o.notifications); } },
+      FullScreenAlarm: { schedule: async (o) => { fs.push(o.alarms); return {}; } } } };
+    try {
+      // an event next week, no daily reminder: its alarm must be planned, not wiped
+      const nd = addDays(T, 3);
+      localStorage.setItem('dp.reminders', '[]');
+      localStorage.setItem('dp.events', JSON.stringify([{ id: 'evA4', date: nd, time: '09:00', label: 'Dentist', alarm: true }]));
+      fs = []; await setupReminders(); await sleep(20);
+      ok('audit 4 reminders: with no daily reminder, a later day\'s event alarm is still scheduled', fs.length > 0 && fs[fs.length - 1].length === 1 && fs[fs.length - 1][0].title.includes('Dentist'), fs);
+      // the plan is kept fresh while the app stays alive: a day later, or in another time zone
+      localStorage.setItem('dp.reminders', JSON.stringify([{ id: 'rA4', time: '07:30', label: 'Stretch', enabled: true, mode: 'notify' }]));
+      const plans = () => ln.filter(x => x.some(n => /Stretch/.test(n.title))).length;   // the reminder's own schedule calls
+      ln = []; await setupReminders(); await sleep(20);
+      const n0 = plans();
+      ok('audit 4 reminders: a fresh plan is not redone on every return to the app', n0 === 1 && (await remRefreshIfStale()) === false && plans() === n0, n0);
+      _remPlan.at -= 13 * 3600000;
+      ok('audit 4 reminders: a plan 13 h old is redone on return (a week ahead, from today)', (await remRefreshIfStale()) === true && plans() === n0 + 1, plans());
+      _remPlan.tz += 330;
+      ok('audit 4 reminders: …and so is one made in another time zone', (await remRefreshIfStale()) === true && plans() === n0 + 2);
+      perm = 'denied'; asked = 0; _remPlan.at -= 13 * 3600000;
+      ok('audit 4 reminders: …but never by asking for notification permission', (await remRefreshIfStale()) === false && asked === 0);
+      // a year of timed events: ids stay under the ones other features own (399, 700+), nearest first
+      perm = 'granted';
+      const evs = []; for (let i = 1; i <= 420; i++) evs.push({ id: 'evY' + i, date: addDays(T, i), time: '08:00', label: 'Class ' + i, alarm: false });
+      localStorage.setItem('dp.events', JSON.stringify(evs.reverse()));   // stored farthest first
+      ln = []; await setupReminders(); await sleep(20);
+      const mine = [].concat(...ln.filter(x => x.some(n => /Class|Stretch/.test(n.title))));
+      ok('audit 4 reminders: hundreds of future events never take an id another feature owns (399, 700+)', mine.length > 0 && mine.length <= 398 && mine.every(n => n.id >= 1 && n.id < 399), { n: mine.length, max: Math.max(...mine.map(n => n.id)) });
+      ok('audit 4 reminders: …and the nearest ones are the ones planned', mine.some(n => /Class 1$/.test(n.title)) && !mine.some(n => /Class 420$/.test(n.title)));
+    } finally {
+      window.Capacitor = capSnapA; _remPlan = null;
+      ks.forEach(k => { if (sn[k] != null) localStorage.setItem(k, sn[k]); else localStorage.removeItem(k); });
+    }
+  }
+  /* ---------- audit 4: Health Connect / screen time readings that cannot be true ----------
+     The native screen-time count pairs open/close per activity, so two activities open at once (split
+     screen, a picture-in-picture player) can add up past 24 h; a plugin bug can hand back a string or
+     a negative. They were stored as they came: "26h40m screen time" on the Log and in Stats, and a
+     33-hour night filled into the Log's sleep. */
+  {
+    const capSnapH = window.Capacitor, logSnapH = logDate;
+    const ks = ['dp.entries', 'dp.health', 'dp.settings'];
+    const sn = ks.map(k => [k, localStorage.getItem(k)]);
+    const LN = { checkPermissions: () => Promise.resolve({ display: 'denied' }), cancel: () => Promise.resolve(), schedule: () => Promise.resolve() };
+    const HC = {
+      day: ({ date }) => Promise.resolve(date === T ? { steps: -40, distanceMeters: 'lots', caloriesKcal: 2100.6, sleepMinutes: 2000, exerciseMinutes: 35, heartRateAvg: 0 } : { steps: 5000, sleepMinutes: 420 }),
+      screenTimeForDay: ({ date }) => Promise.resolve(date === T ? { screenTimeMinutes: 1600, idleSleepMinutes: 9999 } : { screenTimeMinutes: 200 }),
+    };
+    try {
+      window.Capacitor = { Plugins: { LocalNotifications: LN, HealthConnect: HC } };
+      const st = DB.settings(); st.autoTrack = Object.assign({}, AUTOTRACK_DEF); DB.saveSettings(st);
+      localStorage.setItem('dp.health', '{}');
+      localStorage.setItem('dp.entries', JSON.stringify({ [T]: { mood: 6, habits: {}, updatedAt: new Date(Date.now() - 5000).toISOString() } }));
+      logDate = T; loadDraft();
+      await syncHealth({ silent: true });
+      const h = healthStore()[T] || {};
+      ok('audit 4 health: screen time over 24 h, a 33-hour sleep and a negative step count are not stored', h.screenMin == null && h.sleepMin == null && h.steps == null, h);
+      ok('audit 4 health: …nor a distance that is not a number or a heart rate of 0, while the believable readings are kept', h.distanceKm == null && h.hr == null && h.calories === 2101 && h.exerciseMin === 35, h);
+      ok('audit 4 health: …and no impossible night is filled into the Log', !('sleepHours' in (DB.entry(T) || {})) && (draft.sleepHours == null || draft.sleepHours === ''), { e: DB.entry(T), d: draft.sleepHours });
+      ok('audit 4 health: past days still read normally', (healthStore()[addDays(T, -1)] || {}).steps === 5000 && (healthStore()[addDays(T, -1)] || {}).screenMin === 200);
+    } catch (e) {
+      fail++; R.push('FAIL the audit 4 health block threw: ' + (e && e.stack || e));
+    } finally {
+      window.Capacitor = capSnapH; if (window.Capacitor === undefined) delete window.Capacitor;
+      sn.forEach(([k, v]) => { if (v != null) localStorage.setItem(k, v); else localStorage.removeItem(k); });
+      logDate = logSnapH; loadDraft();
+    }
+  }
   /* ---------- v274: CSV import reads the picked file ---------- */
   {
     const spSnap = settingsPage;

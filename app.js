@@ -386,8 +386,11 @@ function listSave(store, list, when) {
     const key = store.slice(3), now = Date.now(), t = +when || now, at = listMeta('dp.listAt'), del = listMeta('dp.listDel');
     if (key === 'plans') planPartsSave(at, del, list, prev, changed, gone, t);   // before the plan stamps move
     const a = at[key] || (at[key] = {}), d = del[key] || (del[key] = {});
-    changed.forEach(id => { a[id] = t; delete d[id]; });
-    gone.forEach(id => { d[id] = t; delete a[id]; });
+    // audit 4: after the stamp it replaces, as day fields and settings do (v281): on a phone whose clock
+    // runs behind the one that saved the item last, a plain "now" was OLDER, so the edit or delete lost.
+    const after = id => when ? t : Math.max(t, (+a[id] || 0) + 1, (+d[id] || 0) + 1);
+    changed.forEach(id => { a[id] = after(id); delete d[id]; });
+    gone.forEach(id => { d[id] = after(id); delete a[id]; });
     Object.keys(d).forEach(id => { if (now - d[id] > LIST_DEL_KEEP) delete d[id]; });
     listMetaSave(at, del);
   }
@@ -489,14 +492,15 @@ function planPartsSave(at, del, list, prev, changed, gone, now) {
   changed.forEach(pid => {
     const p = byId.get(pid), was = safeParse(prev.get(pid), null);
     const old = pid in PF ? 0 : +objOf(at.plans)[pid] || 0;
-    if (!was || planFieldsJSON(was) !== planFieldsJSON(p)) PF[pid] = now;
+    // audit 4: each stamp after the one it replaces, as in listSave (a phone whose clock runs behind)
+    if (!was || planFieldsJSON(was) !== planFieldsJSON(p)) PF[pid] = Math.max(now, (+PF[pid] || 0) + 1);
     else if (!(pid in PF)) PF[pid] = old;
     const a = objOf(PI[pid]), d = objOf(PD[pid]), before = idJSON(planItemsOf(was));
     idJSON(planItemsOf(p)).forEach((s, id) => {
-      if (before.get(id) !== s) { a[id] = now; delete d[id]; } else if (old) a[id] = old;
+      if (before.get(id) !== s) { a[id] = Math.max(now, (+a[id] || 0) + 1, (+d[id] || 0) + 1); delete d[id]; } else if (old) a[id] = old;
       before.delete(id);
     });
-    before.forEach((s, id) => { d[id] = now; delete a[id]; });
+    before.forEach((s, id) => { d[id] = Math.max(now, (+a[id] || 0) + 1); delete a[id]; });
     Object.keys(d).forEach(id => { if (now - d[id] > LIST_DEL_KEEP) delete d[id]; });
     PI[pid] = a; PD[pid] = d;
   });
@@ -627,6 +631,8 @@ var LOCK_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // recovery code letters: n
 var _lk = null;                   // the open keypad: { mode, buf, msg, … } or null
 var _lkTick = 0;                  // re-renders the "try again in" countdown
 var _lockAway = 0;                // when Daylog went into the background (0 = it has not)
+var _lockAwayMono = null;         // …and performance.now() then (audit 4: catches a clock set back part of the way)
+function lockMono() { try { return performance.now(); } catch (e) { return 0; } }
 
 function lockCfg() { const c = safeParse(localStorage.getItem('dp.lock'), null); return c && typeof c.hash === 'string' && typeof c.salt === 'string' && c.len >= 4 && c.len <= 6 ? c : null; }
 function lockOn() { return !!lockCfg(); }
@@ -815,13 +821,18 @@ function lockBackPress() {
    into the real lock, or Cancel would open the app for whoever picks the phone up. */
 function lockAway() {
   if (!lockOn() || _lockAway) return;
-  _lockAway = Date.now();
+  _lockAway = Date.now(); _lockAwayMono = lockMono();
   if (!_lk) lockShow('unlock', { soft: true });
 }
 function lockBack() {
   if (!_lockAway) return;
   let away = Date.now() - _lockAway; _lockAway = 0;
+  const mono = _lockAwayMono == null ? 0 : lockMono() - _lockAwayMono; _lockAwayMono = null;
   if (away < 0) away = Infinity;   // v281: the clock was set back while away: ask for the PIN, never skip it
+  /* audit 4: …or set back only part of the way (to a minute after Daylog left, 20 minutes later).
+     performance.now() cannot be set and never runs ahead of real time (it may lag it while the phone
+     sleeps), so a wall-clock absence shorter than it means the clock went back. 5 s for drift. */
+  else if (away + 5000 < mono) away = Infinity;
   const k = _lk; if (!k || !lockOn()) return;
   const m = lockAfterMin(), limit = m ? m * 60000 : LOCK_GRACE_MS;
   if (k.mode === 'unlock' && k.soft) { if (away < limit) lockHide(); else { k.soft = false; lockRender(); } return; }
@@ -1781,6 +1792,10 @@ function applyRemoteState(remote) {
     const local = DB.entries();
     Object.keys(remote.entries).forEach(d => {
       const r = remote.entries[d], l = local[d];
+      // audit 4: a day that is not a day (null, a string, a key that is no date — a hand-edited _State
+      // or backup) is dropped, and the clean copy pushed back. A null over a day held here threw and
+      // failed every pull; a string was spread into the day as "0", "1", …; junk keys broke Stats.
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !r || typeof r !== 'object' || Array.isArray(r)) { remoteBehind = true; return; }
       if (!l) { local[d] = r; changed = true; return; }
       const rNewer = (r.updatedAt || '') >= (l.updatedAt || '');
       const older = rNewer ? l : r, newer = rNewer ? r : l;
@@ -6053,7 +6068,7 @@ var CSVI_COLS = {
 var CSVI_TEXT = ['journal', 'wentWell', 'improve'];
 function csviKey(h) { return String(h == null ? '' : h).toLowerCase().replace(/[^a-z0-9]/g, ''); }
 function csviHabitIndex() {
-  const ix = {};
+  const ix = Object.create(null);   // audit 4: no prototype, or a column called "constructor" found Object here
   habitCfg().forEach(h => [h.key, h.label].forEach(n => { const k = csviKey(n); if (k && !(k in ix)) ix[k] = h.key; }));
   return ix;
 }
@@ -6067,15 +6082,21 @@ function csviNum(v, lo, hi) {
 }
 function csviNote(v, daylio) {   // Daylio notes can carry <br> and a few tags; a sheet's "sleep <6h, mood >7" is text (v281)
   if (!daylio) return String(v == null ? '' : v).replace(/\r\n?/g, '\n').trim();
+  // audit 4: one pass, so "&amp;lt;" (the text &lt;) is not decoded twice into "<"; numeric entities too
+  const NAMED = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
   return String(v == null ? '' : v).replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>\s*<p>/gi, '\n\n').replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").trim();
+    .replace(/&(nbsp|amp|lt|gt|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi, (m, e) => {
+      if (e[0] !== '#') return NAMED[e.toLowerCase()];
+      const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : +e.slice(1);
+      return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : m;
+    }).trim();
 }
 function csviRealDay(d) { return !!d && todayStr(new Date(d + 'T12:00:00')) === d; }
 /* v280: every other daily field Daylog has (the core fields and the deep metrics, matched by key or
    label), so a sheet's stress, focus, weight or expenses land in their own fields instead of being
    dropped. CSVI_COLS keeps its own handling (Daylio moods, the 1–5 scale, joined notes). */
 function csviFieldIndex() {
-  const ix = {}, own = new Set(Object.keys(CSVI_COLS));
+  const ix = Object.create(null), own = new Set(Object.keys(CSVI_COLS));
   const add = (key, label, type) => { if (own.has(key)) return; [key, label].forEach(n => { const k = csviKey(n); if (k && !(k in ix)) ix[k] = { key, label: label || key, type }; }); };
   coreCfg().forEach(f => { if (f.type === 'scale' || f.type === 'num' || f.type === 'text') add(f.key, f.label, f.type); });
   deepCfg().forEach(sec => { (sec.scales || []).forEach(x => add(x.key, x.label, 'scale')); (sec.nums || []).forEach(x => add(x.key, x.label, 'num')); (sec.texts || []).forEach(x => add(x.key, x.label, 'text')); });
@@ -6093,6 +6114,17 @@ function entriesFromCSV(text, opts) {
   Object.keys(CSVI_COLS).forEach(f => { const i = head.findIndex(h => CSVI_COLS[f].includes(h)); if (i >= 0) col[f] = i; });
   const daylio = head.includes('fulldate') && head.includes('activities');
   if (daylio) col.date = head.indexOf('fulldate');
+  else {
+    // audit 4: a sheet with "Day" (Monday, Tuesday…) before "Date" took the weekday column and read
+    // no date at all. Of the columns named like a date, the one whose cells read as dates wins; a
+    // tie goes to the name order (date, day, full_date).
+    const cands = head.map((h, i) => i).filter(i => CSVI_COLS.date.includes(head[i]));
+    if (cands.length > 1) {
+      const sample = rows.slice(1, 201), score = i => sample.filter(r => csvDate(r[i]) || csvDate(r[i], 'mdy')).length;
+      cands.sort((a, b) => score(b) - score(a) || CSVI_COLS.date.indexOf(head[a]) - CSVI_COLS.date.indexOf(head[b]));
+      col.date = cands[0];
+    }
+  }
   if (col.date == null) return { error: 'No date column. The first row needs a column called "date".' };
   // v281: one day/month order for the whole file. 05/11/2026 is 5 Nov to most of the world and
   // 11 May in the US: a first part above 12 anywhere means day/month, a second part above 12 means
@@ -6108,14 +6140,16 @@ function entriesFromCSV(text, opts) {
   if (!daylio) head.forEach((h, i) => { const f = fx[h]; if (f && !fieldTaken.has(f.key) && !Object.values(col).includes(i) && !(i in habitCols)) { fieldCols[i] = f; fieldTaken.add(f.key); } });
   const titleI = head.indexOf('notetitle'), actI = head.indexOf('activities');
   const acc = {}, moodsUnknown = new Set(), matched = {}, unmatched = new Set();
-  let bad = 0, nums = [];
+  let bad = 0, future = 0, nums = [];
+  const today = todayStr();
   rows.slice(1).forEach(r => {
     const d = csvDate(r[col.date], order);
     if (!csviRealDay(d)) { bad++; return; }
+    if (d > today) { future++; return; }   // audit 4: the Log cannot be written ahead (its picker stops at today), and the Money import skips these too
     const a = acc[d] || (acc[d] = { moods: [], nmoods: [], notes: [], habits: {}, acts: [], f: {} });
     if (col.mood != null) {
       const raw = String(r[col.mood] || '').trim(), lbl = raw.toLowerCase();
-      if (raw && lbl in CSVI_DAYLIO_MOOD) a.moods.push(CSVI_DAYLIO_MOOD[lbl]);
+      if (raw && Object.prototype.hasOwnProperty.call(CSVI_DAYLIO_MOOD, lbl)) a.moods.push(CSVI_DAYLIO_MOOD[lbl]);
       else if (raw && /^\d+([.,]\d+)?$/.test(raw)) { const n = Number(raw.replace(',', '.')); if (n >= 1 && n <= 10) { a.nmoods.push(n); nums.push(n); } else moodsUnknown.add(raw); }
       else if (raw) moodsUnknown.add(raw);
     }
@@ -6161,8 +6195,9 @@ function entriesFromCSV(text, opts) {
   });
   const cols = Object.keys(col).filter(f => f !== 'date').concat(Object.values(habitCols).map(k => 'habit:' + k), Object.values(fieldCols).map(f => f.key));
   const labels = {}; Object.values(fieldCols).forEach(f => { labels[f.key] = f.label; });
-  if (!Object.keys(days).length) return { error: bad ? 'No row had a date Daylog could read' : 'The file has dates but nothing Daylog can use next to them' };
-  return { kind: daylio ? 'daylio' : 'table', days, rows: rows.length - 1, bad, moodsUnknown: [...moodsUnknown], matched, unmatched: [...unmatched], cols, labels,
+  if (!Object.keys(days).length) return { error: future && !Object.keys(acc).length ? 'Every date in the file is after today, and Daylog only logs days that have happened'
+    : bad && !Object.keys(acc).length ? 'No row had a date Daylog could read' : 'The file has dates but nothing Daylog can use next to them' };
+  return { kind: daylio ? 'daylio' : 'table', days, rows: rows.length - 1, bad, future, moodsUnknown: [...moodsUnknown], matched, unmatched: [...unmatched], cols, labels,
     canSpread, fiveScale, dateOrder: order, dateAsk: dateAsk || !!opts.order && !daylio };
 }
 /* What importing would do to the days already here: new days, days that gain something, days that
@@ -6223,6 +6258,7 @@ function csviCardHTML() {
     if (p.unmatched.length) li.push(`Other activities (${p.unmatched.length}) are kept in that day's note: ` + escapeHtml(p.unmatched.slice(0, 6).join(', ')) + (p.unmatched.length > 6 ? '…' : ''));
     if (p.moodsUnknown.length) li.push('Moods Daylog does not know were left out: ' + escapeHtml(p.moodsUnknown.slice(0, 5).join(', ')));
     if (p.bad) li.push(`${p.bad} row${p.bad === 1 ? '' : 's'} skipped: no date Daylog could read`);
+    if (p.future) li.push(`${p.future} row${p.future === 1 ? '' : 's'} skipped: dated after today`);
     if (p.canSpread) li.push(p.fiveScale
       ? `Every mood in the file is 1–5, so they are read as a 1–5 scale (3 → 6, 5 → 10). <button type="button" class="linkbtn" data-csvi-opt="noSpread">They are out of 10</button>`
       : `Moods are taken as written, out of 10. <button type="button" class="linkbtn" data-csvi-opt="spread">They are 1–5</button>`);
@@ -13310,7 +13346,12 @@ function importData(file, after) {
          phone, and the Sheet replaces its whole state on a push, so restoring last week's
          backup on one phone wiped this week's notes, tasks and articles from the others.
          With a Sheet set up, pull first: the normal merge then decides what is newer. */
-      refreshStreak(); setupReminders(); if (DB.settings().syncUrl) pullState(); show('dash');
+      /* …and hold every push until that pull has landed (dp.pullFirst, as for a just-set link). When
+         it failed (offline, a slow script) the next save pushed the restored, older state, and the
+         Sheet replaces _State whole: the days logged since the backup were gone from it, and on a
+         new phone the Sheet was their only copy (audit 4). The link may have come in the backup. */
+      const restoredUrl = DB.settings().syncUrl; if (restoredUrl) pullFirstSet(restoredUrl);
+      refreshStreak(); setupReminders(); if (restoredUrl) pullState(); show('dash');
       if (!wrote) toast(`Nothing was restored — all ${failed} section(s) failed to write. Free up storage and try again.`, true);
       else if (failed) toast(`Restored ${wrote} section(s); ${failed} could not be written — free up storage and import again`, true);
       else if (!nMedia) toast('Backup restored');
@@ -13386,12 +13427,33 @@ function checkReminders(catchUp) {
     else toast('📌 ' + x.label);
   });
 }
+/* audit 4: the native plan is 7 days of alarms at fixed instants, made at start-up and after an
+   edit. An app kept alive in the background (a running timer's notification keeps it so) had no
+   reminders left after a week, and after a flight they rang at the old zone's hours. On every
+   return to the app the plan is redone when it is from another day, 12 h old or another zone —
+   only while notifications are allowed, so this never brings up Android's permission prompt. */
+let _remPlan = null;   // { at, day, tz } of the last native plan
+async function remRefreshIfStale() {
+  if (!nativeShell() || !_remPlan) return false;
+  if (Date.now() - _remPlan.at < 12 * 3600000 && todayStr() === _remPlan.day && new Date().getTimezoneOffset() === _remPlan.tz) return false;
+  try {
+    const LN = window.Capacitor.Plugins.LocalNotifications, p = LN.checkPermissions ? await LN.checkPermissions() : null;
+    if (!p || p.display !== 'granted') return false;
+  } catch (e) { return false; }
+  await setupReminders();
+  return true;
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) remRefreshIfStale(); });
 function setupReminders() {
   clearInterval(reminderInterval);
   reminderTimeouts.forEach(clearTimeout); reminderTimeouts = [];
+  if (nativeShell()) _remPlan = { at: Date.now(), day: todayStr(), tz: new Date().getTimezoneOffset() };
   const rems = DB.reminders().filter(r => r.enabled && r.time);
   const todaysEvents = DB.events().filter(x => x.date === todayStr() && x.time);
-  if (!rems.length && !todaysEvents.length) { clearNativeReminderAlarms(); return; }
+  // audit 4: any event still to come, not just today's. With no daily reminder, saving next week's
+  // event with an alarm cancelled every native alarm here, its own included (scheduleNativeAlarms
+  // plans every future event, so it rang only if Daylog was opened on the day, before the time).
+  if (!rems.length && !DB.events().some(x => x.time && x.date >= todayStr())) { clearNativeReminderAlarms(); return; }
   // 1) Polling backup every 10s — self-heals a missed/late tick (`true` = due & unacknowledged).
   reminderInterval = setInterval(() => checkReminders(true), 10000);
   // 2) Precise per-reminder timer to the exact next occurrence today. A setTimeout aimed at the
@@ -13687,14 +13749,22 @@ async function syncHealth(opts) {
     const perDay = !!(hc.day && hc.screenTimeForDay);
     const store = healthStore(); const key = todayStr();
     const days = perDay ? [addDays(key, -2), addDays(key, -1), key] : [key];
+    /* audit 4: a reading that cannot be true is no reading. The native screen-time count pairs
+       open/close per activity, so two open at once (split screen, picture-in-picture) can add up past
+       24 h; a plugin bug can hand back a string or a negative. Stored as they came, they showed as
+       "26h40m screen time" and filled a 33-hour night into the Log's sleep. */
+    const sane = (v, lo, hi) => { const n = typeof v === 'number' ? v : NaN; return n >= lo && n <= hi ? n : null; };
+    const DAY_MIN = 1440;
     for (const d of days) {
-      const t = perDay ? await hc.day({ date: d }) : await hc.today();
-      if (!t) continue;
+      const t0 = perDay ? await hc.day({ date: d }) : await hc.today();
+      if (!t0) continue;
+      const t = { steps: sane(t0.steps, 0, 200000), distanceMeters: sane(t0.distanceMeters, 0, 500000), caloriesKcal: sane(t0.caloriesKcal, 0, 20000),
+        sleepMinutes: sane(t0.sleepMinutes, 0, DAY_MIN), exerciseMinutes: sane(t0.exerciseMinutes, 0, DAY_MIN), heartRateAvg: sane(t0.heartRateAvg, 20, 250) };
       let scr = null, idle = null;
       if (at.screentime || at.sleep) {
         try {
           const r = perDay ? await hc.screenTimeForDay({ date: d }) : (hc.screenTimeToday ? await hc.screenTimeToday() : null);
-          if (r) { scr = r.screenTimeMinutes != null ? r.screenTimeMinutes : null; idle = r.idleSleepMinutes != null ? r.idleSleepMinutes : null; }
+          if (r) { scr = sane(r.screenTimeMinutes, 0, DAY_MIN); idle = sane(r.idleSleepMinutes, 0, DAY_MIN); }
         } catch (_) {}
       }
       const steps = at.steps ? (t.steps ?? null) : null;
@@ -13892,13 +13962,13 @@ async function scheduleNativeAlarms() {
     }
     const notifs = [];   // LocalNotifications (notify mode / fallback)
     const alarms = [];   // native full-screen (alarm mode)
-    let seq = 1;
     const wantsAlarm = m => (m || 'alarm') === 'alarm';
-    const add = (t, title, body, alarm) => {
-      if (alarm && FS) alarms.push({ id: seq++, at: t.getTime(), title, body });
-      else notifs.push({ id: seq++, smallIcon: NOTIF_ICON, title, body, schedule: { at: t, allowWhileIdle: true },
-        sound: alarm ? 'default' : undefined });
-    };
+    /* audit 4: collected, then numbered nearest first and capped below 399. Every future event used
+       to get an id, so a year of timed events ran into 399 (never cancelled, as fs-test) and 700+
+       (the pomodoro, nudges, timer, timebox and "Log my day" notifications), and towards Android's
+       500-alarm limit. The rest are planned as the nearer ones pass (every open re-plans). */
+    const pend = [];
+    const add = (t, title, body, alarm) => { pend.push({ t, title, body, alarm }); };
     // the "Log my day" reminder nudgeInput picks (the first) is scheduled by nudgePlan
     // (scheduleInactivityReminder, below); a second one, e.g. synced from another phone, rings here
     const rems = DB.reminders(), logRem = rems.find(isLogReminder);
@@ -13915,6 +13985,12 @@ async function scheduleNativeAlarms() {
       const t = new Date(x.date + 'T' + x.time + ':00');
       if (isNaN(t.getTime()) || t.getTime() <= now) return;
       add(t, '📌 ' + x.label, x.time + ' · ' + x.label, !!x.alarm);
+    });
+    let seq = 1;
+    pend.sort((a, b) => a.t - b.t).slice(0, 398).forEach(({ t, title, body, alarm }) => {
+      if (alarm && FS) alarms.push({ id: seq++, at: t.getTime(), title, body });
+      else notifs.push({ id: seq++, smallIcon: NOTIF_ICON, title, body, schedule: { at: t, allowWhileIdle: true },
+        sound: alarm ? 'default' : undefined });
     });
     if (notifOk && notifs.length) await LN.schedule({ notifications: notifs });
     if (FS) {
@@ -19648,17 +19724,18 @@ function mnImportHTML() {
 
 /* ---- CSV: a real parser, because bank statements contain commas inside quotes ---- */
 function csvParse(text) {
-  const rows = []; let row = [], cell = '', q = false;
+  const rows = []; let row = [], cell = '', q = false, fresh = true;
   const s = String(text).replace(/\r\n?/g, '\n');
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (q) {
       if (c === '"') { if (s[i + 1] === '"') { cell += '"'; i++; } else q = false; }
       else cell += c;
-    } else if (c === '"') q = true;
-    else if (c === ',') { row.push(cell); cell = ''; }
-    else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
-    else cell += c;
+    } else if (c === '"' && fresh) { q = true; fresh = false; }   // only a cell's FIRST character opens quotes (audit 4):
+    // a lone " mid-cell (`my 5" screen`) used to open a quoted cell that swallowed the rest of the file
+    else if (c === ',') { row.push(cell); cell = ''; fresh = true; }
+    else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; fresh = true; }
+    else { cell += c; fresh = false; }
   }
   if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
   return rows.filter(r => r.some(x => String(x).trim() !== ''));

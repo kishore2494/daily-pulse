@@ -47,6 +47,36 @@ for (const m of src.matchAll(/(?:safeSet|localStorage\.setItem)\(\s*['"]dp\.([^'
 
 const problems = [];
 
+// Audit 4: the literal-write scan above cannot see a store written only through a helper —
+// listSave('dp.chapters', …), cfgSave(store, …), a flag toggle. Proven on a scratch copy: with
+// 'chapters' taken out of BACKUP_KEYS this script still passed, so a backup would have dropped every
+// life chapter while saying "Backup restored". Two more nets:
+//  1. every 'dp.<key>' string literal in app.js, however it is used, is a key and must be listed;
+//  2. every store that syncs (LIST_SYNC lists and CFG_SYNC settings) is the user's data and must be
+//     in BACKUP_KEYS — those are exactly the stores that are written through helpers.
+const NOT_KEYS = new Set(["fin"]);   // 'dp.fin' is a prefix (Settings ▸ Storage sums every dp.fin* key)
+const literal = new Set();
+for (const m of src.matchAll(/['"`]dp\.([A-Za-z0-9_.]+)['"`]/g)) {
+  if (!m[1].endsWith(".") && !NOT_KEYS.has(m[1])) literal.add(m[1]);   // dp.notified.<id> is a key PREFIX
+}
+const unlisted = [...literal].filter((k) => !backed.includes(k) && !excluded.includes(k)).sort();
+if (unlisted.length) {
+  problems.push(
+    `named in app.js but in neither list: ${unlisted.join(", ")}\n` +
+    `     A key can be written through a helper (listSave, cfgSave, a toggle) that the write scan\n` +
+    `     cannot see. Add it to BACKUP_KEYS or BACKUP_EXCLUDED (or to NOT_KEYS here if it is a prefix).`
+  );
+}
+const listSync = arrayLiteral("LIST_SYNC");
+const cfgSync = arrayLiteral("CFG_SYNC").map(([, store]) => store.replace(/^dp\./, ""));
+const syncNotBacked = [...listSync, ...cfgSync].filter((k) => !backed.includes(k));
+if (syncNotBacked.length) {
+  problems.push(
+    `synced to the Sheet but not in BACKUP_KEYS: ${syncNotBacked.join(", ")}\n` +
+    `     A store that syncs is the user's data; a backup without it restores without it.`
+  );
+}
+
 // A key must be in exactly one of the two lists.
 const both = backed.filter((k) => excluded.includes(k));
 if (both.length) problems.push(`in BOTH BACKUP_KEYS and BACKUP_EXCLUDED: ${both.join(", ")}`);
