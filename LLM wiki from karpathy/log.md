@@ -1,3 +1,13 @@
+## 2026-12-02 — Play bulk reports readable; build 123 demo video; Reddit post
+
+- `play.mjs metrics` works now (the bulk-report permission took ~3 days to reach the bucket). Nov 1–27: 123 user
+  installs (131 device), 129 active devices, listing 9.1 visitors/day at 43.5% conversion; row in store/metrics-log.md.
+- Build 123 FGS demo: the 22 Nov emulator recording (inbook) cut to 66 s, `builds/Daylog-123-fgs-demo.mp4`; Kishore
+  uploads it unlisted and saves the Play foreground-service form, then 123 can go to internal testing.
+- Kishore posted the first Reddit post on r/SideProject (2 Dec).
+- Found: privacy.html says the mic never records (false since voice notes/Recordings); Google Analytics on 139 SEO
+  pages is not in the policy. Fix proposed, waiting on Kishore.
+
 ## 2026-11-30 — v282 LIVE
 
 - Kishore said "deploy". v282 = audit 3 + audit 4 fixes, Morning intention, landing + 137 SEO pages (What's new w44).
