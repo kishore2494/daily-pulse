@@ -4759,8 +4759,8 @@ html.locked #alarm { z-index: 400; }
    too; each style still speaks through its own display font (the Dot style's Doto timer).
    Only the small chips blur what is behind them; the big sheet is a plain dark fill, because a
    large backdrop-filter repaints every frame over the moving layer on a low-end phone. */
-.fs-entry { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; }
-.fs-entry-sub { font: 500 12.5px/1 var(--font-ui); color: var(--text-dim); }
+.fs-entry { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; white-space: nowrap; }
+.fs-entry-sub { font: 500 12.5px/1 var(--font-ui); letter-spacing: 0; text-transform: none; color: var(--text-dim); }
 html.fs-on, html.fs-on body { overflow: hidden; }
 .fspace {
   position: fixed; inset: 0; z-index: 94; display: flex; flex-direction: column; overflow: hidden;
@@ -4843,7 +4843,7 @@ html.fs-on, html.fs-on body { overflow: hidden; }
 .fs-link { min-height: 44px; padding: 0 6px; border: 0; background: none; color: rgba(255, 255, 255, .82); font: 600 13.5px/1.2 var(--font-ui); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .fs-row { display: flex; align-items: center; gap: 10px; min-height: 50px; }
 .fs-mrow { margin-bottom: 4px; padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, .1); }
-.fs-sbtn { flex: 0 0 46%; display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid rgba(255, 255, 255, .12); border-radius: 14px;
+.fs-sbtn { flex: 0 0 54%; display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 44px; padding: 0 11px; border: 1px solid rgba(255, 255, 255, .12); border-radius: 14px;
   background: rgba(255, 255, 255, .04); color: rgba(255, 255, 255, .72); font: 600 14px/1.2 var(--font-ui); text-align: left; cursor: pointer; }
 .fs-sbtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fs-snd.on .fs-sbtn { border-color: transparent; background: rgba(255, 255, 255, .92); color: #14161c; }

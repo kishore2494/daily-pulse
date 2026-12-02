@@ -9203,15 +9203,15 @@ setInterval(() => {
    ============================================================ */
 const FS_DIR = 'site/focus/';
 const FS_SCENES = [   // mix: the scene's own sounds and their volumes (0–1); pos: which part of the photo a narrow screen keeps
-  { id: 'library',  name: 'Old library',     layer: 'dust',      mix: { fire: 0.3, rain: 0.35 } },
-  { id: 'cafe',     name: 'Rainy café',      layer: 'rain',      mix: { cafe: 0.45, rain: 0.5 } },
-  { id: 'snow',     name: 'Snow cabin',      layer: 'snow',      mix: { wind: 0.4, fire: 0.35 } },
-  { id: 'city',     name: 'Neon city night', layer: 'neon',      mix: { rain: 0.55, brown: 0.3 } },
-  { id: 'space',    name: 'Starship window', layer: 'stars',     mix: { brown: 0.55 } },
-  { id: 'forest',   name: 'Forest cabin',    layer: 'fireflies', mix: { birds: 0.45, wind: 0.2 }, pos: '70% 50%' },
-  { id: 'ocean',    name: 'Ocean deck',      layer: 'sparkle',   mix: { waves: 0.6, wind: 0.15 }, pos: '50% 70%', horizon: 0.6 },
-  { id: 'mountain', name: 'Mountain hut',    layer: 'embers',    mix: { wind: 0.45, fire: 0.3 }, pos: '50% 40%' },
-  { id: 'photo',    name: 'Your photo',      layer: 'rain',      mix: { rain: 0.4 } },
+  { id: 'library',  name: 'Old library',     layer: 'dust',      mix: { fire: 0.5, rain: 0.4 } },
+  { id: 'cafe',     name: 'Rainy café',      layer: 'rain',      mix: { cafe: 0.6, rain: 0.5 } },
+  { id: 'snow',     name: 'Snow cabin',      layer: 'snow',      mix: { wind: 0.55, fire: 0.45 } },
+  { id: 'city',     name: 'Neon city night', layer: 'neon',      mix: { rain: 0.6, brown: 0.35 } },
+  { id: 'space',    name: 'Starship window', layer: 'stars',     mix: { brown: 0.65 } },
+  { id: 'forest',   name: 'Forest cabin',    layer: 'fireflies', mix: { birds: 0.6, wind: 0.3 }, pos: '70% 50%' },
+  { id: 'ocean',    name: 'Ocean deck',      layer: 'sparkle',   mix: { waves: 0.7, wind: 0.2 }, pos: '50% 70%', horizon: 0.6 },
+  { id: 'mountain', name: 'Mountain hut',    layer: 'embers',    mix: { wind: 0.55, fire: 0.4 }, pos: '50% 40%' },
+  { id: 'photo',    name: 'Your photo',      layer: 'rain',      mix: { rain: 0.5 } },
 ];
 const FS_SOUNDS = [
   { id: 'rain',  name: 'Rain' },
@@ -9225,11 +9225,12 @@ const FS_SOUNDS = [
 ];
 const FS_LAYERS = [['none', 'Still'], ['rain', 'Rain on glass'], ['snow', 'Snow'], ['dust', 'Dust in light'], ['fireflies', 'Fireflies'],
   ['stars', 'Drifting stars'], ['embers', 'Embers'], ['neon', 'City lights'], ['sparkle', 'Sparkles']];
-const FS_DEFAULT = { scene: 'library', master: 0.7, muted: false, photoLayer: 'rain' };
-/* Each sound's level against the others, so one slider position sounds about as loud for every
-   sound. Measured offline: the RMS of each chain at full volume (tools: an OfflineAudioContext
-   render), set so all land near the loops, which are normalised to -20 LUFS. */
-const FS_NORM = { rain: 1, wind: 1, waves: 1, fire: 1, cafe: 1, birds: 1, brown: 1, pink: 1 };
+const FS_DEFAULT = { scene: 'library', master: 0.8, muted: false, photoLayer: 'rain' };
+/* Each sound's gain at full volume, so one slider position sounds about as loud for every sound:
+   each chain was rendered for 24 s in an OfflineAudioContext (headless Chromium), K-weighted and
+   measured (rain -17.2, wind -31.4, waves -27.4, fire -18.0, café -19.2, birds -20.2, brown -20.6,
+   pink -20.1 LUFS), and these bring each to about -18 LUFS, peaks still under 0 dBFS. */
+const FS_NORM = { rain: 0.91, wind: 4.6, waves: 2.9, fire: 1, cafe: 1.15, birds: 1.3, brown: 1.35, pink: 1.25 };
 
 function fsScene(id) { return FS_SCENES.find(s => s.id === id) || null; }
 function fsClamp01(v, d) { v = +v; return isFinite(v) ? Math.min(1, Math.max(0, v)) : d; }
@@ -9375,7 +9376,10 @@ function fsLoadFile(A, id) {
     .then(ab => new Promise((res, rej) => { try { const p = A.ctx.decodeAudioData(ab, res, rej); if (p && p.catch) p.catch(rej); } catch (e) { rej(e); } }))
     .then(b => { A.bufs[id] = b; delete A.loading[id]; return b; }, e => { delete A.loading[id]; throw e; }));
 }
-function fsLevel(id, m) { return m && m.on ? m.v * m.v * (FS_NORM[id] || 1) : 0; }   // squared: a slider moves loudness evenly
+/* v^1.5: a plain slider puts most of the change in its first quarter; squared made the middle
+   too quiet for a phone speaker. Half way is about -9 dB. */
+const fsCurve = v => Math.pow(Math.min(1, Math.max(0, v)), 1.5);
+function fsLevel(id, m) { return m && m.on ? fsCurve(m.v) * (FS_NORM[id] || 1) : 0; }
 /* Make one sound match its mix entry: start it (fading in), change its level, or fade it out. */
 function fsVoice(id, m) {
   const A = _fsAu; if (!A) return;
@@ -9410,7 +9414,7 @@ function fsSoundFailed(id) {
 }
 function fsMasterApply() {
   const A = _fsAu, F = _fs; if (!A || !F) return;
-  A.master.gain.setTargetAtTime(F.cfg.muted ? 0 : F.cfg.master * F.cfg.master, A.ctx.currentTime, 0.15);
+  A.master.gain.setTargetAtTime(F.cfg.muted ? 0 : fsCurve(F.cfg.master), A.ctx.currentTime, 0.15);
 }
 function fsMixApply() { const F = _fs; if (!F) return; FS_SOUNDS.forEach(s => fsVoice(s.id, F.mix[s.id])); fsMasterApply(); }
 /* Closing: fade out, stop every source, free the decoded loops (~7 MB each) and suspend. */
@@ -9931,7 +9935,7 @@ document.addEventListener('submit', (ev) => {
   const f = ev.target && ev.target.closest && ev.target.closest('[data-fs-tadd]'); if (!f || !_fs) return;
   ev.preventDefault(); fsTaskAdd(_fs, f);
 });
-document.addEventListener('keydown', (ev) => { if (_fs && ev.key === 'Escape' && !ev.isComposing) { ev.preventDefault(); fsBack(); } });
+document.addEventListener('keydown', (ev) => { if (_fs && ev.key === 'Escape' && !ev.isComposing && !lockIsOpen()) { ev.preventDefault(); fsBack(); } });
 document.addEventListener('visibilitychange', () => {
   const F = _fs; if (!F) return;
   if (document.hidden) { if (F.fx) { cancelAnimationFrame(F.fx.raf); F.fx.raf = 0; } return; }   // the wake lock is let go by the browser

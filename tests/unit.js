@@ -7415,13 +7415,13 @@
       // -- the store --
       localStorage.removeItem('dp.focusspace');
       const c0 = fsCfg();
-      ok('focus space: the defaults with nothing stored', c0.scene === 'library' && c0.master === 0.7 && c0.muted === false && canonJSON(c0.mixes) === '{}' && c0.photo === '' && c0.photoLayer === 'rain', c0);
+      ok('focus space: the defaults with nothing stored', c0.scene === 'library' && c0.master === 0.8 && c0.muted === false && canonJSON(c0.mixes) === '{}' && c0.photo === '' && c0.photoLayer === 'rain', c0);
       ok('focus space: 8 photo scenes and Your photo, each with a moving layer and sounds that exist',
         FS_SCENES.length === 9 && FS_SCENES[8].id === 'photo' && FS_SCENES.every(s => FS_FX[s.layer] && Object.keys(s.mix).length > 0 && Object.keys(s.mix).every(id => FS_SOUNDS.some(x => x.id === id))), FS_SCENES.map(s => s.id));
       ok('…8 sounds, of which only fireplace, café and birdsong are files', FS_SOUNDS.length === 8 && FS_SOUNDS.filter(s => s.file).map(s => s.id).join() === 'fire,cafe,birds');
       const m0 = fsMix(c0, 'cafe');
       ok('a scene starts with its own mix: Rainy café = café murmur and rain, the rest off',
-        m0.cafe.on && m0.cafe.v === 0.45 && m0.rain.on && m0.rain.v === 0.5 && ['wind', 'waves', 'fire', 'birds', 'brown', 'pink'].every(id => !m0[id].on) && Object.keys(m0).length === 8, m0);
+        m0.cafe.on && m0.cafe.v === 0.6 && m0.rain.on && m0.rain.v === 0.5 && ['wind', 'waves', 'fire', 'birds', 'brown', 'pink'].every(id => !m0[id].on) && Object.keys(m0).length === 8, m0);
       const c1 = fsCfg(); c1.scene = 'ocean'; c1.master = 0.4; c1.muted = true;
       c1.mixes.ocean = fsMix(c1, 'ocean'); c1.mixes.ocean.waves.v = 0.9; c1.mixes.ocean.birds = { on: true, v: 0.3 };
       ok('focus space: saving goes through cfgSave', fsSaveCfg(c1) !== false && !!localStorage.getItem('dp.focusspace'));
@@ -7430,14 +7430,14 @@
       ok('…while the other scenes keep their own mix', fsMix(c2, 'library').fire.on && !fsMix(c2, 'library').waves.on);
       localStorage.setItem('dp.focusspace', JSON.stringify({ scene: 'cafe', mixes: { cafe: { rain: { on: true, v: 0.2 } } } }));
       const m3 = fsMix(fsCfg(), 'cafe');
-      ok('a saved mix wins over the scene\'s own, and a sound missing from it is off', m3.rain.on && m3.rain.v === 0.2 && !m3.cafe.on && m3.cafe.v === 0.45, m3);
+      ok('a saved mix wins over the scene\'s own, and a sound missing from it is off', m3.rain.on && m3.rain.v === 0.2 && !m3.cafe.on && m3.cafe.v === 0.6, m3);
       localStorage.setItem('dp.focusspace', JSON.stringify({ scene: 'hogwarts', master: 7, muted: 'yes', photo: '../x', photoLayer: 'lightsabers',
         mixes: { nowhere: { rain: { on: true, v: 1 } }, city: { rain: { on: 1, v: -3 }, laser: { on: true, v: 1 } } } }));
       const cj = fsCfg();
       ok('junk is cleaned: unknown scene, volume out of range, a bad photo id, an unknown layer or sound',
         cj.scene === 'library' && cj.master === 1 && cj.muted === false && cj.photo === '' && cj.photoLayer === 'rain' && !('nowhere' in cj.mixes) && canonJSON(cj.mixes.city) === canonJSON({ rain: { on: false, v: 0 } }), cj);
       localStorage.setItem('dp.focusspace', '{not json');
-      ok('…and a broken store reads as the defaults', fsCfg().scene === 'library' && fsCfg().master === 0.7);
+      ok('…and a broken store reads as the defaults', fsCfg().scene === 'library' && fsCfg().master === 0.8);
       // backup round trip
       fsSaveCfg(c1);
       const bk = JSON.parse(JSON.stringify(backupBlob().data));
