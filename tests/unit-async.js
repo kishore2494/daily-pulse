@@ -678,6 +678,58 @@
         if (tbSnap != null) localStorage.setItem('dp.timebox', tbSnap); else localStorage.removeItem('dp.timebox');
       }
     }
+    /* ---- Focus space: Your photo, a restore, and the space following the screen ---- */
+    {
+      const fsSnap = localStorage.getItem('dp.focusspace'), touchSnap = localStorage.getItem('dp.touched'), photoRecSnap = window.mediaPhotoRecord;
+      const pushSnap = window.pushState, pullSnap = window.pullState;
+      // jsdom has no image decoder; the photo path itself is tested above
+      window.mediaPhotoRecord = async (f, ctx, day) => ({ id: mediaId(), kind: 'photo', mime: 'image/webp', blob: new Blob(['p']), thumb: new Blob(['t']), day, ctx, ts: Date.now(), size: 1 });
+      try {
+        await mediaWipe(); await mediaLoad();
+        localStorage.removeItem('dp.focusspace');
+        await fsPhotoTake(new File(['x'], 'me.jpg', { type: 'image/jpeg' }));
+        const c1 = fsCfg(), r1 = _media.get(c1.photo);
+        ok('Your photo: stored like any photo, with ctx "focus", and made the scene', !!r1 && r1.ctx === 'focus' && r1.kind === 'photo' && c1.scene === 'photo', c1);
+        await fsPhotoTake(new File(['y'], 'me2.jpg', { type: 'image/jpeg' }));
+        const c2 = fsCfg(), mine = [..._media.values()].filter(r => r.ctx === 'focus');
+        ok('…a new one replaces it: only one is kept', c2.photo !== c1.photo && !_media.has(c1.photo) && mine.length === 1 && mine[0].id === c2.photo);
+        await reread();
+        ok('…and it is really in the database', _media.has(c2.photo));
+        const bk = await mediaForBackup();
+        ok('…and rides the backup\'s photos', bk.items.length === 1 && bk.items[0].ctx === 'focus' && bk.items.every(mediaItemValid), bk.items.map(i => i.ctx));
+        focusMode = 'pomo'; show('focus');
+        document.querySelector('#s-focus [data-fs-open]').click();
+        ok('the space opens on Your photo', fsIsOpen() && _fs.scene === 'photo' && _fs.el.querySelector('.fs-scene-n').textContent === 'Your photo');
+        _fs.el.querySelector('.fs-bar [data-fs-panel="scenes"]').click();
+        ok('…with its moving-layer choices, and Change / Remove', _fs.el.querySelectorAll('[data-fs-layer]').length === FS_LAYERS.length && !!_fs.el.querySelector('[data-fs-photo]') && !!_fs.el.querySelector('[data-fs-photo-del]') && !_fs.el.querySelector('[data-fs-scene="photo"]').classList.contains('add'));
+        _fs.el.querySelector('[data-fs-layer="snow"]').click();
+        ok('…a layer picked for it is remembered and shown', fsCfg().photoLayer === 'snow' && _fs.fx.layer === 'snow');
+        _fs.el.querySelector('[data-fs-photo-del]').click();
+        await until(() => !fsCfg().photo);
+        ok('Remove it: the photo is deleted and the space goes back to the library', fsCfg().photo === '' && ![..._media.values()].some(r => r.ctx === 'focus') && _fs.scene === 'library' && fsCfg().scene === 'library');
+        fsClose();
+        // a restored backup naming a photo this phone does not have
+        localStorage.setItem('dp.focusspace', JSON.stringify({ scene: 'photo', photo: 'gone1' }));
+        document.querySelector('#s-focus [data-fs-open]').click();
+        ok('a saved Your photo that is not on this phone falls back to a photo scene', fsIsOpen() && _fs.scene === 'library');
+        // something moving the app on underneath it (a widget or notification tap)
+        navigateTo('today');
+        await until(() => !fsIsOpen(), 2500);
+        ok('the space closes itself when the app moves to another screen underneath', !fsIsOpen());
+        // a backup file restores the choices
+        window.pushState = () => {}; window.pullState = () => {}; window.confirm = () => true;
+        localStorage.removeItem('dp.focusspace');
+        const file = new File([JSON.stringify({ focusspace: { scene: 'forest', master: 0.3, muted: false, mixes: { forest: { birds: { on: true, v: 0.8 } } }, photo: '', photoLayer: 'rain' } })], 'b.json', { type: 'application/json' });
+        let restored = null; importData(file, okk => { restored = okk; });
+        await until(() => restored !== null);
+        ok('restoring a backup file brings the Focus space choices back', restored === true && fsCfg().scene === 'forest' && fsCfg().master === 0.3 && fsMix(fsCfg(), 'forest').birds.v === 0.8 && !fsMix(fsCfg(), 'forest').wind.on, fsCfg());
+      } finally {
+        try { if (fsIsOpen()) fsClose(); } catch (e) {}
+        window.mediaPhotoRecord = photoRecSnap; window.pushState = pushSnap; window.pullState = pullSnap; window.confirm = confSnap;
+        if (fsSnap != null) localStorage.setItem('dp.focusspace', fsSnap); else localStorage.removeItem('dp.focusspace');
+        if (touchSnap != null) localStorage.setItem('dp.touched', touchSnap); else localStorage.removeItem('dp.touched');
+      }
+    }
     if (mrSnap === undefined) delete window.MediaRecorder;
     delete navigator.mediaDevices;
   } catch (e) {
@@ -1586,6 +1638,41 @@
       if (hSnap != null) localStorage.setItem('dp.habitcfg', hSnap); else localStorage.removeItem('dp.habitcfg');
       reloadCfg(); loadDraft(); navigateTo('today');
     }
+  }
+
+  /* ---------- Focus space media: never precached, cached on first use ----------
+     The real sw.js, run against a fake `caches` and `fetch`: install, a scene fetched twice,
+     then a new release's activate. */
+  {
+    try {
+      const src = await new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open('GET', 'sw.js'); x.onload = () => res(x.responseText); x.onerror = () => rej(new Error('sw.js did not load')); x.send(); });
+      const handlers = {}, store = new Map(), net = [];
+      const keyOf = r => (r && r.url) || String(r);
+      const cacheOf = name => {
+        if (!store.has(name)) store.set(name, new Map());
+        const m = store.get(name);
+        return { addAll: async list => { list.forEach(u => m.set(new URL(u, 'https://daylog.test/').href, 'precached')); },
+          put: async (req, res) => { m.set(keyOf(req), res); }, match: async req => m.get(keyOf(req)) };
+      };
+      const fakeCaches = { open: async n => cacheOf(n), keys: async () => [...store.keys()], delete: async n => store.delete(n), match: async () => undefined };
+      const fakeSelf = { addEventListener: (t, f) => { handlers[t] = f; }, skipWaiting: () => {}, clients: { claim: async () => {} } };
+      const fakeFetch = async req => { net.push(keyOf(req)); return { ok: true, status: 200, url: keyOf(req), clone() { return this; } }; };
+      new Function('self', 'caches', 'fetch', 'location', 'clients', src)(fakeSelf, fakeCaches, fakeFetch, { origin: 'https://daylog.test' }, {});
+      let w8; handlers.install({ waitUntil: p => { w8 = p; } }); await w8;
+      const release = [...store.keys()][0], pre = [...(store.get(release) || new Map()).keys()];
+      ok('sw.js: the install precache is the app shell, and no Focus space media', store.size === 1 && pre.length > 10 && pre.some(u => u.endsWith('/app.js')) && !pre.some(u => u.includes('/site/focus/')), pre.filter(u => u.includes('focus')));
+      const get = async url => { let p = null; handlers.fetch({ request: { method: 'GET', url }, respondWith: x => { p = x; } }); return p && await p; };
+      const U = 'https://daylog.test/site/focus/ocean.webp';
+      const a = await get(U), b = await get(U);
+      ok('sw.js: a scene photo is fetched once, then served from the cache (works offline after the first time)', !!a && !!b && net.filter(u => u === U).length === 1, net);
+      const media = [...store.keys()].find(k => k !== release && store.get(k).has(U));
+      ok('…and kept in a cache of its own, not the release cache', !!media && !store.get(release).has(U));
+      await get('https://daylog.test/site/focus/cafe.m4a');
+      ok('…the same for a sound loop', store.get(media).has('https://daylog.test/site/focus/cafe.m4a'));
+      store.set('daily-pulse-v1', new Map());   // an older release's cache
+      let w9; handlers.activate({ waitUntil: p => { w9 = p; } }); await w9;
+      ok('sw.js: a new release clears old release caches and keeps the scenes already saved', !store.has('daily-pulse-v1') && store.has(media) && store.has(release) && store.get(media).has(U));
+    } catch (e) { fail++; R.push('FAIL the Focus space sw.js test threw: ' + (e && e.stack || e)); }
   }
   return { pass, fail, results: R };
 })();
