@@ -8936,6 +8936,7 @@ function pomoHTML(p) {
           : `<button class="btn btn-ghost" data-pomo="pause">⏸ Pause</button><button class="btn btn-ghost" data-pomo="skip">⏭ Skip</button><button class="btn btn-ghost" data-pomo="reset" aria-label="End this session">⏹ End</button>`}
       </div>
       <div class="pomo-done">🍅 <b>${pomoDoneToday(p)}</b> completed today</div>
+      <button type="button" class="btn btn-ghost fs-entry" data-fs-open>${icon('image', 18)}<span>Focus space</span><span class="fs-entry-sub">scenes &amp; sounds</span></button>
     </div>
     <div class="card">
       <h2>Settings</h2>
@@ -9173,6 +9174,773 @@ setInterval(() => {
   const ring = sf.querySelector('.pomo-ring circle:last-child');
   if (ring) ring.setAttribute('stroke-dashoffset', (C * (remain / total)).toFixed(1));
 }, 1000);
+
+/* ============================================================
+   FOCUS SPACE  (a full-screen scene with ambient sounds over the Pomodoro)
+   Opened from the Focus screen's Pomodoro card; ✕, Escape or Android Back closes it.
+   - The timer IS the Pomodoro above: its buttons call pomoStart / pomoPause / pomoResume /
+     pomoAdvance(false, true) / pomoReset, and the space's 1-second tick only READS pomoState().
+     There is no second timer, so a session logs exactly as it does from the Focus screen
+     (🍅 count, dp.pomohist / dp.pomomin, the linked Time activity, Stats).
+   - Tasks: today's tasks from dp.tasks (made by today, not finished before today), ticked the
+     way the Tasks screen ticks them (done + doneDate, DB.saveTasks, syncTodayTasks).
+   - Scenes: eight photos in site/focus/<id>.webp (sources and licences: site/focus/CREDITS.md)
+     plus "Your photo". The life on top is our own canvas layer: rain on glass, snow, dust in
+     light, fireflies, drifting stars, embers, city lights, sparkles. One canvas, ~30 fps,
+     particle counts scaled to the screen, stopped while hidden, one still frame under
+     prefers-reduced-motion.
+   - Sounds: rain, wind, waves, brown and pink noise are made here (Web Audio); fireplace, café
+     and birdsong are 36-second CC0 loops (site/focus/<id>.m4a), fetched when first switched on.
+     The AudioContext is made on the tap that opens the space and suspended when it closes.
+     Daylog does not pause the sounds when the app goes to the background; Android may.
+   - Offline: sw.js does NOT precache site/focus/ (about 1.8 MB most installs never use). It
+     caches each file the first time it is fetched, cache-first, in a cache a release keeps.
+   - dp.focusspace = { scene, master, muted, mixes: { <scene>: { <sound>: { on, v } } }, photo,
+     photoLayer }: settings-like, saved through cfgSave, in BACKUP_KEYS, NOT synced: "Your photo"
+     is on this phone only and the levels suit this phone's speaker or headphones.
+   - "Your photo" is an ordinary photo record (IndexedDB, ctx 'focus', one at a time): it rides
+     the backup's media section like every photo and never leaves the phone otherwise.
+   ============================================================ */
+const FS_DIR = 'site/focus/';
+const FS_SCENES = [   // mix: the scene's own sounds and their volumes (0–1); pos: which part of the photo a narrow screen keeps
+  { id: 'library',  name: 'Old library',     layer: 'dust',      mix: { fire: 0.3, rain: 0.35 } },
+  { id: 'cafe',     name: 'Rainy café',      layer: 'rain',      mix: { cafe: 0.45, rain: 0.5 } },
+  { id: 'snow',     name: 'Snow cabin',      layer: 'snow',      mix: { wind: 0.4, fire: 0.35 } },
+  { id: 'city',     name: 'Neon city night', layer: 'neon',      mix: { rain: 0.55, brown: 0.3 } },
+  { id: 'space',    name: 'Starship window', layer: 'stars',     mix: { brown: 0.55 } },
+  { id: 'forest',   name: 'Forest cabin',    layer: 'fireflies', mix: { birds: 0.45, wind: 0.2 }, pos: '70% 50%' },
+  { id: 'ocean',    name: 'Ocean deck',      layer: 'sparkle',   mix: { waves: 0.6, wind: 0.15 }, pos: '50% 70%', horizon: 0.6 },
+  { id: 'mountain', name: 'Mountain hut',    layer: 'embers',    mix: { wind: 0.45, fire: 0.3 }, pos: '50% 40%' },
+  { id: 'photo',    name: 'Your photo',      layer: 'rain',      mix: { rain: 0.4 } },
+];
+const FS_SOUNDS = [
+  { id: 'rain',  name: 'Rain' },
+  { id: 'wind',  name: 'Wind' },
+  { id: 'waves', name: 'Ocean waves' },
+  { id: 'fire',  name: 'Fireplace',   file: true },
+  { id: 'cafe',  name: 'Café murmur', file: true },
+  { id: 'birds', name: 'Birdsong',    file: true },
+  { id: 'brown', name: 'Brown noise' },
+  { id: 'pink',  name: 'Pink noise' },
+];
+const FS_LAYERS = [['none', 'Still'], ['rain', 'Rain on glass'], ['snow', 'Snow'], ['dust', 'Dust in light'], ['fireflies', 'Fireflies'],
+  ['stars', 'Drifting stars'], ['embers', 'Embers'], ['neon', 'City lights'], ['sparkle', 'Sparkles']];
+const FS_DEFAULT = { scene: 'library', master: 0.7, muted: false, photoLayer: 'rain' };
+/* Each sound's level against the others, so one slider position sounds about as loud for every
+   sound. Measured offline: the RMS of each chain at full volume (tools: an OfflineAudioContext
+   render), set so all land near the loops, which are normalised to -20 LUFS. */
+const FS_NORM = { rain: 1, wind: 1, waves: 1, fire: 1, cafe: 1, birds: 1, brown: 1, pink: 1 };
+
+function fsScene(id) { return FS_SCENES.find(s => s.id === id) || null; }
+function fsClamp01(v, d) { v = +v; return isFinite(v) ? Math.min(1, Math.max(0, v)) : d; }
+/* The stored choice, cleaned: anything unknown or out of range falls back, so a hand-edited
+   backup or an older shape can never break the space. */
+function fsCfg() {
+  const raw = objOf(safeParse(localStorage.getItem('dp.focusspace'), null));
+  const out = { scene: fsScene(raw.scene) ? raw.scene : FS_DEFAULT.scene, master: fsClamp01(raw.master, FS_DEFAULT.master),
+    muted: raw.muted === true, mixes: {}, photo: typeof raw.photo === 'string' && /^[\w-]{1,40}$/.test(raw.photo) ? raw.photo : '',
+    photoLayer: FS_LAYERS.some(l => l[0] === raw.photoLayer) ? raw.photoLayer : FS_DEFAULT.photoLayer };
+  Object.keys(objOf(raw.mixes)).forEach(sid => {
+    if (!fsScene(sid)) return;
+    const m = objOf(raw.mixes[sid]), clean = {};
+    FS_SOUNDS.forEach(s => { const x = objOf(m[s.id]); if ('on' in x || 'v' in x) clean[s.id] = { on: x.on === true, v: fsClamp01(x.v, 0.5) }; });
+    out.mixes[sid] = clean;
+  });
+  return out;
+}
+function fsSaveCfg(cfg) { return cfgSave('dp.focusspace', cfg); }   // not in CFG_SYNC: stays on this phone (see above)
+/* A scene's mix, every sound present: the one saved for it, else the scene's own. */
+function fsMix(cfg, sid) {
+  const sc = fsScene(sid) || FS_SCENES[0], saved = cfg.mixes[sc.id], out = {};
+  FS_SOUNDS.forEach(s => {
+    const d = sc.mix[s.id];
+    out[s.id] = saved ? (saved[s.id] ? { on: saved[s.id].on, v: saved[s.id].v } : { on: false, v: d != null ? d : 0.5 })
+      : { on: d != null, v: d != null ? d : 0.5 };
+  });
+  return out;
+}
+function fsPhotoRec(cfg) { const r = cfg.photo ? _media.get(cfg.photo) : null; return r && r.kind === 'photo' ? r : null; }
+
+const FS_IC = {
+  rain: '<path d="M7 16.5A4.5 4.5 0 1 1 8.4 7.7 5.5 5.5 0 0 1 19 10a3.5 3.5 0 0 1-1 6.5"/><path d="M8 19l-1 2.5M12 18.5l-1 3M16 19l-1 2.5"/>',
+  wind: '<path d="M3 8h10.5a2.5 2.5 0 1 0-2.5-2.5"/><path d="M3 12h15.5a2.5 2.5 0 1 1-2.5 2.5"/><path d="M3 16h7"/>',
+  waves: '<path d="M2 10c2.2-2.4 4.4-2.4 6.6 0s4.4 2.4 6.6 0 4.4-2.4 6.6 0"/><path d="M2 16c2.2-2.4 4.4-2.4 6.6 0s4.4 2.4 6.6 0 4.4-2.4 6.6 0"/>',
+  cafe: '<path d="M4 9h12v4.5A5.5 5.5 0 0 1 10.5 19h-1A5.5 5.5 0 0 1 4 13.5z"/><path d="M16 10h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M8 3c0 1.2 1.2 1.2 1.2 2.4M12 3c0 1.2 1.2 1.2 1.2 2.4"/>',
+  birds: '<path d="M3 17c4 0 6.5-2 8.2-5.2C12.6 9.2 14.6 7 17 7a3 3 0 0 1 3 3l1.8.8-1.8.9c-.8 4.6-4.4 7.8-9 7.8-3.2 0-5.4-.9-8-2.5z"/><path d="M17.2 9.6h.01"/>',
+  brown: '<path d="M2 12h3l2-5 3 10 3-8 2 5 2-2h5"/>',
+  pink: '<path d="M2 12h2.5l1.5-3 2 6 2-8 2 10 2-7 1.5 4 1.5-2h4"/>',
+  vol: '<path d="M11 5 6.5 9H3v6h3.5L11 19z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18.5 6a8.5 8.5 0 0 1 0 12"/>',
+  mute: '<path d="M11 5 6.5 9H3v6h3.5L11 19z"/><path d="m22 9-6 6M16 9l6 6"/>',
+  skip: '<path d="M5 5.5v13l9.5-6.5z"/><path d="M19 5v14"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2.5"/>',
+  sliders: '<path d="M4 21v-6M4 11V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1.5 15h5M9.5 8h5M17.5 16h5"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+};
+function fsIc(n, s) {
+  s = s || 20; const p = FS_IC[n];
+  if (!p) return icon(n === 'fire' ? 'flame' : n === 'tasks' ? 'list' : n, s);
+  return `<svg class="ic" viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+}
+
+/* ---------- sound ---------- */
+let _fsAu = null;   // { ctx, master, voices: { id: { out, srcs, stopT } }, bufs, loading, gen }
+function fsAudioUp() {   // called from a tap only: browsers start an AudioContext for a gesture
+  if (_fsAu) { fsResume(); return _fsAu; }
+  const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+  let ctx; try { ctx = new AC(); } catch (e) { return null; }
+  // several loops at full volume must never clip: a gentle limiter before the speaker
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -10; comp.knee.value = 8; comp.ratio.value = 8; comp.attack.value = 0.01; comp.release.value = 0.3;
+  const master = ctx.createGain(); master.gain.value = 0;
+  master.connect(comp); comp.connect(ctx.destination);
+  _fsAu = { ctx, master, voices: {}, bufs: {}, loading: {}, gen: 0 };
+  fsResume();
+  return _fsAu;
+}
+function fsResume() { try { if (_fsAu && _fsAu.ctx.state !== 'running') { const p = _fsAu.ctx.resume(); if (p && p.catch) p.catch(() => {}); } } catch (e) {} }
+function fsRand(seed) {   // small seeded PRNG (mulberry32): the same noise every time, so tests can hold it
+  let a = seed >>> 0;
+  return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+/* Mono samples for a looping noise: brown, pink, white or rain (a soft hiss plus thousands of
+   small drops). The half second after the end is crossfaded into the start, so the loop has no
+   seam, and the level is set to an RMS of 0.1 (about -20 dBFS, where the recorded loops sit). */
+function fsNoise(kind, sr, secs, seed) {
+  const N = Math.round(sr * secs), F = Math.round(sr * 0.5), n = N + F, a = new Float32Array(n), r = fsRand(seed || 7);
+  const k = fc => 1 - Math.exp(-2 * Math.PI * fc / sr);   // one-pole low-pass coefficient
+  if (kind === 'brown') { let b = 0; for (let i = 0; i < n; i++) { b = (b + 0.02 * (r() * 2 - 1)) / 1.02; a[i] = b; } }
+  else if (kind === 'pink') {   // Paul Kellet's filter
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < n; i++) {
+      const w = r() * 2 - 1;
+      b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.969 * b2 + w * 0.153852;
+      b3 = 0.8665 * b3 + w * 0.3104856; b4 = 0.55 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.016898;
+      a[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362; b6 = w * 0.115926;
+    }
+  } else if (kind === 'rain') {
+    const drops = new Float32Array(n);
+    for (let t = 0; t < n;) {   // drops arrive at random, ~90 a second; one in fourteen is a big one
+      t += Math.max(1, Math.round(-Math.log(1 - r()) * sr / 90));
+      const big = r() < 0.07, len = Math.round(sr * (big ? 0.03 + r() * 0.03 : 0.004 + r() * 0.01));
+      const amp = (big ? 0.6 : 0.25) * (0.2 + r() * r()), dec = 5 / len;
+      for (let j = 0; j < len && t + j < n; j++) drops[t + j] += amp * Math.exp(-j * dec) * (r() * 2 - 1);
+    }
+    const k1 = k(5500), k2 = k(350), k3 = k(1400); let l = 0, h = 0, dl = 0;
+    for (let i = 0; i < n; i++) {
+      l += k1 * ((r() * 2 - 1) - l); h += k2 * (l - h); dl += k3 * (drops[i] - dl);
+      a[i] = (l - h) * 0.55 + (drops[i] - dl);   // hiss 350–5500 Hz + the drops above 1.4 kHz
+    }
+  } else for (let i = 0; i < n; i++) a[i] = r() * 2 - 1;
+  let mean = 0; for (let i = 0; i < n; i++) mean += a[i];
+  mean /= n; for (let i = 0; i < n; i++) a[i] -= mean;
+  for (let i = 0; i < F; i++) { const x = i / F; a[i] = a[i] * Math.sqrt(x) + a[N + i] * Math.sqrt(1 - x); }
+  const out = a.subarray(0, N);
+  let s = 0; for (let i = 0; i < N; i++) s += out[i] * out[i];
+  const g = 0.1 / (Math.sqrt(s / N) || 1); for (let i = 0; i < N; i++) out[i] *= g;
+  return out;
+}
+function fsBuf(A, kind) {
+  if (A.bufs[kind]) return A.bufs[kind];
+  const sr = A.ctx.sampleRate, d = fsNoise(kind, sr, kind === 'rain' ? 7 : 5, { brown: 11, pink: 23, rain: 37 }[kind] || 5);
+  const b = A.ctx.createBuffer(1, d.length, sr); b.getChannelData(0).set(d);
+  return (A.bufs[kind] = b);
+}
+/* One sound, built into `out`. Works on any audio context (an offline one measures it).
+   Returns what has to be stopped. Wind and waves are pink noise moved by slow oscillators:
+   wind through a wandering band-pass, waves through a low-pass that opens and closes with the
+   swell (two rates, so no two waves are the same size). */
+function fsChain(A, id, out) {
+  const c = A.ctx, srcs = [];
+  const loop = (buf, at) => { const s = c.createBufferSource(); s.buffer = buf; s.loop = true; s.start(0, at || 0); srcs.push(s); return s; };
+  const lfo = (hz, depth, param) => { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = hz; g.gain.value = depth; o.connect(g); g.connect(param); o.start(); srcs.push(o); };
+  if (id === 'brown' || id === 'pink' || id === 'rain') loop(fsBuf(A, id)).connect(out);
+  else if (id === 'wind') {
+    const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 420; f.Q.value = 0.9;
+    const g = c.createGain(); g.gain.value = 0.7;
+    loop(fsBuf(A, 'pink'), 1.3).connect(f); f.connect(g); g.connect(out);
+    lfo(0.071, 240, f.frequency); lfo(0.043, 120, f.frequency); lfo(0.11, 0.3, g.gain);
+  } else if (id === 'waves') {
+    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 700; f.Q.value = 0.4;
+    const g = c.createGain(); g.gain.value = 0.55;
+    loop(fsBuf(A, 'pink'), 2.1).connect(f); f.connect(g); g.connect(out);
+    lfo(0.083, 520, f.frequency); lfo(0.083, 0.42, g.gain); lfo(0.031, 160, f.frequency); lfo(0.031, 0.12, g.gain);
+  } else if (A.bufs[id]) loop(A.bufs[id]).connect(out);
+  return srcs;
+}
+function fsLoadFile(A, id) {
+  if (A.bufs[id]) return Promise.resolve(A.bufs[id]);
+  if (A.loading[id]) return A.loading[id];
+  return (A.loading[id] = fetch(FS_DIR + id + '.m4a')
+    .then(r => { if (!r.ok) throw new Error('http ' + r.status); return r.arrayBuffer(); })
+    .then(ab => new Promise((res, rej) => { try { const p = A.ctx.decodeAudioData(ab, res, rej); if (p && p.catch) p.catch(rej); } catch (e) { rej(e); } }))
+    .then(b => { A.bufs[id] = b; delete A.loading[id]; return b; }, e => { delete A.loading[id]; throw e; }));
+}
+function fsLevel(id, m) { return m && m.on ? m.v * m.v * (FS_NORM[id] || 1) : 0; }   // squared: a slider moves loudness evenly
+/* Make one sound match its mix entry: start it (fading in), change its level, or fade it out. */
+function fsVoice(id, m) {
+  const A = _fsAu; if (!A) return;
+  const v = A.voices[id], target = fsLevel(id, m), now = A.ctx.currentTime;
+  if (target > 0) {
+    if (v) { if (v.stopT) { clearTimeout(v.stopT); v.stopT = 0; } v.out.gain.setTargetAtTime(target, now, 0.12); return; }
+    const out = A.ctx.createGain(); out.gain.value = 0; out.connect(A.master);
+    const nv = A.voices[id] = { out, srcs: [], stopT: 0 };
+    const go = () => {
+      if (A.voices[id] !== nv) return;
+      nv.srcs = fsChain(A, id, out);
+      out.gain.setTargetAtTime(fsLevel(id, _fs ? _fs.mix[id] : m), A.ctx.currentTime, 0.25);
+    };
+    if ((FS_SOUNDS.find(s => s.id === id) || {}).file) fsLoadFile(A, id).then(go, () => { if (A.voices[id] === nv) { fsVoiceDrop(id); fsSoundFailed(id); } });
+    else go();
+  } else if (v && !v.stopT) {
+    v.out.gain.setTargetAtTime(0, now, 0.08);
+    v.stopT = setTimeout(() => fsVoiceDrop(id), 500);
+  }
+}
+function fsVoiceDrop(id) {
+  const A = _fsAu, v = A && A.voices[id]; if (!v) return;
+  clearTimeout(v.stopT); delete A.voices[id];
+  v.srcs.forEach(s => { try { s.stop(); } catch (e) {} try { s.disconnect(); } catch (e) {} });
+  try { v.out.disconnect(); } catch (e) {}
+}
+function fsSoundFailed(id) {
+  const F = _fs, s = FS_SOUNDS.find(x => x.id === id); if (!F || !s) return;
+  F.mix[id].on = false;   // not saved: once online it plays again next time
+  if (F.panel === 'sounds') fsPanelPaint(F);
+  toast(navigator.onLine === false ? `${s.name} needs a connection the first time` : `${s.name} could not be loaded`, true);
+}
+function fsMasterApply() {
+  const A = _fsAu, F = _fs; if (!A || !F) return;
+  A.master.gain.setTargetAtTime(F.cfg.muted ? 0 : F.cfg.master * F.cfg.master, A.ctx.currentTime, 0.15);
+}
+function fsMixApply() { const F = _fs; if (!F) return; FS_SOUNDS.forEach(s => fsVoice(s.id, F.mix[s.id])); fsMasterApply(); }
+/* Closing: fade out, stop every source, free the decoded loops (~7 MB each) and suspend. */
+function fsAudioDown() {
+  const A = _fsAu; if (!A) return;
+  const gen = ++A.gen;
+  try { A.master.gain.setTargetAtTime(0, A.ctx.currentTime, 0.08); } catch (e) {}
+  setTimeout(() => {
+    if (A.gen !== gen || _fs) return;   // opened again in the meantime
+    Object.keys(A.voices).forEach(fsVoiceDrop);
+    A.bufs = {};
+    try { const p = A.ctx.suspend(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+  }, 450);
+}
+
+/* ---------- the moving layer (one canvas) ---------- */
+function fsGlow(rgb, size, hard) {   // a soft dot, drawn once and stamped with drawImage
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  let x = null; try { x = c.getContext('2d'); } catch (e) {} if (!x) return null;
+  const h = size / 2, g = x.createRadialGradient(h, h, 0, h, h, h);
+  g.addColorStop(0, `rgba(${rgb},1)`); g.addColorStop(hard ? 0.45 : 0.2, `rgba(${rgb},${hard ? 0.8 : 0.5})`); g.addColorStop(1, `rgba(${rgb},0)`);
+  x.fillStyle = g; x.fillRect(0, 0, size, size); return c;
+}
+function fsDropSprite() {   // a water drop on glass: clear middle, darker rim, one highlight
+  const c = document.createElement('canvas'); c.width = c.height = 24;
+  let x = null; try { x = c.getContext('2d'); } catch (e) {} if (!x) return null;
+  const g = x.createRadialGradient(12, 13, 2, 12, 12, 11);
+  g.addColorStop(0, 'rgba(255,255,255,0.08)'); g.addColorStop(0.72, 'rgba(255,255,255,0.22)'); g.addColorStop(0.9, 'rgba(8,12,22,0.4)'); g.addColorStop(1, 'rgba(8,12,22,0)');
+  x.fillStyle = g; x.beginPath(); x.arc(12, 12, 11, 0, 6.2832); x.fill();
+  x.fillStyle = 'rgba(255,255,255,0.85)'; x.beginPath(); x.arc(9, 8.5, 2.1, 0, 6.2832); x.fill();
+  return c;
+}
+function fsShaftSprite() {   // a slanting beam of window light, drawn small and stretched (stretching blurs it)
+  const c = document.createElement('canvas'); c.width = 120; c.height = 200;
+  let x = null; try { x = c.getContext('2d'); } catch (e) {} if (!x) return null;
+  try { x.filter = 'blur(6px)'; } catch (e) {}
+  const g = x.createLinearGradient(0, 0, 0, 200);
+  g.addColorStop(0, 'rgba(255,226,176,0.26)'); g.addColorStop(1, 'rgba(255,226,176,0)');
+  x.fillStyle = g; x.beginPath(); x.moveTo(50, -10); x.lineTo(78, -10); x.lineTo(70, 215); x.lineTo(6, 215); x.closePath(); x.fill();
+  return c;
+}
+const fsWrap = (v, max) => ((v % max) + max) % max;
+function fsSlide(fx, first) { return { x: Math.random() * fx.W, y: Math.random() * fx.H * (first ? 0.8 : 0.6), r: 1.6 + Math.random() * 1.6, v: 0, trail: 0, wait: first ? Math.random() * 3 : 1 + Math.random() * 6, seed: Math.random() * 100 }; }
+function fsStreak(fx, first) { return { x: Math.random() * fx.W * 1.1, y: first ? Math.random() * fx.H : -30 - Math.random() * fx.H * 0.5, v: 520 + Math.random() * 380, l: 12 + Math.random() * 18 }; }
+/* Each layer: n particles on a 360×800 screen (scaled with the area), make(), and draw(dt),
+   which moves and paints them. dt = 0 paints them where they are (the reduced-motion still). */
+const FS_FX = {
+  rain: { n: 70,
+    init(fx) { fx.spr.d = fsDropSprite(); fx.slides = Array.from({ length: Math.round(5 * fx.k) }, () => fsSlide(fx, true)); },
+    make(fx, first) { return { x: Math.random() * fx.W, y: Math.random() * fx.H, r: 0.8 + Math.pow(Math.random(), 2.2) * 3.2, a: 0.35 + Math.random() * 0.5, life: 4 + Math.random() * 14, age: first ? Math.random() * 10 : 0 }; },
+    draw(fx, dt) {
+      const x = fx.x, s = fx.spr.d; if (!s) return;
+      fx.ps.forEach((p, i) => {
+        p.age += dt; if (p.age > p.life) { fx.ps[i] = this.make(fx); return; }
+        x.globalAlpha = p.a * Math.min(1, p.age * 2, (p.life - p.age) * 2); const d = p.r * 2.4;
+        x.drawImage(s, p.x - d / 2, p.y - d / 2, d, d);
+      });
+      x.lineCap = 'round'; x.strokeStyle = '#dbe8ff';
+      fx.slides.forEach((d, i) => {
+        if (d.wait > 0) d.wait -= dt;
+        else if (dt) { d.v = Math.min(d.v + 140 * dt, 90 + d.r * 25); d.y += d.v * dt; d.x += Math.sin((d.y + d.seed) / 23) * 0.25; d.trail = Math.min(d.trail + d.v * dt, 70 + d.r * 22); }
+        if (d.y - d.trail > fx.H) { fx.slides[i] = fsSlide(fx); return; }
+        if (d.trail > 1) { x.globalAlpha = 0.16; x.lineWidth = d.r * 0.55; x.beginPath(); x.moveTo(d.x, d.y - d.trail); x.lineTo(d.x, d.y); x.stroke(); }
+        x.globalAlpha = 0.85; const z = d.r * 2.6; x.drawImage(s, d.x - z / 2, d.y - z / 2, z, z);
+      });
+    } },
+  snow: { n: 110,
+    init(fx) { fx.spr.f = fsGlow('255,255,255', 32, true); },
+    make(fx, first) { const z = Math.random(); return { x: Math.random() * fx.W, y: first ? Math.random() * fx.H : -8, z, r: 0.8 + z * 2.6, vy: 14 + z * 38, ph: Math.random() * 6.28, sw: 8 + z * 22 }; },
+    draw(fx, dt) {
+      const x = fx.x, s = fx.spr.f; if (!s) return;
+      fx.ps.forEach((p, i) => {
+        p.y += p.vy * dt; p.ph += dt * (0.6 + p.z * 0.6);
+        if (p.y > fx.H + 10) { fx.ps[i] = this.make(fx); return; }
+        const px = fsWrap(p.x + Math.sin(p.ph) * p.sw + fx.t * 6 * p.z, fx.W), d = p.r * 3;
+        x.globalAlpha = 0.45 + p.z * 0.5; x.drawImage(s, px - d / 2, p.y - d / 2, d, d);
+      });
+    } },
+  dust: { n: 60,
+    init(fx) { fx.spr.m = fsGlow('255,226,180', 24, false); fx.spr.shaft = fsShaftSprite(); },
+    make(fx) { return { x: Math.random() * fx.W, y: Math.random() * fx.H, r: 0.6 + Math.random() * 1.8, vx: (Math.random() - 0.5) * 6, vy: (Math.random() - 0.5) * 4 - 1.5, ph: Math.random() * 6.28, f: 0.3 + Math.random() * 0.7 }; },
+    draw(fx, dt) {
+      const x = fx.x; x.globalCompositeOperation = 'lighter';
+      if (fx.spr.shaft) { x.globalAlpha = 0.55 + 0.12 * Math.sin(fx.t * 0.35); x.drawImage(fx.spr.shaft, 0, 0, fx.W, fx.H); }
+      const s = fx.spr.m; if (!s) return;
+      fx.ps.forEach(p => {
+        p.vx = (p.vx + (Math.random() - 0.5) * 4 * dt) * (1 - 0.3 * dt); p.vy = (p.vy + (Math.random() - 0.5) * 4 * dt) * (1 - 0.3 * dt);
+        p.x = fsWrap(p.x + p.vx * dt, fx.W); p.y = fsWrap(p.y + p.vy * dt, fx.H);
+        x.globalAlpha = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(fx.t * p.f + p.ph)); const d = p.r * 5;
+        x.drawImage(s, p.x - d / 2, p.y - d / 2, d, d);
+      });
+    } },
+  fireflies: { n: 22,
+    init(fx) { fx.spr.g = fsGlow('214,255,140', 40, false); },
+    make(fx) { return { x: Math.random() * fx.W, y: fx.H * (0.3 + Math.random() * 0.68), a: Math.random() * 6.28, sp: 6 + Math.random() * 14, ph: Math.random() * 6.28, f: 0.25 + Math.random() * 0.45 }; },
+    draw(fx, dt) {
+      const x = fx.x, s = fx.spr.g; if (!s) return; x.globalCompositeOperation = 'lighter'; x.fillStyle = '#f4ffd0';
+      fx.ps.forEach(p => {
+        p.a += (Math.random() - 0.5) * 2.4 * dt; p.x += Math.cos(p.a) * p.sp * dt; p.y += Math.sin(p.a) * p.sp * 0.6 * dt;
+        p.x = fsWrap(p.x + 20, fx.W + 40) - 20;
+        if (p.y < fx.H * 0.25 || p.y > fx.H - 4) { p.a = -p.a; p.y = Math.min(fx.H - 4, Math.max(fx.H * 0.25, p.y)); }
+        const g = Math.max(0, Math.sin(fx.t * p.f * 6.28 + p.ph)), a = 0.08 + 0.92 * g * g * g;
+        x.globalAlpha = a; x.drawImage(s, p.x - 14, p.y - 14, 28, 28);
+        x.globalAlpha = Math.min(1, a * 1.4); x.fillRect(p.x - 1, p.y - 1, 2, 2);
+      });
+    } },
+  stars: { n: 120,
+    init(fx) { fx.spr.s = fsGlow('220,232,255', 16, true); },
+    make(fx, first) { const z = Math.pow(Math.random(), 2.2); return { x: first ? Math.random() * fx.W : fx.W + 4, y: Math.random() * fx.H, z, r: 0.5 + z * 1.9, ph: Math.random() * 6.28 }; },
+    draw(fx, dt) {
+      const x = fx.x, s = fx.spr.s; x.fillStyle = '#e8efff';
+      fx.ps.forEach((p, i) => {
+        p.x -= (2 + p.z * 26) * dt; p.y += (0.5 + p.z * 4) * dt;   // the ship drifts: near stars pass faster
+        if (p.y > fx.H + 4) { fx.ps[i] = Object.assign(this.make(fx, true), { y: -4 }); return; }
+        if (p.x < -4) { fx.ps[i] = this.make(fx); return; }
+        x.globalAlpha = (0.35 + p.z * 0.65) * (0.65 + 0.35 * Math.sin(fx.t * (0.8 + p.z * 2) + p.ph));
+        if (p.z > 0.45 && s) { const d = p.r * 4; x.drawImage(s, p.x - d / 2, p.y - d / 2, d, d); }
+        else x.fillRect(p.x, p.y, p.r, p.r);
+      });
+    } },
+  embers: { n: 34,
+    init(fx) { fx.spr.e = fsGlow('255,150,60', 24, true); fx.spr.glow = fsGlow('255,120,40', 128, false); },
+    make(fx, first) { return { x: fx.W * (0.15 + Math.random() * 0.7), y: first ? fx.H * (0.4 + Math.random() * 0.6) : fx.H + 6, vy: 18 + Math.random() * 40, ph: Math.random() * 6.28, sw: 6 + Math.random() * 18, life: first ? Math.random() * 3 : 0, max: 3 + Math.random() * 5, r: 0.8 + Math.random() * 1.6 }; },
+    draw(fx, dt) {
+      const x = fx.x; x.globalCompositeOperation = 'lighter';
+      if (fx.spr.glow) {   // the fire below the frame, flickering
+        const w = fx.W * 1.6, h = fx.H * 0.55;
+        x.globalAlpha = Math.max(0, 0.22 + 0.05 * Math.sin(fx.t * 7.3) + 0.04 * Math.sin(fx.t * 11.9 + 1) + 0.03 * Math.sin(fx.t * 3.1));
+        x.drawImage(fx.spr.glow, (fx.W - w) / 2, fx.H - h * 0.55, w, h);
+      }
+      const s = fx.spr.e; if (!s) return;
+      fx.ps.forEach((p, i) => {
+        p.life += dt; p.y -= p.vy * dt; p.ph += dt * 2.2;
+        if (p.life > p.max || p.y < -10) { fx.ps[i] = this.make(fx); return; }
+        x.globalAlpha = Math.min(1, p.life * 2) * (1 - p.life / p.max) * (0.6 + 0.4 * Math.sin(fx.t * 9 + p.ph));
+        const d = p.r * 5; x.drawImage(s, p.x + Math.sin(p.ph) * p.sw - d / 2, p.y - d / 2, d, d);
+      });
+    } },
+  neon: { n: 14,
+    init(fx) { fx.spr.b = ['90,220,255', '255,90,200', '255,176,80', '160,120,255'].map(c => fsGlow(c, 96, true)); fx.streaks = Array.from({ length: Math.round(36 * fx.k) }, () => fsStreak(fx, true)); },
+    make(fx) { return { x: Math.random() * fx.W, y: Math.random() * fx.H, R: 16 + Math.random() * 40, c: Math.floor(Math.random() * 4), a: 0.1 + Math.random() * 0.2, f: 0.1 + Math.random() * 0.3, ph: Math.random() * 6.28, fl: 0 }; },
+    draw(fx, dt) {
+      const x = fx.x; x.globalCompositeOperation = 'lighter';
+      fx.ps.forEach(p => {   // out-of-focus lights breathing, and now and then one flickers like a tired sign
+        if (p.fl > 0) p.fl -= dt; else if (Math.random() < dt * 0.05) p.fl = 0.08 + Math.random() * 0.25;
+        let a = p.a * (0.6 + 0.4 * Math.sin(fx.t * p.f * 6.28 + p.ph)); if (p.fl > 0) a *= Math.random() < 0.5 ? 0.15 : 1.25;
+        const s = fx.spr.b[p.c]; if (!s) return;
+        x.globalAlpha = Math.min(1, a); x.drawImage(s, p.x - p.R, p.y - p.R, p.R * 2, p.R * 2);
+      });
+      x.globalCompositeOperation = 'source-over'; x.strokeStyle = '#cfe6ff'; x.lineWidth = 1; x.globalAlpha = 0.16; x.beginPath();
+      fx.streaks.forEach((s, i) => {
+        s.y += s.v * dt; s.x += s.v * 0.12 * dt;
+        if (s.y > fx.H + 30) { fx.streaks[i] = fsStreak(fx); return; }
+        x.moveTo(s.x, s.y); x.lineTo(s.x - s.l * 0.12, s.y - s.l);
+      });
+      x.stroke();
+    } },
+  sparkle: { n: 40,
+    init(fx) { fx.spr.k = fsGlow('255,240,214', 20, true); },
+    make(fx, first) { const top = fx.horizon != null ? fx.horizon : 0.55; return { x: Math.random() * fx.W, y: fx.H * (top + 0.015 + Math.pow(Math.random(), 1.4) * (0.985 - top)), age: first ? Math.random() * 2 : 0, life: 0.6 + Math.random() * 1.6, r: 0.8 + Math.random() * 1.8 }; },
+    draw(fx, dt) {
+      const x = fx.x, s = fx.spr.k; if (!s) return; x.globalCompositeOperation = 'lighter'; x.fillStyle = '#fff6e0';
+      fx.ps.forEach((p, i) => {   // glints on the water: each one flares and is gone
+        p.age += dt; if (p.age > p.life) { fx.ps[i] = this.make(fx); return; }
+        const a = Math.sin(Math.PI * Math.min(1, p.age / p.life)), d = p.r * 4;
+        x.globalAlpha = a * 0.9; x.drawImage(s, p.x - d / 2, p.y - d / 2, d, d);
+        x.globalAlpha = a * 0.5; x.fillRect(p.x - p.r * 2.2, p.y - 0.4, p.r * 4.4, 0.8);
+      });
+    } },
+};
+/* Where the horizon of a photo with one lands on this screen (cover-fitted 1200×1600). */
+function fsHorizon(sc, W, H) {
+  if (!sc || sc.horizon == null) return null;
+  const k = Math.max(W / 1200, H / 1600), dh = 1600 * k, py = (parseFloat(String(sc.pos || '50% 50%').split(' ')[1]) || 50) / 100;
+  return Math.min(0.9, Math.max(0.1, ((H - dh) * py + sc.horizon * dh) / H));
+}
+function fsFxStart(F) {
+  const cv = F.el.querySelector('.fs-cv'); let x = null; try { x = cv.getContext('2d'); } catch (e) {}
+  F.fx = { cv, x, layer: 'none', ps: [], spr: {}, t: 0, last: 0, drawn: 0, raf: 0, W: 0, H: 0, k: 1, horizon: null };
+  fsFxSize(F);
+}
+function fsFxSize(F) {
+  const fx = F.fx; if (!fx || !fx.x) return;
+  const W = window.innerWidth || 360, H = window.innerHeight || 640, dpr = Math.min(1.5, window.devicePixelRatio || 1);   // 1.5x is sharp enough for soft dots, and half the pixels of 3x
+  fx.cv.width = Math.round(W * dpr); fx.cv.height = Math.round(H * dpr); fx.x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  fx.W = W; fx.H = H; fx.k = Math.min(2.2, Math.max(0.6, W * H / (360 * 800)));
+  fx.horizon = fsHorizon(fsScene(F.scene), W, H);
+  fsFxInit(F);
+}
+function fsFxInit(F) {
+  const fx = F.fx; if (!fx || !fx.x) return;
+  const L = FS_FX[fx.layer]; fx.ps = []; fx.spr = {}; fx.slides = []; fx.streaks = [];
+  if (L) { if (L.init) L.init(fx); const n = Math.round(L.n * fx.k); for (let i = 0; i < n; i++) fx.ps.push(L.make(fx, true)); }
+  fsFxDraw(F, 0);
+}
+function fsFxDraw(F, dt) {
+  const fx = F.fx; if (!fx || !fx.x) return;
+  const x = fx.x; x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1; x.clearRect(0, 0, fx.W, fx.H);
+  const L = FS_FX[fx.layer]; if (L) L.draw(fx, dt);
+  x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1;
+}
+function fsFxLayer(F, layer) { if (!F.fx) return; F.fx.layer = FS_FX[layer] ? layer : 'none'; fsFxInit(F); fsFxRun(F); }
+function fsFxRun(F) {
+  const fx = F.fx; if (!fx) return;
+  cancelAnimationFrame(fx.raf); fx.raf = 0;
+  if (!fx.x || !FS_FX[fx.layer] || F.reduced || document.hidden || _fs !== F) return;   // reduced motion: the still frame stays
+  fx.last = fx.drawn = performance.now();
+  fx.raf = requestAnimationFrame(now => fsFxFrame(F, now));
+}
+function fsFxFrame(F, now) {
+  const fx = F.fx; if (_fs !== F || !fx.raf) return;
+  fx.raf = requestAnimationFrame(n => fsFxFrame(F, n));
+  if (now - fx.drawn < 31) return;   // ~30 fps: plenty for slow particles, and half the battery of 60
+  const dt = Math.min(0.05, (now - fx.last) / 1000); fx.last = fx.drawn = now; fx.t += dt;
+  fsFxDraw(F, dt);
+}
+
+/* ---------- the space ---------- */
+let _fs = null, _fsRz = 0;
+function fsIsOpen() { return !!_fs; }
+function fsCurScreen() { return (document.querySelector('.screen.on') || {}).id || ''; }
+function fsHTML() {
+  return `<div class="fs-bg"></div><div class="fs-bg"></div><canvas class="fs-cv" aria-hidden="true"></canvas><div class="fs-shade"></div>
+    <div class="fs-top">
+      <button type="button" class="fs-chip" data-fs-panel="scenes" aria-label="Change the scene"><span class="fs-scene-n"></span>${fsIc('down', 14)}</button>
+      <span class="fs-spin" aria-hidden="true"></span><span class="fs-gap"></span>
+      <button type="button" class="fs-ib" data-fs-mute aria-pressed="false" aria-label="Mute sounds"></button>
+      <button type="button" class="fs-ib" data-fs-close aria-label="Close the focus space">${icon('x', 20)}</button>
+    </div>
+    <div class="fs-mid" role="timer" aria-live="off">
+      <div class="fs-phase"></div><div class="fs-time"></div><div class="fs-prog"><i></i></div>
+      <div class="fs-ctl"></div><div class="fs-meta"></div>
+    </div>
+    <div class="fs-bar">
+      <button type="button" class="fs-tab" data-fs-panel="tasks" aria-expanded="false">${fsIc('tasks', 18)}<span>Tasks</span><b class="fs-tn"></b></button>
+      <button type="button" class="fs-tab" data-fs-panel="sounds" aria-expanded="false">${fsIc('sliders', 18)}<span>Sounds</span></button>
+      <button type="button" class="fs-tab" data-fs-panel="scenes" aria-expanded="false">${fsIc('image', 18)}<span>Scenes</span></button>
+    </div>
+    <div class="fs-sheet"><div class="fs-sh-head"><b class="fs-sh-t"></b><button type="button" class="fs-ib sm" data-fs-panel="" aria-label="Close this panel">${fsIc('down', 18)}</button></div><div class="fs-sh-body"></div></div>`;
+}
+function fsTimerPaint(F, force) {
+  const p = pomoState(), run = p.run, q = s => F.el.querySelector(s);
+  const total = run ? phaseMin(p.cfg, run.phase) * 60000 : p.cfg.focus * 60000;
+  const remain = run ? (run.paused ? (run.remain || 0) : Math.max(0, run.endsAt - Date.now())) : total;
+  q('.fs-time').textContent = String(Math.floor(remain / 60000)).padStart(2, '0') + ':' + String(Math.floor(remain % 60000 / 1000)).padStart(2, '0');
+  q('.fs-prog i').style.transform = 'scaleX(' + (total ? Math.min(1, Math.max(0, 1 - remain / total)) : 0).toFixed(4) + ')';   // a transform: no layout each second
+  const done = pomoDoneToday(p), sig = [run ? run.phase : '-', run && run.paused ? 'p' : '', run ? run.round : 0, done, p.cfg.act || '', p.cfg.rounds].join('|');
+  if (!force && sig === F.sig) return;
+  F.sig = sig;
+  F.el.classList.toggle('brk', !!run && run.phase !== 'focus');
+  q('.fs-phase').textContent = run ? `${phaseName(run.phase)} · round ${run.round} of ${p.cfg.rounds}${run.paused ? ' · paused' : ''}` : 'Ready when you are';
+  q('.fs-ctl').innerHTML = !run ? `<button type="button" class="fs-go" data-fsp="start">${icon('playFill', 18)}Start focus</button>`
+    : run.paused ? `<button type="button" class="fs-go" data-fsp="resume">${icon('playFill', 18)}Resume</button><button type="button" class="fs-rb" data-fsp="reset" aria-label="Reset">${fsIc('stop')}</button>`
+    : `<button type="button" class="fs-rb" data-fsp="pause" aria-label="Pause">${icon('pause', 20)}</button><button type="button" class="fs-rb" data-fsp="skip" aria-label="Skip to the next phase">${fsIc('skip')}</button><button type="button" class="fs-rb" data-fsp="reset" aria-label="End this session">${fsIc('stop')}</button>`;
+  const a = p.cfg.act ? actById(p.cfg.act) : null;
+  q('.fs-meta').innerHTML = `🍅 ${done} today${a ? ` · logs to ${escapeHtml(a.emoji || '')} ${escapeHtml(a.name || '')}` : ''}`;
+}
+/* The same five buttons as the Focus screen, calling the same functions. */
+function fsCtl(F, b) {
+  const a = b.dataset.fsp;
+  if (a === 'start') pomoStart('focus');
+  else if (a === 'pause') pomoPause();
+  else if (a === 'resume') pomoResume();
+  else if (a === 'skip') pomoAdvance(false, true);
+  else if (a === 'reset') {
+    const p = pomoState();   // a running session ends on a second tap, as on the Focus screen
+    if (p.run && !p.run.paused && b.dataset.armed !== '1') {
+      b.dataset.armed = '1'; b.classList.add('armed'); b.textContent = 'Tap again to end';
+      setTimeout(() => { if (_fs === F && b.isConnected && b.dataset.armed === '1') fsTimerPaint(F, true); }, 3000);
+      return;
+    }
+    pomoReset();
+  }
+  fsTimerPaint(F, true);
+}
+function fsTasksToday() {
+  const d = todayStr(), ts = DB.tasks().filter(t => (t.created || d) <= d && (!t.done || (t.doneDate && t.doneDate >= d)));
+  return ts.filter(t => !t.done).concat(ts.filter(t => t.done));
+}
+function fsTasksCount(F) { const n = fsTasksToday().filter(t => !t.done).length, el = F.el.querySelector('.fs-tn'); if (el) el.textContent = n ? String(n) : ''; }
+function fsTasksHTML() {
+  const rows = fsTasksToday().map(t => `<button type="button" class="fs-task${t.done ? ' done' : ''}" data-fs-task="${escapeHtml(t.id)}" aria-pressed="${!!t.done}"><span class="fs-chk">${icon('check', 14)}</span><span class="fs-tt">${escapeHtml(t.text)}</span></button>`).join('');
+  return `${rows || '<div class="fs-empty">Nothing on today’s list yet.</div>'}
+    <form class="fs-tadd" data-fs-tadd><input type="text" class="fs-tin" maxlength="200" placeholder="Add a task" autocomplete="off" enterkeyhint="done" aria-label="New task"><button type="submit" class="fs-pill">Add</button></form>`;
+}
+function fsTaskToggle(F, id) {
+  const ts = DB.tasks(), t = ts.find(x => x.id === id);
+  if (!t) { fsPanelPaint(F); return; }   // deleted on another phone meanwhile
+  t.done = !t.done; t.doneDate = t.done ? todayStr() : null;
+  const ok = DB.saveTasks(ts); syncTodayTasks();
+  if (ok === false) { savedToast(ok); return; }
+  if (t.done) buzz(8);
+  // in place: re-sorting the list under the finger would put the next task under the next tap
+  const b = [...F.el.querySelectorAll('[data-fs-task]')].find(x => x.dataset.fsTask === id);
+  if (b) { b.classList.toggle('done', t.done); b.setAttribute('aria-pressed', String(t.done)); }
+  fsTasksCount(F);
+}
+function fsTaskAdd(F, form) {
+  const inp = form.querySelector('.fs-tin'), text = (inp && inp.value || '').trim(); if (!text) return;
+  const tasks = DB.tasks(); tasks.unshift({ id: 't' + Date.now(), text, done: false, created: todayStr(), color: '' });
+  const ok = DB.saveTasks(tasks); syncTodayTasks();
+  if (ok === false) { savedToast(ok); return; }
+  fsPanelPaint(F); fsTasksCount(F);
+  const ni = F.el.querySelector('.fs-tin'); if (ni) try { ni.focus({ preventScroll: true }); } catch (e) {}
+}
+function fsSoundsHTML(F) {
+  const c = F.cfg, sc = fsScene(F.scene);
+  return `<div class="fs-row fs-mrow"><button type="button" class="fs-ib" data-fs-mute aria-pressed="${c.muted}" aria-label="Mute sounds">${fsIc(c.muted ? 'mute' : 'vol')}</button>
+      <input type="range" min="0" max="100" step="1" value="${Math.round(c.master * 100)}" data-fs-master aria-label="Volume, all sounds"></div>
+    ${FS_SOUNDS.map(s => { const m = F.mix[s.id]; return `<div class="fs-row fs-snd${m.on ? ' on' : ''}" data-fs-row="${s.id}">
+      <button type="button" class="fs-sbtn" data-fs-snd="${s.id}" aria-pressed="${m.on}">${fsIc(s.id, 18)}<span>${s.name}</span></button>
+      <input type="range" min="0" max="100" step="1" value="${Math.round(m.v * 100)}" data-fs-vol="${s.id}" aria-label="${s.name} volume"></div>`; }).join('')}
+    <div class="fs-sfoot">${c.mixes[F.scene] ? `<button type="button" class="fs-link" data-fs-mixreset>Back to ${escapeHtml(sc.name)}’s own mix</button>` : `<span>${escapeHtml(sc.name)}’s own mix</span>`}
+      ${_fsAu ? '' : '<span>Sounds cannot play in this browser.</span>'}</div>`;
+}
+function fsScenesHTML(F) {
+  const ph = fsPhotoRec(F.cfg);
+  const tiles = FS_SCENES.map(sc => {
+    const on = sc.id === F.scene, add = sc.id === 'photo' && !ph;
+    const img = sc.id === 'photo' ? (ph ? `background-image:url('${mediaUrl(ph, 't')}')` : '') : `background-image:url('${FS_DIR}${sc.id}-t.webp')`;
+    return `<button type="button" class="fs-tile${on ? ' on' : ''}${add ? ' add' : ''}" data-fs-scene="${sc.id}" aria-pressed="${on}" style="${img}">${add ? fsIc('plus', 22) : ''}<span>${sc.name}</span></button>`;
+  }).join('');
+  const mine = F.scene === 'photo' && ph ? `<div class="fs-sub">Moving layer</div>
+    <div class="fs-chips">${FS_LAYERS.map(([k, l]) => `<button type="button" class="fs-chip2${F.cfg.photoLayer === k ? ' on' : ''}" data-fs-layer="${k}" aria-pressed="${F.cfg.photoLayer === k}">${l}</button>`).join('')}</div>
+    <div class="fs-row2"><button type="button" class="fs-pill" data-fs-photo>Change photo</button><button type="button" class="fs-link" data-fs-photo-del>Remove it</button></div>` : '';
+  return `<div class="fs-tiles">${tiles}</div>${mine}<div class="fs-note">${ph || F.scene === 'photo' ? 'Your photo stays on this phone.' : 'A scene is saved for offline use the first time it opens.'}</div>`;
+}
+function fsPanelPaint(F) {
+  if (!F.panel) return;
+  F.el.querySelector('.fs-sh-t').textContent = { tasks: "Today's tasks", sounds: 'Sounds', scenes: 'Scenes' }[F.panel] || '';
+  F.el.querySelector('.fs-sh-body').innerHTML = F.panel === 'tasks' ? fsTasksHTML() : F.panel === 'sounds' ? fsSoundsHTML(F) : fsScenesHTML(F);
+}
+function fsPanel(F, name) {
+  F.panel = name || '';
+  F.el.classList.toggle('panel', !!F.panel); F.el.dataset.panel = F.panel;
+  F.el.querySelectorAll('.fs-bar [data-fs-panel]').forEach(b => b.setAttribute('aria-expanded', String(b.dataset.fsPanel === F.panel)));
+  fsPanelPaint(F);
+}
+function fsMutePaint(F) {
+  F.el.querySelectorAll('[data-fs-mute]').forEach(b => { b.setAttribute('aria-pressed', String(F.cfg.muted)); b.innerHTML = fsIc(F.cfg.muted ? 'mute' : 'vol'); });
+}
+function fsSave(F) { return fsSaveCfg(F.cfg); }
+function fsMixSave(F) { F.cfg.mixes[F.scene] = JSON.parse(JSON.stringify(F.mix)); fsSave(F); }
+function fsSetScene(F, id) {
+  const sc = fsScene(id) || FS_SCENES[0];
+  F.scene = F.cfg.scene = sc.id; fsSave(F);
+  F.mix = fsMix(F.cfg, sc.id); fsMixApply();
+  F.el.querySelector('.fs-scene-n').textContent = sc.name;
+  fsShowScene(F);
+  fsPanelPaint(F);
+}
+/* Load the scene's picture first (spinner meanwhile), then fade it in over the last one and
+   start its layer. A photo that cannot load (offline, never opened) leaves the dark ground. */
+function fsShowScene(F) {
+  const sc = fsScene(F.scene), ph = sc.id === 'photo' ? fsPhotoRec(F.cfg) : null;
+  const url = sc.id === 'photo' ? (ph ? mediaUrl(ph, 'f') : '') : FS_DIR + sc.id + '.webp';
+  const tok = ++F.loadTok; F.el.classList.add('loading');
+  const done = okk => {
+    if (_fs !== F || F.loadTok !== tok) return;
+    F.el.classList.remove('loading');
+    if (!okk && url) toast(navigator.onLine === false ? 'This scene needs a connection the first time' : 'This scene could not be loaded', true);
+    const bgs = F.el.querySelectorAll('.fs-bg'); F.bgi ^= 1;
+    const next = bgs[F.bgi], prev = bgs[F.bgi ^ 1];
+    next.style.backgroundImage = okk ? `url("${url}")` : 'none'; next.style.backgroundPosition = sc.pos || '50% 50%';
+    next.classList.add('on'); prev.classList.remove('on');
+    if (F.fx) F.fx.horizon = fsHorizon(sc, F.fx.W, F.fx.H);
+    fsFxLayer(F, sc.id === 'photo' ? F.cfg.photoLayer : sc.layer);
+  };
+  if (!url) { done(false); return; }
+  const im = new Image(); im.decoding = 'async';
+  im.onload = () => done(true); im.onerror = () => done(false); im.src = url;
+}
+function fsPhotoPick() {
+  if (!mediaSupported()) { toast('This browser cannot store photos', true); return; }
+  let i = document.getElementById('fs-file');
+  if (!i) {
+    i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.id = 'fs-file'; i.hidden = true;
+    i.addEventListener('change', () => { const f = i.files && i.files[0]; i.value = ''; if (f) fsPhotoTake(f); });
+    document.body.appendChild(i);
+  }
+  i.click();
+}
+/* The picked photo goes through the app's own photo path (EXIF rotation, 1280 px WebP, a
+   thumbnail) and is stored like any photo, with ctx 'focus'; the one it replaces is deleted. */
+async function fsPhotoTake(file) {
+  if (file.type && !/^image\//.test(file.type)) { toast('That is not a photo', true); return; }
+  const F0 = _fs; if (F0) F0.el.classList.add('loading');
+  let rec;
+  try { rec = await mediaPhotoRecord(file, 'focus', todayStr()); }
+  catch (e) { if (_fs) _fs.el.classList.remove('loading'); toast('That photo could not be read — try another one', true); return; }
+  if (!(await mediaAdd(rec))) { if (_fs) _fs.el.classList.remove('loading'); return; }   // mediaAdd said why
+  const stale = []; _media.forEach(r => { if (r.ctx === 'focus' && r.id !== rec.id) stale.push(r.id); });
+  if (stale.length) await mediaDelete(stale);
+  if (_fs) { _fs.cfg.photo = rec.id; fsSetScene(_fs, 'photo'); }
+  else { const c = fsCfg(); c.photo = rec.id; c.scene = 'photo'; fsSaveCfg(c); }
+  toast('Your photo is the scene now');
+}
+async function fsPhotoRemove(F) {
+  const id = F.cfg.photo; if (id && !(await mediaDelete([id]))) return;
+  if (_fs !== F) return;
+  F.cfg.photo = '';
+  if (F.scene === 'photo') fsSetScene(F, FS_DEFAULT.scene); else { fsSave(F); fsPanelPaint(F); }
+}
+async function fsWake() {
+  const F = _fs; if (!F || F.wake || document.hidden) return;
+  try {
+    if (!navigator.wakeLock || !navigator.wakeLock.request) return;
+    const l = await navigator.wakeLock.request('screen');
+    if (_fs !== F) { l.release(); return; }
+    F.wake = l; if (l.addEventListener) l.addEventListener('release', () => { if (F.wake === l) F.wake = null; });
+  } catch (e) {}
+}
+function fsOpen() {
+  if (_fs) return;
+  const cfg = fsCfg(), el = document.createElement('div');
+  el.className = 'fspace'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Focus space');
+  const F = _fs = { el, cfg, scene: cfg.scene, mix: null, panel: '', sig: '', bgi: 1, loadTok: 0, tick: 0, wake: null, fx: null, from: fsCurScreen(), reduced: liftReduced() };
+  // the photo was removed (Delete everything, or a backup from another phone without it)
+  if (F.scene === 'photo' && _mediaReady && !fsPhotoRec(cfg)) F.scene = FS_DEFAULT.scene;
+  F.mix = fsMix(cfg, F.scene);
+  el.innerHTML = fsHTML();
+  document.body.appendChild(el);
+  document.documentElement.classList.add('fs-on');
+  _mediaBusy++;   // an app-update reload waits until the space closes (mediaIdleCheck)
+  if (fsAudioUp()) _fsAu.gen++;   // cancels a close still fading out
+  fsMixApply();
+  fsFxStart(F);
+  el.querySelector('.fs-scene-n').textContent = fsScene(F.scene).name;
+  fsMutePaint(F); fsTasksCount(F); fsTimerPaint(F, true);
+  F.tick = setInterval(() => {
+    if (_fs !== F) return;
+    if (fsCurScreen() !== F.from) { fsClose(); return; }   // something moved the app on underneath (a widget or notification tap)
+    fsTimerPaint(F);
+  }, 1000);
+  fsWake();
+  requestAnimationFrame(() => el.classList.add('on'));
+  if (F.scene === 'photo' && !_mediaReady) {   // photos are still being read at start-up
+    (async () => { for (let i = 0; i < 30 && !_mediaReady; i++) await new Promise(r => setTimeout(r, 100));
+      if (_fs !== F) return;
+      if (!fsPhotoRec(cfg)) { F.scene = FS_DEFAULT.scene; F.mix = fsMix(cfg, F.scene); fsMixApply(); el.querySelector('.fs-scene-n').textContent = fsScene(F.scene).name; }
+      fsShowScene(F); })();
+  } else fsShowScene(F);
+  const go = el.querySelector('[data-fsp]'); if (go) try { go.focus({ preventScroll: true }); } catch (e) {}
+}
+function fsClose() {
+  const F = _fs; if (!F) return;
+  _fs = null;
+  clearInterval(F.tick);
+  if (F.fx) { cancelAnimationFrame(F.fx.raf); F.fx.raf = 0; F.fx.ps = []; F.fx.spr = {}; }
+  if (F.wake) { try { F.wake.release(); } catch (e) {} F.wake = null; }
+  fsAudioDown();
+  _mediaBusy--; mediaIdleCheck();
+  document.documentElement.classList.remove('fs-on');
+  F.el.classList.remove('on');
+  setTimeout(() => F.el.remove(), 320);
+  const b = document.querySelector('[data-fs-open]'); if (b) try { b.focus({ preventScroll: true }); } catch (e) {}
+}
+/* Android Back / browser Back: an open panel first, then the space. */
+function fsBack() { if (!_fs) return false; if (_fs.panel) fsPanel(_fs, ''); else fsClose(); return true; }
+
+document.addEventListener('click', (ev) => {
+  const t = ev.target; if (!t || !t.closest) return;
+  if (!_fs) { if (t.closest('[data-fs-open]')) fsOpen(); return; }
+  const F = _fs; if (!F.el.contains(t)) return;
+  let b;
+  if (t.closest('[data-fs-close]')) { fsClose(); return; }
+  if ((b = t.closest('[data-fsp]'))) { fsCtl(F, b); return; }
+  if ((b = t.closest('[data-fs-panel]'))) { const n = b.dataset.fsPanel; fsPanel(F, n === F.panel ? '' : n); return; }
+  if ((b = t.closest('[data-fs-task]'))) { fsTaskToggle(F, b.dataset.fsTask); return; }
+  if ((b = t.closest('[data-fs-snd]'))) {
+    const id = b.dataset.fsSnd, m = F.mix[id]; if (!m) return;
+    m.on = !m.on; if (m.on && m.v < 0.05) m.v = 0.5;
+    if (m.on && F.cfg.muted) { F.cfg.muted = false; fsMutePaint(F); }   // switching a sound on means: let me hear it
+    fsAudioUp(); fsVoice(id, m); fsMasterApply(); fsMixSave(F);
+    const row = b.closest('.fs-snd'); if (row) row.classList.toggle('on', m.on); b.setAttribute('aria-pressed', String(m.on));
+    const r = F.el.querySelector(`[data-fs-vol="${id}"]`); if (r) r.value = String(Math.round(m.v * 100));
+    const ft = F.el.querySelector('.fs-sfoot'); if (ft && F.panel === 'sounds') fsPanelPaint(F);
+    return;
+  }
+  if (t.closest('[data-fs-mute]')) { F.cfg.muted = !F.cfg.muted; fsAudioUp(); fsMasterApply(); fsSave(F); fsMutePaint(F); return; }
+  if (t.closest('[data-fs-mixreset]')) { delete F.cfg.mixes[F.scene]; F.mix = fsMix(F.cfg, F.scene); fsSave(F); fsAudioUp(); fsMixApply(); fsPanelPaint(F); return; }
+  if ((b = t.closest('[data-fs-scene]'))) {
+    const id = b.dataset.fsScene;
+    if (id === 'photo' && !fsPhotoRec(F.cfg)) { fsPhotoPick(); return; }
+    if (id !== F.scene) { fsAudioUp(); fsSetScene(F, id); }
+    return;
+  }
+  if ((b = t.closest('[data-fs-layer]'))) { F.cfg.photoLayer = b.dataset.fsLayer; fsSave(F); if (F.scene === 'photo') fsFxLayer(F, F.cfg.photoLayer); fsPanelPaint(F); return; }
+  if (t.closest('[data-fs-photo]')) { fsPhotoPick(); return; }
+  if (t.closest('[data-fs-photo-del]')) { fsPhotoRemove(F); return; }
+  // a tap on the scene itself folds the open panel away
+  if (F.panel && !t.closest('.fs-sheet') && !t.closest('.fs-bar') && !t.closest('.fs-top') && !t.closest('.fs-ctl')) fsPanel(F, '');
+});
+document.addEventListener('input', (ev) => {
+  const F = _fs, t = ev.target; if (!F || !t || !t.closest || !F.el.contains(t)) return;
+  const vol = t.closest('[data-fs-vol]');
+  if (vol) {   // live while dragging; saved on release (change)
+    const id = vol.dataset.fsVol, m = F.mix[id]; if (!m) return;
+    m.v = (+vol.value || 0) / 100; m.on = m.v > 0;
+    if (m.on && F.cfg.muted) { F.cfg.muted = false; fsMutePaint(F); fsMasterApply(); }
+    fsAudioUp(); fsVoice(id, m);
+    const row = vol.closest('.fs-snd'); if (row) row.classList.toggle('on', m.on);
+    const sb = F.el.querySelector(`[data-fs-snd="${id}"]`); if (sb) sb.setAttribute('aria-pressed', String(m.on));
+    return;
+  }
+  if (t.closest('[data-fs-master]')) {
+    F.cfg.master = (+t.value || 0) / 100;
+    if (F.cfg.master > 0 && F.cfg.muted) { F.cfg.muted = false; fsMutePaint(F); }
+    fsAudioUp(); fsMasterApply();
+  }
+});
+document.addEventListener('change', (ev) => {
+  const F = _fs, t = ev.target; if (!F || !t || !t.closest || !F.el.contains(t)) return;
+  if (t.closest('[data-fs-vol]')) fsMixSave(F);
+  else if (t.closest('[data-fs-master]')) fsSave(F);
+});
+document.addEventListener('submit', (ev) => {
+  const f = ev.target && ev.target.closest && ev.target.closest('[data-fs-tadd]'); if (!f || !_fs) return;
+  ev.preventDefault(); fsTaskAdd(_fs, f);
+});
+document.addEventListener('keydown', (ev) => { if (_fs && ev.key === 'Escape' && !ev.isComposing) { ev.preventDefault(); fsBack(); } });
+document.addEventListener('visibilitychange', () => {
+  const F = _fs; if (!F) return;
+  if (document.hidden) { if (F.fx) { cancelAnimationFrame(F.fx.raf); F.fx.raf = 0; } return; }   // the wake lock is let go by the browser
+  fsWake(); fsFxRun(F); fsTimerPaint(F); fsResume();   // the sounds were left alone; if Android paused them, they come back
+});
+window.addEventListener('resize', () => {
+  if (!_fs) return;
+  clearTimeout(_fsRz); _fsRz = setTimeout(() => { const F = _fs; if (F) { fsFxSize(F); fsFxRun(F); } }, 150);
+});
 
 /* ============================================================
    SCREEN: WAVES  (binaural-beat brainwave generator, offline Web Audio)
@@ -11914,7 +12682,7 @@ function mediaItemValid(it) {
     && typeof it.id === 'string' && /^[\w-]{1,40}$/.test(it.id)
     && (it.kind === 'photo' || it.kind === 'voice')
     && typeof it.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(it.day)
-    && typeof it.ctx === 'string' && /^(log|note:[\w-]{1,40}|doc:[\w-]{1,40}|letter:[\w-]{1,40})$/.test(it.ctx)
+    && typeof it.ctx === 'string' && /^(log|focus|note:[\w-]{1,40}|doc:[\w-]{1,40}|letter:[\w-]{1,40})$/.test(it.ctx)
     && typeof it.data === 'string' && it.data.length > 0
     && (it.mime == null || (typeof it.mime === 'string' && /^(image|audio)\/[\w.+-]+(;[\w=.,+ -]*)?$/.test(it.mime)));
 }
@@ -12956,6 +13724,7 @@ const BACKUP_KEYS = ['entries', 'tasks', 'notes', 'plans', 'projects', 'pjnames'
   'meals', 'meallib', 'mealshop',   // Meals: the plan, your meals, the shopping list
   'letters',                        // v270: sealed letters to future you (their photos/voice ride the media section)
   'intentcfg',                      // the morning intention: on/off, and that its offer was answered
+  'focusspace',                     // Focus space: last scene, sound mixes, volume (Your photo rides the media section)
   'pomomin',                        // focus minutes per day, from each session's own length (pomohist keeps the counts)
   /* Added v231, and the v231 note about it was WRONG. dp.settings — name, reminder time, sync
      URL — was never actually being lost: backupBlob() special-cased it as `{ settings:
@@ -21868,6 +22637,7 @@ function handleBack() {
   for (const id of ['tip-ask', 'rate-ask']) {   // the tip and review sheets
     const x = document.getElementById(id); if (x && x.classList.contains('on')) { x.classList.remove('on'); return; }
   }
+  if (fsBack()) return;   // the Focus space: an open panel first, then the space
   const tr = document.getElementById('tour'); if (tr) { endTour(); return; }
   const wn = document.getElementById('wn-pop'); if (wn) { localStorage.setItem('dp.whatsnew', WHATS_NEW.v); wn.remove(); return; }
   const drawer = document.getElementById('drawer');

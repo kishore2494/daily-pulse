@@ -7404,6 +7404,139 @@
     ok('the Log has a Record button next to Speak', !!document.querySelector('#s-today .jr-acts [data-rec-open]') && !!document.querySelector('#s-today .jr-acts [data-mic]'));
   })();
 
+  /* ---- Focus space: the store, and that the space only drives the real Pomodoro and Tasks ---- */
+  (function () {
+    const KEYS = ['dp.focusspace', 'dp.pomo', 'dp.tasks', 'dp.pomohist', 'dp.pomomin', 'dp.timelog', 'dp.cfgAt'];
+    const snap = {}; KEYS.forEach(k => { snap[k] = localStorage.getItem(k); });
+    const fmSnap = focusMode, T = todayStr();
+    const tap = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    const q = s => _fs && _fs.el.querySelector(s);
+    try {
+      // -- the store --
+      localStorage.removeItem('dp.focusspace');
+      const c0 = fsCfg();
+      ok('focus space: the defaults with nothing stored', c0.scene === 'library' && c0.master === 0.7 && c0.muted === false && canonJSON(c0.mixes) === '{}' && c0.photo === '' && c0.photoLayer === 'rain', c0);
+      ok('focus space: 8 photo scenes and Your photo, each with a moving layer and sounds that exist',
+        FS_SCENES.length === 9 && FS_SCENES[8].id === 'photo' && FS_SCENES.every(s => FS_FX[s.layer] && Object.keys(s.mix).length > 0 && Object.keys(s.mix).every(id => FS_SOUNDS.some(x => x.id === id))), FS_SCENES.map(s => s.id));
+      ok('…8 sounds, of which only fireplace, café and birdsong are files', FS_SOUNDS.length === 8 && FS_SOUNDS.filter(s => s.file).map(s => s.id).join() === 'fire,cafe,birds');
+      const m0 = fsMix(c0, 'cafe');
+      ok('a scene starts with its own mix: Rainy café = café murmur and rain, the rest off',
+        m0.cafe.on && m0.cafe.v === 0.45 && m0.rain.on && m0.rain.v === 0.5 && ['wind', 'waves', 'fire', 'birds', 'brown', 'pink'].every(id => !m0[id].on) && Object.keys(m0).length === 8, m0);
+      const c1 = fsCfg(); c1.scene = 'ocean'; c1.master = 0.4; c1.muted = true;
+      c1.mixes.ocean = fsMix(c1, 'ocean'); c1.mixes.ocean.waves.v = 0.9; c1.mixes.ocean.birds = { on: true, v: 0.3 };
+      ok('focus space: saving goes through cfgSave', fsSaveCfg(c1) !== false && !!localStorage.getItem('dp.focusspace'));
+      const c2 = fsCfg(), m2 = fsMix(c2, 'ocean');
+      ok('…and comes back: scene, volume, mute and the edited mix', c2.scene === 'ocean' && c2.master === 0.4 && c2.muted === true && m2.waves.on && m2.waves.v === 0.9 && m2.birds.on && m2.birds.v === 0.3 && m2.wind.on, c2);
+      ok('…while the other scenes keep their own mix', fsMix(c2, 'library').fire.on && !fsMix(c2, 'library').waves.on);
+      localStorage.setItem('dp.focusspace', JSON.stringify({ scene: 'cafe', mixes: { cafe: { rain: { on: true, v: 0.2 } } } }));
+      const m3 = fsMix(fsCfg(), 'cafe');
+      ok('a saved mix wins over the scene\'s own, and a sound missing from it is off', m3.rain.on && m3.rain.v === 0.2 && !m3.cafe.on && m3.cafe.v === 0.45, m3);
+      localStorage.setItem('dp.focusspace', JSON.stringify({ scene: 'hogwarts', master: 7, muted: 'yes', photo: '../x', photoLayer: 'lightsabers',
+        mixes: { nowhere: { rain: { on: true, v: 1 } }, city: { rain: { on: 1, v: -3 }, laser: { on: true, v: 1 } } } }));
+      const cj = fsCfg();
+      ok('junk is cleaned: unknown scene, volume out of range, a bad photo id, an unknown layer or sound',
+        cj.scene === 'library' && cj.master === 1 && cj.muted === false && cj.photo === '' && cj.photoLayer === 'rain' && !('nowhere' in cj.mixes) && canonJSON(cj.mixes.city) === canonJSON({ rain: { on: false, v: 0 } }), cj);
+      localStorage.setItem('dp.focusspace', '{not json');
+      ok('…and a broken store reads as the defaults', fsCfg().scene === 'library' && fsCfg().master === 0.7);
+      // backup round trip
+      fsSaveCfg(c1);
+      const bk = JSON.parse(JSON.stringify(backupBlob().data));
+      ok('focus space: in BACKUP_KEYS and in the backup file', BACKUP_KEYS.includes('focusspace') && !BACKUP_EXCLUDED.includes('focusspace') && !!bk.focusspace && bk.focusspace.scene === 'ocean', bk.focusspace);
+      const vb = validateBackup(bk);
+      ok('…accepted on restore', vb.ok && vb.keys.includes('focusspace'));
+      localStorage.removeItem('dp.focusspace');
+      vb.keys.filter(k => k === 'focusspace').forEach(k => safeSet('dp.' + k, JSON.stringify(bk[k])));   // what importData does per section
+      ok('…and the restored file gives back the same choices', canonJSON(fsCfg()) === canonJSON(c2), fsCfg());
+      ok('focus space is not synced: no CFG_SYNC entry, never in a push', !CFG_SYNC.some(x => x[1] === 'dp.focusspace') && !pushState.toString().includes('focusspace'));
+      ok('Your photo is a photo record a backup accepts (ctx "focus")',
+        mediaItemValid({ id: 'fsP1', kind: 'photo', day: T, ctx: 'focus', data: 'x', mime: 'image/webp' }) && !mediaItemValid({ id: 'fsP1', kind: 'photo', day: T, ctx: 'focus2', data: 'x' }));
+
+      // -- open / close leaves the Pomodoro exactly as it was --
+      const cfgP = Object.assign({}, POMO_DEFAULTS, { act: '' });
+      localStorage.setItem('dp.pomo', JSON.stringify({ cfg: cfgP, run: { phase: 'focus', endsAt: Date.now() + 10 * 60000 - 400, round: 2, mins: 25 }, done: { d: T, n: 1 } }));
+      localStorage.setItem('dp.pomohist', JSON.stringify({ [T]: 1 }));
+      const held = () => ['dp.pomo', 'dp.pomohist', 'dp.pomomin', 'dp.timelog'].map(k => localStorage.getItem(k));
+      const before = held();
+      focusMode = 'pomo'; show('focus');
+      const btn = document.querySelector('#s-focus [data-fs-open]');
+      ok('Focus screen: a Focus space button on the Pomodoro card', !!btn && !!btn.closest('.pomo-card'));
+      tap(btn);
+      ok('…opens the space over everything, as a dialog', fsIsOpen() && _fs.el.isConnected && _fs.el.getAttribute('role') === 'dialog' && document.documentElement.classList.contains('fs-on'));
+      ok('…on the scene last used', q('.fs-scene-n').textContent === 'Ocean deck' && _fs.scene === 'ocean');
+      ok('…showing the running Pomodoro: phase, round and the time left', q('.fs-phase').textContent === 'Focus · round 2 of 4' && /^(09:5\d|10:00)$/.test(q('.fs-time').textContent), [q('.fs-phase').textContent, q('.fs-time').textContent]);
+      ok('…with its controls (pause, skip, end)', !!q('[data-fsp="pause"]') && !!q('[data-fsp="skip"]') && !!q('[data-fsp="reset"]') && !q('[data-fsp="start"]'));
+      tap(q('[data-fs-close]'));
+      ok('✕ closes it, and the Pomodoro, its history and the time log are untouched', !fsIsOpen() && canonJSON(held()) === canonJSON(before) && !document.documentElement.classList.contains('fs-on'), held());
+      ok('…and the Focus screen is still there, as it was', document.getElementById('s-focus').classList.contains('on') && !!document.querySelector('#s-focus .pomo-card'));
+
+      // -- Android Back: a panel first, then the space --
+      tap(document.querySelector('#s-focus [data-fs-open]'));
+      tap(q('.fs-bar [data-fs-panel="sounds"]'));
+      ok('the Sounds panel opens with a row per sound and a master volume', _fs.panel === 'sounds' && _fs.el.classList.contains('panel') && _fs.el.querySelectorAll('[data-fs-snd]').length === 8 && !!q('[data-fs-master]'));
+      handleBack();
+      ok('Back closes the open panel first, and the space stays', fsIsOpen() && _fs.panel === '' && !_fs.el.classList.contains('panel'));
+      handleBack();
+      ok('…the next Back closes the space', !fsIsOpen() && document.getElementById('s-focus').classList.contains('on'));
+      ok('…and still the Pomodoro is untouched', canonJSON(held()) === canonJSON(before));
+
+      // -- the controls are the real Pomodoro --
+      localStorage.setItem('dp.pomo', JSON.stringify({ cfg: cfgP, run: null, done: { d: T, n: 0 } }));
+      show('focus'); tap(document.querySelector('#s-focus [data-fs-open]'));
+      ok('with no session running: "Ready when you are" and a Start button', q('.fs-phase').textContent === 'Ready when you are' && q('.fs-time').textContent === '25:00' && !!q('[data-fsp="start"]'));
+      tap(q('[data-fsp="start"]'));
+      ok('Start focus starts the real Pomodoro', !!pomoState().run && pomoState().run.phase === 'focus' && !pomoState().run.paused && pomoState().run.mins === 25 && !!q('[data-fsp="pause"]'), pomoState().run);
+      tap(q('[data-fsp="pause"]'));
+      ok('Pause pauses it', pomoState().run.paused === true && / · paused$/.test(q('.fs-phase').textContent) && !!q('[data-fsp="resume"]'));
+      tap(q('[data-fsp="resume"]'));
+      ok('Resume resumes it', pomoState().run.paused === false && !!q('[data-fsp="pause"]'));
+      tap(q('[data-fsp="reset"]'));
+      ok('End asks for a second tap while running', !!pomoState().run && q('[data-fsp="reset"]').textContent === 'Tap again to end');
+      tap(q('[data-fsp="reset"]'));
+      ok('…and the second tap ends it', pomoState().run === null && !!q('[data-fsp="start"]'));
+      fsClose();
+
+      // -- today's tasks, ticked the way the Tasks screen ticks them --
+      localStorage.setItem('dp.tasks', JSON.stringify([
+        { id: 'tFS1', text: 'Write the intro', done: false, created: T, color: '' },
+        { id: 'tFS2', text: 'Finished yesterday', done: true, doneDate: addDays(T, -1), created: addDays(T, -3), color: '' },
+        { id: 'tFS3', text: 'Made for tomorrow', done: false, created: addDays(T, 1), color: '' },
+        { id: 'tFS4', text: 'Done today', done: true, doneDate: T, created: addDays(T, -2), color: '' }]));
+      tap(document.querySelector('#s-focus [data-fs-open]'));
+      ok('the Tasks tab counts what is still open today', q('.fs-tn').textContent === '1', q('.fs-tn').textContent);
+      tap(q('.fs-bar [data-fs-panel="tasks"]'));
+      const rows = () => [..._fs.el.querySelectorAll('[data-fs-task]')].map(b => b.dataset.fsTask + (b.classList.contains('done') ? '✓' : ''));
+      ok('Tasks: today\'s list, open ones first (not yesterday\'s done, not tomorrow\'s)', rows().join() === 'tFS1,tFS4✓', rows());
+      tap(_fs.el.querySelector('[data-fs-task="tFS1"]'));
+      const t1 = () => DB.tasks().find(t => t.id === 'tFS1');
+      ok('ticking one marks it done today, in place', t1().done === true && t1().doneDate === T && rows().join() === 'tFS1✓,tFS4✓' && q('.fs-tn').textContent === '', [t1(), rows()]);
+      tap(_fs.el.querySelector('[data-fs-task="tFS1"]'));
+      ok('…and unticking clears it', t1().done === false && t1().doneDate === null && q('.fs-tn').textContent === '1');
+      q('.fs-tin').value = 'Call the bank';
+      q('[data-fs-tadd]').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      ok('a task added in the space lands in Tasks, made today', DB.tasks()[0].text === 'Call the bank' && DB.tasks()[0].created === T && !DB.tasks()[0].done && rows()[0] === DB.tasks()[0].id, DB.tasks()[0]);
+
+      // -- scenes and sounds are remembered --
+      tap(q('.fs-bar [data-fs-panel="scenes"]'));
+      ok('Scenes: 9 tiles, the current one marked, Your photo offering to add one', _fs.el.querySelectorAll('[data-fs-scene]').length === 9 && q('[data-fs-scene="ocean"]').classList.contains('on') && q('[data-fs-scene="photo"]').classList.contains('add'));
+      tap(q('[data-fs-scene="snow"]'));
+      ok('picking a scene switches to it and its own mix', _fs.scene === 'snow' && q('.fs-scene-n').textContent === 'Snow cabin' && _fs.mix.wind.on && _fs.mix.fire.on && !_fs.mix.waves.on && fsCfg().scene === 'snow');
+      tap(q('.fs-bar [data-fs-panel="sounds"]'));
+      tap(q('[data-fs-snd="rain"]'));
+      ok('switching a sound on saves it as this scene\'s mix, and unmutes (it was saved muted above)', fsCfg().mixes.snow && fsCfg().mixes.snow.rain.on === true && fsMix(fsCfg(), 'snow').wind.on && fsCfg().muted === false, fsCfg());
+      ok('…and offers the way back to the scene\'s own mix', !!q('[data-fs-mixreset]'));
+      tap(q('[data-fs-mixreset]'));
+      ok('which forgets the edit', !fsCfg().mixes.snow && !_fs.mix.rain.on && !q('[data-fs-mixreset]'));
+      tap(q('.fs-top [data-fs-mute]'));
+      ok('mute is remembered', fsCfg().muted === true && q('.fs-top [data-fs-mute]').getAttribute('aria-pressed') === 'true', fsCfg().muted);
+      fsClose();
+      ok('the scene picked is the one the space opens on next time', fsCfg().scene === 'snow');
+    } finally {
+      try { if (fsIsOpen()) fsClose(); } catch (e) {}
+      focusMode = fmSnap;
+      KEYS.forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); });
+    }
+  })();
+
   if (snapshot != null) localStorage.setItem('dp.tasks', snapshot); else localStorage.removeItem('dp.tasks');
 
   const summary = { pass, fail, results: R };

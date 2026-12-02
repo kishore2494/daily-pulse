@@ -18,9 +18,13 @@ const ASSETS = [
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
+/* Focus space scenes and sound loops (site/focus/) are about 1.8 MB that most people never open,
+   so they are NOT in ASSETS. Each is cached the first time it is fetched, cache-first, in a cache
+   of its own that a release keeps. Change the name only if a file there is replaced. */
+const MEDIA_CACHE = 'daylog-focus-media-1';
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== MEDIA_CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 // Tapping a scheduled reminder notification focuses (or opens) the app.
@@ -35,6 +39,13 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;                         // never cache POST (sync calls)
   const url = new URL(e.request.url);
   if (url.origin !== location.origin) return;                     // skip fonts API / Sheet sync
+  if (url.pathname.includes('/site/focus/')) {                    // Focus space media: cache-first
+    e.respondWith(caches.open(MEDIA_CACHE).then(c => c.match(e.request).then(hit => hit || fetch(e.request).then(res => {
+      if (res && res.status === 200) c.put(e.request, res.clone());
+      return res;
+    }))));
+    return;
+  }
   e.respondWith(
     fetch(e.request)
       .then(res => { if (res && res.ok) { const c = res.clone(); caches.open(CACHE).then(ch => ch.put(e.request, c)); } return res; })
