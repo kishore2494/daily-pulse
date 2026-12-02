@@ -1,3 +1,11 @@
+## 2026-12-02 — v284 LIVE: Focus tab opens Focus space; fingerprint web side
+
+- Kishore: "make Focus straight Focus space, a small button for plain Pomodoro, keep Timebox a separate tab". Focus tab
+  toggle = Focus space | Timebox; the space is docked above the nav (full-screen button hides it); "Simple timer"
+  shows the old Pomodoro card ("Back to Focus space"); view remembered in `dp.focusspace.view`. No sound on a tab
+  switch; wake lock only while a session runs or in full screen. Fingerprint web side included (no What's new line
+  until native 124 is on Play). Tag `web-v284`; live check at 360 px: Focus tab opens the space, no console errors.
+
 ## 2026-12-02 — Fingerprint unlock (native 124) built; web side merged, not deployed
 
 - Native `BiometricPlugin` ("DaylogBiometric", androidx.biometric 1.1.0; STRONG first, WEAK only if STRONG is
