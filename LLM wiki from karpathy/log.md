@@ -1,3 +1,13 @@
+## 2026-12-02 — Fingerprint unlock (native 124) built; web side merged, not deployed
+
+- Native `BiometricPlugin` ("DaylogBiometric", androidx.biometric 1.1.0; STRONG first, WEAK only if STRONG is
+  unavailable; never rejects). build.gradle 124 / "84". `builds/Daylog-124.aab|apk`; `sync.sh` pushed + tagged native-124.
+  124 = 123 (recorder) + fingerprint, so 124 replaces 123 for upload (same Play FGS form).
+- Web: Settings ▸ App lock ▸ "Unlock with fingerprint" (only when the plugin reports enrolled; turning on needs one
+  touch); auto prompt on resume, retry once if Android interrupts it; PIN always works. `dp.lockbio` {on}, cfg, not
+  synced, BACKUP_EXCLUDED. Older builds: no switch, no prompt. Emulator proof: docs/fingerprint-124-emulator/.
+- Play: Kishore saved the FGS form, but `play.mjs upload` still gets 403 (form not registered yet / not sent for review).
+
 ## 2026-12-02 — v283 LIVE: Focus space
 
 - Kishore said "deploy". Focus space (Focus screen ▸ full-screen scene + sound mixer + Pomodoro + tasks): 8 scenes
