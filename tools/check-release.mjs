@@ -15,7 +15,7 @@
 //
 // Runs in CI and from tools/deploy.sh. Exits non-zero on any failure.
 
-import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
 
 const fail = [];
 const app = readFileSync("app.js", "utf8");
@@ -106,6 +106,31 @@ const orphans = [...precached].filter(
 if (orphans.length) {
   console.warn(`\n\u26a0 precached but referenced nowhere: ${orphans.join(", ")}`);
   console.warn("   Either something stopped using them, or this check cannot see how they are used.\n");
+}
+
+// 2e. Focus space media stay OUT of the precache, and every file the space asks for exists.
+//
+// site/focus/ is about 1.8 MB of scene photos and sound loops. In ASSETS they would be fetched
+// by every install and update, all or nothing (addAll is atomic), for a screen most people
+// never open. sw.js caches them on first use instead, so the runtime rule has to be there too.
+// app.js builds their paths from FS_SCENES / FS_SOUNDS, so a renamed or missing file would only
+// show up as a toast on a phone; check them here, with the size budget and the credits.
+if (assets.some((a) => a.includes("site/focus/"))) fail.push("sw.js precaches site/focus/ — Focus space media are cached on first use, not at install");
+if (!/pathname\.includes\('\/site\/focus\/'\)/.test(sw)) fail.push("sw.js has no runtime cache rule for site/focus/ — scenes would not work offline after the first visit");
+{
+  const block = (name) => app.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\n\\];`))?.[1] ?? "";
+  const scenes = [...block("FS_SCENES").matchAll(/id: '([\w-]+)'/g)].map((m) => m[1]).filter((id) => id !== "photo");
+  const files = [...block("FS_SOUNDS").matchAll(/id: '([\w-]+)'[^\n]*file: true/g)].map((m) => m[1]);
+  if (scenes.length < 8) fail.push(`could not read FS_SCENES from app.js (found ${scenes.length})`);
+  const credits = existsSync("site/focus/CREDITS.md") ? readFileSync("site/focus/CREDITS.md", "utf8") : "";
+  if (!credits) fail.push("site/focus/CREDITS.md is missing — every scene and sound needs its source and licence recorded");
+  const need = [...scenes.flatMap((id) => [[`${id}.webp`, 250], [`${id}-t.webp`, 40]]), ...files.map((id) => [`${id}.m4a`, 300])];
+  for (const [f, kb] of need) {
+    const p = `site/focus/${f}`;
+    if (!existsSync(p)) { fail.push(`Focus space needs ${p}, which is missing`); continue; }
+    if (statSync(p).size > kb * 1024) fail.push(`${p} is ${Math.round(statSync(p).size / 1024)} KB, over its ${kb} KB budget`);
+    if (credits && !f.endsWith("-t.webp") && !credits.includes(f)) fail.push(`site/focus/CREDITS.md does not list ${f}`);
+  }
 }
 
 // 2d. every guard in tools/ actually runs.
