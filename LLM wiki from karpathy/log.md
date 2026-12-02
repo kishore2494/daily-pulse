@@ -1,3 +1,12 @@
+## 2026-12-02 — v283 LIVE: Focus space
+
+- Kishore said "deploy". Focus space (Focus screen ▸ full-screen scene + sound mixer + Pomodoro + tasks): 8 scenes
+  (Unsplash/Pexels photos, licences confirmed, `site/focus/CREDITS.md`) with our own canvas layers, plus "Your photo";
+  rain/wind/waves/brown/pink made in Web Audio, café/birds/fire CC0 Freesound loops. `dp.focusspace` (cfg, backed up,
+  not synced). Media are cache-first at runtime (`MEDIA_CACHE`), never precached; `check-release` 2e guards it.
+  Tag `web-v283`; live check at 360 px opened a scene with no console errors. Open: Kishore listens to café/birds/fire;
+  Mountain hut photo shows a real hut (keep or swap).
+
 ## 2026-12-02 — website deploy: Google Analytics removed, privacy policy updated
 
 - Kishore chose to remove GA (privacy is the selling point). Tag gone from 140 pages + `tools/gen-seo-pages.mjs` +
