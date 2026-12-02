@@ -103,8 +103,6 @@ const CSS = `
   a{color:var(--accent2)}
 `;
 
-const GA = `<script async src="https://www.googletagmanager.com/gtag/js?id=${P.ga_id}"></script>
-<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${P.ga_id}');</script>`;
 
 /* There is no iOS app, so on an iPhone or iPad the web app is the button to lead with. Everyone
    else gets Google Play first, in the HTML itself: it used to be swapped in by script on Android
@@ -140,7 +138,6 @@ function head({ slug, title, desc, lds }) {
 <meta name="twitter:description" content="${esc(desc)}">
 <meta name="twitter:image" content="${OG}">
 ${lds.map((o) => `<script type="application/ld+json">${ld(o)}</script>`).join("\n")}
-${GA}
 <style>${CSS}</style>
 </head>`;
 }
