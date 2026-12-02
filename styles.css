@@ -4764,8 +4764,7 @@ html.locked #alarm { z-index: 400; }
    too; each style still speaks through its own display font (the Dot style's Doto timer).
    Only the small chips blur what is behind them; the big sheet is a plain dark fill, because a
    large backdrop-filter repaints every frame over the moving layer on a low-end phone. */
-.fs-entry { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; white-space: nowrap; }
-.fs-entry-sub { font: 500 12.5px/1 var(--font-ui); letter-spacing: 0; text-transform: none; color: var(--text-dim); }
+.fs-entry { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; white-space: nowrap; }   /* Simple timer's way back to the space */
 html.fs-on, html.fs-on body { overflow: hidden; }
 .fspace {
   position: fixed; inset: 0; z-index: 94; display: flex; flex-direction: column; overflow: hidden;
@@ -4888,7 +4887,41 @@ html.fs-on, html.fs-on body { overflow: hidden; }
   .fs-tiles { grid-template-columns: repeat(4, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .fspace, .fs-bg, .fs-prog i, .fs-chk { transition: none; }
+  .fspace, .fs-bg, .fs-prog i, .fs-chk, .fs-bar { transition: none; }
   .fspace.panel .fs-sheet { animation: none; }
   .fs-spin { animation-duration: 2.4s; }
+}
+
+/* ---------- Focus space, docked: the Focus tab's own page ----------
+   Under the bottom nav (z 30) and over the top bar (20): the nav stays usable, and the space keeps
+   its bar and its moving layer above it. --fs-nav is the nav's measured height (fsNavMeasure),
+   because every UI style puts the nav somewhere else (a full-width bar, a floating dock). */
+html.fs-dock, html.fs-dock body { overflow: hidden; }
+.fspace.docked { z-index: 25; }
+body.kbd-open .fspace.docked { --fs-nav: 0px; }   /* the nav slides away while typing */
+.fspace.docked .fs-cv { height: calc(100% - var(--fs-nav, 76px)); }   /* a canvas is a replaced element: top + bottom alone would not size it */
+.fs-bar { transition: padding-bottom .22s ease; }
+.fspace.docked .fs-bar { padding-bottom: calc(var(--fs-nav, 76px) + 10px); }
+.fspace.docked .fs-chip { display: none; }   /* the Scenes tab names it; the top bar holds the Space / Timebox switch */
+.fspace:not(.docked) .fs-views, .fspace:not(.docked) .fs-simple { display: none; }
+.fs-views { display: flex; flex: 0 1 auto; min-width: 0; padding: 3px; border: 1px solid rgba(255, 255, 255, .18); border-radius: 999px;
+  background: rgba(14, 16, 22, .4); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.fs-view { flex: 0 1 auto; min-width: 0; min-height: 38px; padding: 0 12px; border: 0; border-radius: 999px; background: none;
+  color: rgba(255, 255, 255, .82); font: 600 13px/1 var(--font-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.fs-view[aria-pressed="true"] { background: rgba(255, 255, 255, .92); color: #14161c; }
+@media (max-width: 419px) { .fs-ve { display: none; } }   /* a phone: the words fit beside ⛶ and the speaker, the emoji would not */
+.fspace.docked .fs-spin { position: absolute; top: calc(100% + 8px); right: calc(27px + env(safe-area-inset-right, 0px)); }
+.fs-simple { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; margin-top: 14px; padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, .16); border-radius: 999px; background: rgba(14, 16, 22, .32); color: rgba(255, 255, 255, .86);
+  font: 600 13px/1 var(--font-ui); white-space: nowrap; cursor: pointer; }
+.fs-simple:active, .fs-view:active { transform: scale(.96); }
+.fs-simple-b, .fspace.panel .fs-mid .fs-simple { display: none; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .fspace.docked .fs-meta, .fspace.docked .fs-mid .fs-simple { display: none; }
+  .fspace.docked .fs-simple-b { display: inline-flex; margin-top: 0; }
+  .fspace.docked .fs-time { font-size: clamp(44px, 16vh, 80px); }
+  .fspace.docked .fs-bar { padding-top: 4px; padding-bottom: calc(var(--fs-nav, 70px) + 6px); }
+  .fspace.docked.panel .fs-simple-b { display: none; }
+  .fspace.docked.panel .fs-bar { padding-right: calc(min(400px, 48%) + 20px); }
+  .fspace.docked.panel .fs-sheet { bottom: calc(var(--fs-nav, 70px) + 8px); }
 }

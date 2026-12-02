@@ -8867,7 +8867,7 @@ function pomoState() {
   if (p && p.cfg) return p;
   return { cfg: Object.assign({}, POMO_DEFAULTS), run: null, done: { d: todayStr(), n: 0 } };
 }
-let focusMode = 'pomo';   // 'pomo' | 'timebox'
+let focusMode = null;   // 'space' (Focus space, the default) | 'pomo' (Simple timer) | 'timebox'; null until read from dp.focusspace's `view`
 const POMO_NOTIF_ID = 750;
 
 function pomoDoneToday(p) { return (p.done && p.done.d === todayStr()) ? p.done.n : 0; }
@@ -9020,11 +9020,21 @@ function renderFocus() {
     try { pomoChime(); } catch (e) {}
     if (navigator.vibrate) navigator.vibrate([300, 120, 300]);
   }
-  const p = pomoState();
-  document.getElementById('screen-sub').textContent = focusMode === 'pomo' ? '🍅 Pomodoro' : '📦 Timebox — plan your day';
-  document.getElementById('s-focus').innerHTML = `
+  if (!FS_VIEWS.includes(focusMode)) focusMode = fsCfg().view;
+  const p = pomoState(), sf = document.getElementById('s-focus');
+  document.getElementById('screen-sub').textContent = focusMode === 'timebox' ? '📦 Timebox — plan your day' : focusMode === 'pomo' ? '⏱ Simple timer' : '🌌 Focus space';
+  /* Focus space IS the tab's page: docked under the bottom nav (see FOCUS SPACE below). A
+     re-render (a Pomodoro tap, a sync, a theme change) only repaints it; it is opened only while
+     the Focus tab is the one showing, never by a Pomodoro change made from another screen. */
+  if (focusMode === 'space') {
+    if (!_fs) sf.innerHTML = '';
+    if (sf.classList.contains('on')) { if (!_fs) fsOpen(); else { fsTimerPaint(_fs, true); fsAudioSync(_fs); } }
+    return;
+  }
+  if (_fs) fsClose();
+  sf.innerHTML = `
     <div class="focus-toggle">
-      <button class="ftog ${focusMode==='pomo'?'on':''}" data-focusmode="pomo">🍅 Pomodoro</button>
+      <button class="ftog ${focusMode==='timebox'?'':'on'}" data-focusmode="space">🌌 Focus space</button>
       <button class="ftog ${focusMode==='timebox'?'on':''}" data-focusmode="timebox">📦 Timebox</button>
     </div>
     ${focusMode === 'pomo' ? pomoHTML(p) : timeboxHTML()}`;
@@ -9059,7 +9069,7 @@ function pomoHTML(p) {
           : `<button class="btn btn-ghost" data-pomo="pause">⏸ Pause</button><button class="btn btn-ghost" data-pomo="skip">⏭ Skip</button><button class="btn btn-ghost" data-pomo="reset" aria-label="End this session">⏹ End</button>`}
       </div>
       <div class="pomo-done">🍅 <b>${pomoDoneToday(p)}</b> completed today</div>
-      <button type="button" class="btn btn-ghost fs-entry" data-fs-open>${icon('image', 18)}<span>Focus space</span><span class="fs-entry-sub">scenes &amp; sounds</span></button>
+      <button type="button" class="btn btn-ghost fs-entry" data-focusmode="space">${icon('image', 18)}<span>Back to Focus space</span></button>
     </div>
     <div class="card">
       <h2>Settings</h2>
@@ -9191,7 +9201,7 @@ document.addEventListener('click', (ev) => {
   const sf = document.getElementById('s-focus');
   if (!sf || !sf.classList.contains('on')) return;
   const fm = ev.target.closest('[data-focusmode]');
-  if (fm) { focusMode = fm.dataset.focusmode; renderFocus(); return; }
+  if (fm) { focusViewSet(fm.dataset.focusmode); return; }
   const pc = ev.target.closest('[data-pomo]');
   if (pc) { const a = pc.dataset.pomo;
     if (a === 'start-focus') pomoStart('focus');
@@ -9299,8 +9309,22 @@ setInterval(() => {
 }, 1000);
 
 /* ============================================================
-   FOCUS SPACE  (a full-screen scene with ambient sounds over the Pomodoro)
-   Opened from the Focus screen's Pomodoro card; ✕, Escape or Android Back closes it.
+   FOCUS SPACE  (a scene with ambient sounds over the Pomodoro: the Focus tab's own page)
+   The Focus tab has two views, 🌌 Focus space (the default) and 📦 Timebox, and a third one
+   behind a small button in the space: Simple timer, the classic Pomodoro card. The last one
+   picked is remembered (dp.focusspace.view).
+   - Docked: the space fills the screen down to the bottom nav, which stays usable; the
+     Space/Timebox switch sits in its top bar. ⛶ makes it full screen over the nav (the v283
+     overlay); ⛶ again, Escape or Android Back brings it back docked. Back in docked mode closes
+     an open panel, else it is the tab's Back. Leaving the tab, or picking Timebox / Simple timer,
+     closes the space: canvas stopped, sounds faded and suspended, wake lock let go.
+   - Sound never starts because the tab opened. It plays while a focus session runs (not
+     paused), or once you switch sound on here (a sound, the volume, the speaker button), and
+     never when muted. That choice lasts while the app is open, so coming back to the tab with
+     sound on (or a session running) brings it back.
+   - Wake lock: held while a session runs in the space, or in full screen. A docked space with
+     no session is just a tab you are looking at, so the screen may sleep as on any other tab.
+     An app-update reload also waits while a session runs, the sound plays or it is full screen.
    - The timer IS the Pomodoro above: its buttons call pomoStart / pomoPause / pomoResume /
      pomoAdvance(false, true) / pomoReset, and the space's 1-second tick only READS pomoState().
      There is no second timer, so a session logs exactly as it does from the Focus screen
@@ -9314,12 +9338,12 @@ setInterval(() => {
      prefers-reduced-motion.
    - Sounds: rain, wind, waves, brown and pink noise are made here (Web Audio); fireplace, café
      and birdsong are 36-second CC0 loops (site/focus/<id>.m4a), fetched when first switched on.
-     The AudioContext is made on the tap that opens the space and suspended when it closes.
+     The AudioContext is made the first time sound is wanted and suspended whenever it is not.
      Daylog does not pause the sounds when the app goes to the background; Android may.
    - Offline: sw.js does NOT precache site/focus/ (about 1.8 MB most installs never use). It
      caches each file the first time it is fetched, cache-first, in a cache a release keeps.
    - dp.focusspace = { scene, master, muted, mixes: { <scene>: { <sound>: { on, v } } }, photo,
-     photoLayer }: settings-like, saved through cfgSave, in BACKUP_KEYS, NOT synced: "Your photo"
+     photoLayer, view }: settings-like, saved through cfgSave, in BACKUP_KEYS, NOT synced: "Your photo"
      is on this phone only and the levels suit this phone's speaker or headphones.
    - "Your photo" is an ordinary photo record (IndexedDB, ctx 'focus', one at a time): it rides
      the backup's media section like every photo and never leaves the phone otherwise.
@@ -9348,7 +9372,8 @@ const FS_SOUNDS = [
 ];
 const FS_LAYERS = [['none', 'Still'], ['rain', 'Rain on glass'], ['snow', 'Snow'], ['dust', 'Dust in light'], ['fireflies', 'Fireflies'],
   ['stars', 'Drifting stars'], ['embers', 'Embers'], ['neon', 'City lights'], ['sparkle', 'Sparkles']];
-const FS_DEFAULT = { scene: 'library', master: 0.8, muted: false, photoLayer: 'rain' };
+const FS_DEFAULT = { scene: 'library', master: 0.8, muted: false, photoLayer: 'rain', view: 'space' };
+const FS_VIEWS = ['space', 'pomo', 'timebox'];   // the Focus tab's views: Focus space, Simple timer, Timebox
 /* Each sound's gain at full volume, so one slider position sounds about as loud for every sound:
    each chain was rendered for 24 s in an OfflineAudioContext (headless Chromium), K-weighted and
    measured (rain -17.2, wind -31.4, waves -27.4, fire -18.0, café -19.2, birds -20.2, brown -20.6,
@@ -9363,7 +9388,8 @@ function fsCfg() {
   const raw = objOf(safeParse(localStorage.getItem('dp.focusspace'), null));
   const out = { scene: fsScene(raw.scene) ? raw.scene : FS_DEFAULT.scene, master: fsClamp01(raw.master, FS_DEFAULT.master),
     muted: raw.muted === true, mixes: {}, photo: typeof raw.photo === 'string' && /^[\w-]{1,40}$/.test(raw.photo) ? raw.photo : '',
-    photoLayer: FS_LAYERS.some(l => l[0] === raw.photoLayer) ? raw.photoLayer : FS_DEFAULT.photoLayer };
+    photoLayer: FS_LAYERS.some(l => l[0] === raw.photoLayer) ? raw.photoLayer : FS_DEFAULT.photoLayer,
+    view: FS_VIEWS.includes(raw.view) ? raw.view : FS_DEFAULT.view };   // nothing stored (the tab used to open on the Pomodoro, unsaved): everyone starts on the space
   Object.keys(objOf(raw.mixes)).forEach(sid => {
     if (!fsScene(sid)) return;
     const m = objOf(raw.mixes[sid]), clean = {};
@@ -9373,6 +9399,13 @@ function fsCfg() {
   return out;
 }
 function fsSaveCfg(cfg) { return cfgSave('dp.focusspace', cfg); }   // not in CFG_SYNC: stays on this phone (see above)
+/* The Focus tab's view, remembered. An open space's cfg is the live copy, so it carries it too. */
+function focusViewSet(v) {
+  if (!FS_VIEWS.includes(v)) return;
+  focusMode = v;
+  const c = _fs ? _fs.cfg : fsCfg(); c.view = v; fsSaveCfg(c);
+  renderFocus();
+}
 /* A scene's mix, every sound present: the one saved for it, else the scene's own. */
 function fsMix(cfg, sid) {
   const sc = fsScene(sid) || FS_SCENES[0], saved = cfg.mixes[sc.id], out = {};
@@ -9399,6 +9432,9 @@ const FS_IC = {
   stop: '<rect x="6" y="6" width="12" height="12" rx="2.5"/>',
   sliders: '<path d="M4 21v-6M4 11V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1.5 15h5M9.5 8h5M17.5 16h5"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
+  full: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+  unfull: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
+  timer: '<circle cx="12" cy="14" r="7.5"/><path d="M10 2.5h4M12 14l3-3"/>',
 };
 function fsIc(n, s) {
   s = s || 20; const p = FS_IC[n];
@@ -9408,7 +9444,26 @@ function fsIc(n, s) {
 
 /* ---------- sound ---------- */
 let _fsAu = null;   // { ctx, master, voices: { id: { out, srcs, stopT } }, bufs, loading, gen }
-function fsAudioUp() {   // called from a tap only: browsers start an AudioContext for a gesture
+let _fsArmed = false;   // sound was switched on in the space since the app opened (see the header)
+function fsAudioOk() { return !!(window.AudioContext || window.webkitAudioContext); }
+function fsRunning() { const r = pomoState().run; return !!(r && !r.paused); }
+function fsWants(F) { return !F.cfg.muted && (_fsArmed || fsRunning()); }
+/* Bring the sound in line with fsWants: up (fading in) or down (faded, then suspended). Called
+   on every tap that can change it and from the space's 1-second tick (a session started or
+   paused from a notification). A context made outside a tap may start suspended; the next tap
+   in the space resumes it. */
+function fsAudioSync(F) {
+  if (!F || _fs !== F) return;
+  const want = fsWants(F);
+  if (want !== F.audible) {
+    F.audible = want;
+    if (want) { if (fsAudioUp()) { _fsAu.gen++; fsMixApply(); } }   // gen++ cancels a fade-out still running
+    else fsAudioDown();
+    fsMutePaint(F);
+  }
+  fsHoldSync(F);
+}
+function fsAudioUp() {   // browsers start an AudioContext for a gesture; fsAudioSync runs on taps
   if (_fsAu) { fsResume(); return _fsAu; }
   const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
   let ctx; try { ctx = new AC(); } catch (e) { return null; }
@@ -9537,16 +9592,17 @@ function fsSoundFailed(id) {
 }
 function fsMasterApply() {
   const A = _fsAu, F = _fs; if (!A || !F) return;
-  A.master.gain.setTargetAtTime(F.cfg.muted ? 0 : fsCurve(F.cfg.master), A.ctx.currentTime, 0.15);
+  A.master.gain.setTargetAtTime(F.cfg.muted || !F.audible ? 0 : fsCurve(F.cfg.master), A.ctx.currentTime, 0.15);
 }
-function fsMixApply() { const F = _fs; if (!F) return; FS_SOUNDS.forEach(s => fsVoice(s.id, F.mix[s.id])); fsMasterApply(); }
-/* Closing: fade out, stop every source, free the decoded loops (~7 MB each) and suspend. */
+function fsMixApply() { const F = _fs; if (!F || !F.audible) return; FS_SOUNDS.forEach(s => fsVoice(s.id, F.mix[s.id])); fsMasterApply(); }
+/* Quiet (closing, leaving the tab, a pause, mute): fade out, stop every source, free the
+   decoded loops (~7 MB each) and suspend. */
 function fsAudioDown() {
   const A = _fsAu; if (!A) return;
   const gen = ++A.gen;
   try { A.master.gain.setTargetAtTime(0, A.ctx.currentTime, 0.08); } catch (e) {}
   setTimeout(() => {
-    if (A.gen !== gen || _fs) return;   // opened again in the meantime
+    if (A.gen !== gen || (_fs && _fs.audible)) return;   // wanted again in the meantime
     Object.keys(A.voices).forEach(fsVoiceDrop);
     A.bufs = {};
     try { const p = A.ctx.suspend(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
@@ -9721,11 +9777,18 @@ function fsFxStart(F) {
 }
 function fsFxSize(F) {
   const fx = F.fx; if (!fx || !fx.x) return;
-  const W = window.innerWidth || 360, H = window.innerHeight || 640, dpr = Math.min(1.5, window.devicePixelRatio || 1);   // 1.5x is sharp enough for soft dots, and half the pixels of 3x
+  // docked, the canvas stops at the bottom nav: no particles under its frosted glass, which would re-blur every frame
+  const W = fx.cv.clientWidth || window.innerWidth || 360, H = fx.cv.clientHeight || window.innerHeight || 640, dpr = Math.min(1.5, window.devicePixelRatio || 1);   // 1.5x is sharp enough for soft dots, and half the pixels of 3x
   fx.cv.width = Math.round(W * dpr); fx.cv.height = Math.round(H * dpr); fx.x.setTransform(dpr, 0, 0, dpr, 0, 0);
   fx.W = W; fx.H = H; fx.k = Math.min(2.2, Math.max(0.6, W * H / (360 * 800)));
-  fx.horizon = fsHorizon(fsScene(F.scene), W, H);
+  fsFxHorizon(F);
   fsFxInit(F);
+}
+/* The photo covers the whole space; the canvas may be shorter (docked), from the same top. */
+function fsFxHorizon(F) {
+  const fx = F.fx; if (!fx) return;
+  const Hp = F.el.clientHeight || fx.H, h = fsHorizon(fsScene(F.scene), fx.W, Hp);
+  fx.horizon = h == null ? null : Math.min(0.95, h * Hp / fx.H);
 }
 function fsFxInit(F) {
   const fx = F.fx; if (!fx || !fx.x) return;
@@ -9762,19 +9825,24 @@ function fsCurScreen() { return (document.querySelector('.screen.on') || {}).id 
 function fsHTML() {
   return `<div class="fs-bg"></div><div class="fs-bg"></div><canvas class="fs-cv" aria-hidden="true"></canvas><div class="fs-shade"></div>
     <div class="fs-top">
+      <div class="fs-views" role="group" aria-label="Focus or Timebox">
+        <button type="button" class="fs-view" data-focusmode="space" aria-pressed="true"><span class="fs-ve" aria-hidden="true">🌌 </span>Focus space</button><button type="button" class="fs-view" data-focusmode="timebox" aria-pressed="false"><span class="fs-ve" aria-hidden="true">📦 </span>Timebox</button>
+      </div>
       <button type="button" class="fs-chip" data-fs-panel="scenes" aria-label="Change the scene"><span class="fs-scene-n"></span>${fsIc('down', 14)}</button>
       <span class="fs-spin" aria-hidden="true"></span><span class="fs-gap"></span>
       <button type="button" class="fs-ib" data-fs-mute aria-pressed="false" aria-label="Mute sounds"></button>
-      <button type="button" class="fs-ib" data-fs-close aria-label="Close the focus space">${icon('x', 20)}</button>
+      <button type="button" class="fs-ib" data-fs-full aria-pressed="false" aria-label="Full screen"></button>
     </div>
     <div class="fs-mid" role="timer" aria-live="off">
       <div class="fs-phase"></div><div class="fs-time"></div><div class="fs-prog"><i></i></div>
       <div class="fs-ctl"></div><div class="fs-meta"></div>
+      <button type="button" class="fs-simple" data-focusmode="pomo">${fsIc('timer', 15)}<span>Simple timer</span></button>
     </div>
     <div class="fs-bar">
       <button type="button" class="fs-tab" data-fs-panel="tasks" aria-expanded="false">${fsIc('tasks', 18)}<span>Tasks</span><b class="fs-tn"></b></button>
       <button type="button" class="fs-tab" data-fs-panel="sounds" aria-expanded="false">${fsIc('sliders', 18)}<span>Sounds</span></button>
       <button type="button" class="fs-tab" data-fs-panel="scenes" aria-expanded="false">${fsIc('image', 18)}<span>Scenes</span></button>
+      <button type="button" class="fs-simple fs-simple-b" data-focusmode="pomo">${fsIc('timer', 15)}<span>Simple timer</span></button>
     </div>
     <div class="fs-sheet"><div class="fs-sh-head"><b class="fs-sh-t"></b><button type="button" class="fs-ib sm" data-fs-panel="" aria-label="Close this panel">${fsIc('down', 18)}</button></div><div class="fs-sh-body"></div></div>`;
 }
@@ -9812,6 +9880,7 @@ function fsCtl(F, b) {
     pomoReset();
   }
   fsTimerPaint(F, true);
+  fsAudioSync(F);   // Start / Resume bring the sound in (this tap lets the browser play it); Pause / End let it go
 }
 function fsTasksToday() {
   const d = todayStr(), ts = DB.tasks().filter(t => (t.created || d) <= d && (!t.done || (t.doneDate && t.doneDate >= d)));
@@ -9845,13 +9914,13 @@ function fsTaskAdd(F, form) {
 }
 function fsSoundsHTML(F) {
   const c = F.cfg, sc = fsScene(F.scene);
-  return `<div class="fs-row fs-mrow"><button type="button" class="fs-ib" data-fs-mute aria-pressed="${c.muted}" aria-label="Mute sounds">${fsIc(c.muted ? 'mute' : 'vol')}</button>
+  return `<div class="fs-row fs-mrow"><button type="button" class="fs-ib" data-fs-mute aria-pressed="${!F.audible}" aria-label="Mute sounds">${fsIc(F.audible ? 'vol' : 'mute')}</button>
       <input type="range" min="0" max="100" step="1" value="${Math.round(c.master * 100)}" data-fs-master aria-label="Volume, all sounds"></div>
     ${FS_SOUNDS.map(s => { const m = F.mix[s.id]; return `<div class="fs-row fs-snd${m.on ? ' on' : ''}" data-fs-row="${s.id}">
       <button type="button" class="fs-sbtn" data-fs-snd="${s.id}" aria-pressed="${m.on}">${fsIc(s.id, 18)}<span>${s.name}</span></button>
       <input type="range" min="0" max="100" step="1" value="${Math.round(m.v * 100)}" data-fs-vol="${s.id}" aria-label="${s.name} volume"></div>`; }).join('')}
     <div class="fs-sfoot">${c.mixes[F.scene] ? `<button type="button" class="fs-link" data-fs-mixreset>Back to ${escapeHtml(sc.name)}’s own mix</button>` : `<span>${escapeHtml(sc.name)}’s own mix</span>`}
-      ${_fsAu ? '' : '<span>Sounds cannot play in this browser.</span>'}</div>`;
+      <span class="fs-shint">${fsHint(F)}</span></div>`;
 }
 function fsScenesHTML(F) {
   const ph = fsPhotoRec(F.cfg);
@@ -9876,8 +9945,19 @@ function fsPanel(F, name) {
   F.el.querySelectorAll('.fs-bar [data-fs-panel]').forEach(b => b.setAttribute('aria-expanded', String(b.dataset.fsPanel === F.panel)));
   fsPanelPaint(F);
 }
+/* The speaker shows what you hear: crossed out while muted, and also while nothing calls for
+   sound yet (no session, not switched on). Tapping it then means "play". */
 function fsMutePaint(F) {
-  F.el.querySelectorAll('[data-fs-mute]').forEach(b => { b.setAttribute('aria-pressed', String(F.cfg.muted)); b.innerHTML = fsIc(F.cfg.muted ? 'mute' : 'vol'); });
+  const off = !F.audible;
+  F.el.querySelectorAll('[data-fs-mute]').forEach(b => { b.setAttribute('aria-pressed', String(off)); b.innerHTML = fsIc(off ? 'mute' : 'vol'); });
+  const h = F.el.querySelector('.fs-shint'); if (h) h.textContent = fsHint(F);
+}
+function fsHint(F) {
+  return !fsAudioOk() ? 'Sounds cannot play in this browser.' : F.audible ? '' : F.cfg.muted ? 'Muted.' : 'Sounds play during a focus session, or tap the speaker to hear them now.';
+}
+function fsFullPaint(F) {
+  const b = F.el.querySelector('[data-fs-full]'); if (!b) return;
+  b.innerHTML = fsIc(F.full ? 'unfull' : 'full'); b.setAttribute('aria-pressed', String(F.full));   // one label, pressed or not
 }
 function fsSave(F) { return fsSaveCfg(F.cfg); }
 function fsMixSave(F) { F.cfg.mixes[F.scene] = JSON.parse(JSON.stringify(F.mix)); fsSave(F); }
@@ -9894,7 +9974,7 @@ function fsSetScene(F, id) {
 function fsShowScene(F) {
   const sc = fsScene(F.scene), ph = sc.id === 'photo' ? fsPhotoRec(F.cfg) : null;
   const url = sc.id === 'photo' ? (ph ? mediaUrl(ph, 'f') : '') : FS_DIR + sc.id + '.webp';
-  const tok = ++F.loadTok; F.el.classList.add('loading');
+  const tok = ++F.loadTok, t0 = performance.now(); F.el.classList.add('loading');
   const done = okk => {
     if (_fs !== F || F.loadTok !== tok) return;
     F.el.classList.remove('loading');
@@ -9902,8 +9982,11 @@ function fsShowScene(F) {
     const bgs = F.el.querySelectorAll('.fs-bg'); F.bgi ^= 1;
     const next = bgs[F.bgi], prev = bgs[F.bgi ^ 1];
     next.style.backgroundImage = okk ? `url("${url}")` : 'none'; next.style.backgroundPosition = sc.pos || '50% 50%';
+    // coming back to the tab, a cached scene is simply there: no fade from dark on every tab switch
+    if (F.quick && performance.now() - t0 < 250) { next.style.transition = 'none'; requestAnimationFrame(() => requestAnimationFrame(() => { next.style.transition = ''; })); }
+    F.quick = false;
     next.classList.add('on'); prev.classList.remove('on');
-    if (F.fx) F.fx.horizon = fsHorizon(sc, F.fx.W, F.fx.H);
+    fsFxHorizon(F);
     fsFxLayer(F, sc.id === 'photo' ? F.cfg.photoLayer : sc.layer);
   };
   if (!url) { done(false); return; }
@@ -9941,88 +10024,132 @@ async function fsPhotoRemove(F) {
   F.cfg.photo = '';
   if (F.scene === 'photo') fsSetScene(F, FS_DEFAULT.scene); else { fsSave(F); fsPanelPaint(F); }
 }
+/* Wake lock and the app-update hold, from what the space is doing (see the header): the screen
+   stays on in full screen or while a session runs here; an update reload also waits for sound. */
+function fsWakeWanted(F) { return _fs === F && (F.full || fsRunning()); }
+function fsHoldSync(F) {
+  if (!F || _fs !== F) return;
+  const wake = fsWakeWanted(F), busy = wake || !!F.audible;
+  if (wake) fsWake();
+  else if (F.wake) { const l = F.wake; F.wake = null; try { l.release(); } catch (e) {} }
+  if (busy !== !!F.busy) { F.busy = busy; if (busy) _mediaBusy++; else { _mediaBusy--; mediaIdleCheck(); } }
+}
 async function fsWake() {
-  const F = _fs; if (!F || F.wake || document.hidden) return;
+  const F = _fs; if (!F || F.wake || F.waking || document.hidden || !fsWakeWanted(F)) return;
   try {
     if (!navigator.wakeLock || !navigator.wakeLock.request) return;
+    F.waking = true;
     const l = await navigator.wakeLock.request('screen');
-    if (_fs !== F) { l.release(); return; }
+    if (!fsWakeWanted(F)) { l.release(); return; }   // closed, or the session ended, while it was asked for
     F.wake = l; if (l.addEventListener) l.addEventListener('release', () => { if (F.wake === l) F.wake = null; });
-  } catch (e) {}
+  } catch (e) {} finally { F.waking = false; }
 }
+/* The bottom nav's height (its top edge up from the bottom of the screen): the docked space keeps
+   its own bar above it. Measured, because each UI style places the nav differently. */
+let _fsNavRO = null;
+function fsNavMeasure() {
+  const n = document.getElementById('nav'); if (!n || document.body.classList.contains('kbd-open')) return;
+  const r = n.getBoundingClientRect(), h = r.height ? Math.max(0, Math.round((window.innerHeight || 0) - r.top)) : 0;
+  if (h > 0 && h < 200) document.documentElement.style.setProperty('--fs-nav', h + 'px');
+}
+/* Opens the space docked: the Focus tab's page (renderFocus calls it when the tab shows). */
 function fsOpen() {
   if (_fs) return;
   const cfg = fsCfg(), el = document.createElement('div');
-  el.className = 'fspace'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Focus space');
-  const F = _fs = { el, cfg, scene: cfg.scene, mix: null, panel: '', sig: '', bgi: 1, loadTok: 0, tick: 0, wake: null, fx: null, from: fsCurScreen(), reduced: liftReduced() };
+  el.className = 'fspace docked on'; el.setAttribute('role', 'region'); el.setAttribute('aria-label', 'Focus space');
+  const F = _fs = { el, cfg, scene: cfg.scene, mix: null, panel: '', sig: '', bgi: 1, loadTok: 0, tick: 0, wake: null, waking: false, fx: null,
+    from: fsCurScreen(), reduced: liftReduced(), full: false, audible: false, busy: false, quick: true };
   // the photo was removed (Delete everything, or a backup from another phone without it)
   if (F.scene === 'photo' && _mediaReady && !fsPhotoRec(cfg)) F.scene = FS_DEFAULT.scene;
   F.mix = fsMix(cfg, F.scene);
   el.innerHTML = fsHTML();
-  document.body.appendChild(el);
-  document.documentElement.classList.add('fs-on');
-  _mediaBusy++;   // an app-update reload waits until the space closes (mediaIdleCheck)
-  if (fsAudioUp()) _fsAu.gen++;   // cancels a close still fading out
-  fsMixApply();
+  fsNavMeasure();
+  if (!_fsNavRO && window.ResizeObserver) try { _fsNavRO = new ResizeObserver(() => { if (_fs) fsNavMeasure(); }); _fsNavRO.observe(document.getElementById('nav')); } catch (e) {}
+  document.body.insertBefore(el, document.getElementById('nav'));   // before the nav: it reads, and tabs, in screen order
+  document.documentElement.classList.add('fs-dock');
   fsFxStart(F);
   el.querySelector('.fs-scene-n').textContent = fsScene(F.scene).name;
-  fsMutePaint(F); fsTasksCount(F); fsTimerPaint(F, true);
+  fsFullPaint(F); fsTasksCount(F); fsTimerPaint(F, true);
+  fsAudioSync(F);   // silent unless a session runs or sound was switched on (fsWants); also the wake lock
+  fsMutePaint(F);
   F.tick = setInterval(() => {
     if (_fs !== F) return;
     if (fsCurScreen() !== F.from) { fsClose(); return; }   // something moved the app on underneath (a widget or notification tap)
-    fsTimerPaint(F);
+    fsTimerPaint(F); fsAudioSync(F);   // a session started, paused or ended from elsewhere
   }, 1000);
-  fsWake();
-  requestAnimationFrame(() => el.classList.add('on'));
   if (F.scene === 'photo' && !_mediaReady) {   // photos are still being read at start-up
     (async () => { for (let i = 0; i < 30 && !_mediaReady; i++) await new Promise(r => setTimeout(r, 100));
       if (_fs !== F) return;
       if (!fsPhotoRec(cfg)) { F.scene = FS_DEFAULT.scene; F.mix = fsMix(cfg, F.scene); fsMixApply(); el.querySelector('.fs-scene-n').textContent = fsScene(F.scene).name; }
       fsShowScene(F); })();
   } else fsShowScene(F);
-  const go = el.querySelector('[data-fsp]'); if (go) try { go.focus({ preventScroll: true }); } catch (e) {}
 }
+/* Full screen over the nav (the v283 overlay), or back to docked. */
+function fsFull(F, on) {
+  if (!F || _fs !== F || F.full === !!on) return;
+  F.full = !!on;
+  const el = F.el;
+  el.classList.toggle('docked', !F.full);
+  el.setAttribute('role', F.full ? 'dialog' : 'region');
+  if (F.full) el.setAttribute('aria-modal', 'true'); else el.removeAttribute('aria-modal');
+  document.documentElement.classList.toggle('fs-on', F.full);
+  if (!F.full) fsNavMeasure();
+  fsFullPaint(F);
+  fsHoldSync(F);
+  if (F.fx) { fsFxSize(F); fsFxRun(F); }   // docked, the canvas stops at the nav
+  const b = el.querySelector(F.full ? '[data-fsp]' : '[data-fs-full]'); if (b) try { b.focus({ preventScroll: true }); } catch (e) {}
+}
+/* Puts the space away: leaving the Focus tab, or picking Timebox / Simple timer. */
 function fsClose() {
   const F = _fs; if (!F) return;
   _fs = null;
   clearInterval(F.tick);
-  if (F.fx) { cancelAnimationFrame(F.fx.raf); F.fx.raf = 0; F.fx.ps = []; F.fx.spr = {}; }
+  if (F.fx) { cancelAnimationFrame(F.fx.raf); F.fx.raf = 0; F.fx.ps = []; F.fx.spr = {}; try { F.fx.cv.width = F.fx.cv.height = 0; } catch (e) {} }   // the canvas's pixels go now, not when it is collected
   if (F.wake) { try { F.wake.release(); } catch (e) {} F.wake = null; }
-  fsAudioDown();
-  _mediaBusy--; mediaIdleCheck();
-  document.documentElement.classList.remove('fs-on');
-  F.el.classList.remove('on');
-  setTimeout(() => F.el.remove(), 320);
-  const b = document.querySelector('[data-fs-open]'); if (b) try { b.focus({ preventScroll: true }); } catch (e) {}
+  F.audible = false; fsAudioDown();
+  if (F.busy) { F.busy = false; _mediaBusy--; mediaIdleCheck(); }
+  document.documentElement.classList.remove('fs-on', 'fs-dock');
+  F.el.remove();   // at once: the next tab (or view) is already drawn underneath
 }
-/* Android Back / browser Back: an open panel first, then the space. */
-function fsBack() { if (!_fs) return false; if (_fs.panel) fsPanel(_fs, ''); else fsClose(); return true; }
+/* Android Back / browser Back / Escape. Full screen: an open panel first, then back to docked.
+   Docked (`dock`, asked later in handleBack, after the app's own sheets and dialogs that sit
+   above it): an open panel; otherwise false, and Back is the tab's, like any other tab's. */
+function fsBack(dock) {
+  const F = _fs; if (!F || (dock ? F.full : !F.full)) return false;
+  if (F.panel) { fsPanel(F, ''); return true; }
+  if (F.full) { fsFull(F, false); return true; }
+  return false;
+}
 
 document.addEventListener('click', (ev) => {
   const t = ev.target; if (!t || !t.closest) return;
-  if (!_fs) { if (t.closest('[data-fs-open]')) fsOpen(); return; }
-  const F = _fs; if (!F.el.contains(t)) return;
+  const F = _fs; if (!F || !F.el.contains(t)) return;
+  if (F.audible) fsResume();   // a context made outside a tap (the tick) waits for one
   let b;
-  if (t.closest('[data-fs-close]')) { fsClose(); return; }
+  if (t.closest('[data-fs-full]')) { fsFull(F, !F.full); return; }
   if ((b = t.closest('[data-fsp]'))) { fsCtl(F, b); return; }
   if ((b = t.closest('[data-fs-panel]'))) { const n = b.dataset.fsPanel; fsPanel(F, n === F.panel ? '' : n); return; }
   if ((b = t.closest('[data-fs-task]'))) { fsTaskToggle(F, b.dataset.fsTask); return; }
   if ((b = t.closest('[data-fs-snd]'))) {
     const id = b.dataset.fsSnd, m = F.mix[id]; if (!m) return;
     m.on = !m.on; if (m.on && m.v < 0.05) m.v = 0.5;
-    if (m.on && F.cfg.muted) { F.cfg.muted = false; fsMutePaint(F); }   // switching a sound on means: let me hear it
-    fsAudioUp(); fsVoice(id, m); fsMasterApply(); fsMixSave(F);
+    if (m.on) { _fsArmed = true; F.cfg.muted = false; }   // switching a sound on means: let me hear it
+    fsMixSave(F); fsAudioSync(F);
+    if (F.audible) { fsVoice(id, m); fsMasterApply(); }
     const row = b.closest('.fs-snd'); if (row) row.classList.toggle('on', m.on); b.setAttribute('aria-pressed', String(m.on));
     const r = F.el.querySelector(`[data-fs-vol="${id}"]`); if (r) r.value = String(Math.round(m.v * 100));
     const ft = F.el.querySelector('.fs-sfoot'); if (ft && F.panel === 'sounds') fsPanelPaint(F);
     return;
   }
-  if (t.closest('[data-fs-mute]')) { F.cfg.muted = !F.cfg.muted; fsAudioUp(); fsMasterApply(); fsSave(F); fsMutePaint(F); return; }
-  if (t.closest('[data-fs-mixreset]')) { delete F.cfg.mixes[F.scene]; F.mix = fsMix(F.cfg, F.scene); fsSave(F); fsAudioUp(); fsMixApply(); fsPanelPaint(F); return; }
+  if (t.closest('[data-fs-mute]')) {   // the speaker: off if you hear something, else on (and unmuted)
+    if (F.audible) { F.cfg.muted = true; _fsArmed = false; } else { F.cfg.muted = false; _fsArmed = true; }
+    fsSave(F); fsAudioSync(F); fsMasterApply(); fsMutePaint(F); return;
+  }
+  if (t.closest('[data-fs-mixreset]')) { delete F.cfg.mixes[F.scene]; F.mix = fsMix(F.cfg, F.scene); fsSave(F); fsMixApply(); fsPanelPaint(F); return; }
   if ((b = t.closest('[data-fs-scene]'))) {
     const id = b.dataset.fsScene;
     if (id === 'photo' && !fsPhotoRec(F.cfg)) { fsPhotoPick(); return; }
-    if (id !== F.scene) { fsAudioUp(); fsSetScene(F, id); }
+    if (id !== F.scene) fsSetScene(F, id);   // its own sounds, if sound is on
     return;
   }
   if ((b = t.closest('[data-fs-layer]'))) { F.cfg.photoLayer = b.dataset.fsLayer; fsSave(F); if (F.scene === 'photo') fsFxLayer(F, F.cfg.photoLayer); fsPanelPaint(F); return; }
@@ -10037,16 +10164,16 @@ document.addEventListener('input', (ev) => {
   if (vol) {   // live while dragging; saved on release (change)
     const id = vol.dataset.fsVol, m = F.mix[id]; if (!m) return;
     m.v = (+vol.value || 0) / 100; m.on = m.v > 0;
-    if (m.on && F.cfg.muted) { F.cfg.muted = false; fsMutePaint(F); fsMasterApply(); }
-    fsAudioUp(); fsVoice(id, m);
+    if (m.on) { _fsArmed = true; F.cfg.muted = false; }
+    fsAudioSync(F); if (F.audible) fsVoice(id, m);
     const row = vol.closest('.fs-snd'); if (row) row.classList.toggle('on', m.on);
     const sb = F.el.querySelector(`[data-fs-snd="${id}"]`); if (sb) sb.setAttribute('aria-pressed', String(m.on));
     return;
   }
   if (t.closest('[data-fs-master]')) {
     F.cfg.master = (+t.value || 0) / 100;
-    if (F.cfg.master > 0 && F.cfg.muted) { F.cfg.muted = false; fsMutePaint(F); }
-    fsAudioUp(); fsMasterApply();
+    if (F.cfg.master > 0) { _fsArmed = true; F.cfg.muted = false; }
+    fsAudioSync(F); fsMasterApply();
   }
 });
 document.addEventListener('change', (ev) => {
@@ -10058,15 +10185,16 @@ document.addEventListener('submit', (ev) => {
   const f = ev.target && ev.target.closest && ev.target.closest('[data-fs-tadd]'); if (!f || !_fs) return;
   ev.preventDefault(); fsTaskAdd(_fs, f);
 });
-document.addEventListener('keydown', (ev) => { if (_fs && ev.key === 'Escape' && !ev.isComposing && !lockIsOpen()) { ev.preventDefault(); fsBack(); } });
+document.addEventListener('keydown', (ev) => { if (_fs && ev.key === 'Escape' && !ev.isComposing && !lockIsOpen() && (fsBack() || fsBack(true))) ev.preventDefault(); });
 document.addEventListener('visibilitychange', () => {
   const F = _fs; if (!F) return;
   if (document.hidden) { if (F.fx) { cancelAnimationFrame(F.fx.raf); F.fx.raf = 0; } return; }   // the wake lock is let go by the browser
-  fsWake(); fsFxRun(F); fsTimerPaint(F); fsResume();   // the sounds were left alone; if Android paused them, they come back
+  fsFxRun(F); fsTimerPaint(F); fsAudioSync(F);   // wake lock again if still wanted
+  if (F.audible) fsResume();   // the sounds were left alone; if Android paused them, they come back
 });
 window.addEventListener('resize', () => {
   if (!_fs) return;
-  clearTimeout(_fsRz); _fsRz = setTimeout(() => { const F = _fs; if (F) { fsFxSize(F); fsFxRun(F); } }, 150);
+  clearTimeout(_fsRz); _fsRz = setTimeout(() => { const F = _fs; if (F) { fsNavMeasure(); fsFxSize(F); fsFxRun(F); } }, 150);
 });
 
 /* ============================================================
@@ -22765,7 +22893,7 @@ function handleBack() {
   for (const id of ['tip-ask', 'rate-ask']) {   // the tip and review sheets
     const x = document.getElementById(id); if (x && x.classList.contains('on')) { x.classList.remove('on'); return; }
   }
-  if (fsBack()) return;   // the Focus space: an open panel first, then the space
+  if (fsBack()) return;   // the Focus space in full screen: an open panel first, then back to docked
   const tr = document.getElementById('tour'); if (tr) { endTour(); return; }
   const wn = document.getElementById('wn-pop'); if (wn) { localStorage.setItem('dp.whatsnew', WHATS_NEW.v); wn.remove(); return; }
   const drawer = document.getElementById('drawer');
@@ -22778,7 +22906,8 @@ function handleBack() {
   const ms = document.getElementById('milestone'); if (ms && ms.classList.contains('on')) { ms.classList.remove('on'); return; }
   if (document.body.classList.contains('reporting')) { document.body.classList.remove('reporting'); return; }
   const onboard = document.getElementById('onboard'); if (onboard && onboard.classList.contains('on')) return;
-  const cur = ((document.querySelector('.screen.on') || {}).id || 's-today').replace('s-', '');
+  if (fsBack(true)) return;   // the docked Focus space: an open panel closes; else Back is the tab's
+  const cur =((document.querySelector('.screen.on') || {}).id || 's-today').replace('s-', '');
   // 2) step back within a screen's sub-view first (mirror the on-screen "← back" buttons)
   if (cur === 'write' && curDoc) { docDiscardIfEmpty(curDoc); curDoc = null; renderWrite(); return; }
   if (cur === 'memories' && _memImport && !_memImport.running) { _memImport = null; renderMemories(); return; }
@@ -23024,6 +23153,7 @@ function show(name) {
   if (leaving) { const was = (document.querySelector('.screen.on') || {}).id;
     try { if (was === 's-memories' && curMem) docDiscardIfEmpty(curMem); if (was === 's-write' && curDoc) docDiscardIfEmpty(curDoc); } catch (e) {} }
   if (leaving) { voiceSaveIfRecording(); voiceHalt(); recPlayHalt(); }   // a long recording itself keeps going
+  if (name !== 'focus') try { fsClose(); } catch (e) {}   // the Focus space is the Focus tab's page: away go its canvas, sounds and wake lock
   mediaViewClose();
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('on'));
   const sec = document.getElementById('s-' + name);
