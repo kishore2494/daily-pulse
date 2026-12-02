@@ -7451,37 +7451,74 @@
       ok('Your photo is a photo record a backup accepts (ctx "focus")',
         mediaItemValid({ id: 'fsP1', kind: 'photo', day: T, ctx: 'focus', data: 'x', mime: 'image/webp' }) && !mediaItemValid({ id: 'fsP1', kind: 'photo', day: T, ctx: 'focus2', data: 'x' }));
 
-      // -- open / close leaves the Pomodoro exactly as it was --
+      // -- the Focus tab: Focus space by default, docked under the nav; a session is untouched --
       const cfgP = Object.assign({}, POMO_DEFAULTS, { act: '' });
       localStorage.setItem('dp.pomo', JSON.stringify({ cfg: cfgP, run: { phase: 'focus', endsAt: Date.now() + 10 * 60000 - 400, round: 2, mins: 25 }, done: { d: T, n: 1 } }));
       localStorage.setItem('dp.pomohist', JSON.stringify({ [T]: 1 }));
       const held = () => ['dp.pomo', 'dp.pomohist', 'dp.pomomin', 'dp.timelog'].map(k => localStorage.getItem(k));
       const before = held();
-      focusMode = 'pomo'; show('focus');
-      const btn = document.querySelector('#s-focus [data-fs-open]');
-      ok('Focus screen: a Focus space button on the Pomodoro card', !!btn && !!btn.closest('.pomo-card'));
-      tap(btn);
-      ok('…opens the space over everything, as a dialog', fsIsOpen() && _fs.el.isConnected && _fs.el.getAttribute('role') === 'dialog' && document.documentElement.classList.contains('fs-on'));
+      const v283 = JSON.parse(localStorage.getItem('dp.focusspace')); delete v283.view;
+      localStorage.setItem('dp.focusspace', JSON.stringify(v283));   // a store from before the views: nothing says which
+      focusMode = null; show('today'); show('focus');
+      const sfx = () => document.getElementById('s-focus'), hcl = c => document.documentElement.classList.contains(c);
+      ok('the Focus tab opens on Focus space for everyone, an existing store included', focusMode === 'space' && fsCfg().view === 'space' && fsIsOpen() && _fs.el.classList.contains('docked') && !_fs.full, focusMode);
+      ok('…docked: a region placed before the bottom nav, which stays usable (no dialog, no full screen)',
+        _fs.el.getAttribute('role') === 'region' && !_fs.el.hasAttribute('aria-modal') && hcl('fs-dock') && !hcl('fs-on') && _fs.el.nextElementSibling === document.getElementById('nav'));
+      ok('…its top bar holds the Focus space / Timebox switch, the speaker and full screen', q('.fs-top [data-focusmode="space"]').getAttribute('aria-pressed') === 'true' && !!q('.fs-top [data-focusmode="timebox"]') && !!q('.fs-top [data-fs-mute]') && q('.fs-top [data-fs-full]').getAttribute('aria-pressed') === 'false');
+      ok('…with a small Simple timer button, and no Pomodoro card on the screen under it', !!q('.fs-mid [data-focusmode="pomo"]') && /Simple timer/.test(q('.fs-mid [data-focusmode="pomo"]').textContent) && !sfx().querySelector('.pomo-card'));
       ok('…on the scene last used', q('.fs-scene-n').textContent === 'Ocean deck' && _fs.scene === 'ocean');
       ok('…showing the running Pomodoro: phase, round and the time left', q('.fs-phase').textContent === 'Focus · round 2 of 4' && /^(09:5\d|10:00)$/.test(q('.fs-time').textContent), [q('.fs-phase').textContent, q('.fs-time').textContent]);
       ok('…with its controls (pause, skip, end)', !!q('[data-fsp="pause"]') && !!q('[data-fsp="skip"]') && !!q('[data-fsp="reset"]') && !q('[data-fsp="start"]'));
-      tap(q('[data-fs-close]'));
-      ok('✕ closes it, and the Pomodoro, its history and the time log are untouched', !fsIsOpen() && canonJSON(held()) === canonJSON(before) && !document.documentElement.classList.contains('fs-on'), held());
-      ok('…and the Focus screen is still there, as it was', document.getElementById('s-focus').classList.contains('on') && !!document.querySelector('#s-focus .pomo-card'));
+      show('focus');   // a re-render (a Pomodoro tap, a sync) keeps the same space
+      const F0 = _fs;
+      ok('a re-render of the Focus tab keeps the space as it is', fsIsOpen() && _fs === F0 && F0.el.isConnected);
 
-      // -- Android Back: a panel first, then the space --
-      tap(document.querySelector('#s-focus [data-fs-open]'));
+      // -- full screen and Android Back --
+      tap(q('[data-fs-full]'));
+      ok('⛶ makes it full screen over the nav, as a dialog', _fs.full && !_fs.el.classList.contains('docked') && _fs.el.getAttribute('role') === 'dialog' && _fs.el.getAttribute('aria-modal') === 'true' && hcl('fs-on') && q('[data-fs-full]').getAttribute('aria-pressed') === 'true');
       tap(q('.fs-bar [data-fs-panel="sounds"]'));
       ok('the Sounds panel opens with a row per sound and a master volume', _fs.panel === 'sounds' && _fs.el.classList.contains('panel') && _fs.el.querySelectorAll('[data-fs-snd]').length === 8 && !!q('[data-fs-master]'));
       handleBack();
-      ok('Back closes the open panel first, and the space stays', fsIsOpen() && _fs.panel === '' && !_fs.el.classList.contains('panel'));
+      ok('full screen: Back closes the open panel first, and stays full screen', fsIsOpen() && _fs.panel === '' && !_fs.el.classList.contains('panel') && _fs.full);
       handleBack();
-      ok('…the next Back closes the space', !fsIsOpen() && document.getElementById('s-focus').classList.contains('on'));
+      ok('…the next Back returns to docked (the space stays, on the Focus tab)', fsIsOpen() && !_fs.full && _fs.el.classList.contains('docked') && !hcl('fs-on') && hcl('fs-dock') && sfx().classList.contains('on'));
+      tap(q('[data-fs-full]')); tap(q('[data-fs-full]'));
+      ok('⛶ again leaves full screen too', fsIsOpen() && !_fs.full && _fs.el.getAttribute('role') === 'region');
+      tap(q('.fs-bar [data-fs-panel="tasks"]'));
+      handleBack();
+      ok('docked: Back closes an open panel first, and the space stays', fsIsOpen() && _fs.panel === '' && !_fs.full && sfx().classList.contains('on'));
+      const Fb = _fs;
+      handleBack();
+      ok('…then Back is the tab\'s, like any other tab: home, and the space is put away', !fsIsOpen() && !Fb.el.isConnected && !sfx().classList.contains('on') && document.getElementById('s-' + defaultTab()).classList.contains('on') && !hcl('fs-dock'));
       ok('…and still the Pomodoro is untouched', canonJSON(held()) === canonJSON(before));
+
+      // -- Simple timer, Timebox, and the view remembered --
+      show('focus');
+      tap(q('.fs-mid [data-focusmode="pomo"]'));
+      ok('Simple timer: the classic Pomodoro card in place of the space', focusMode === 'pomo' && !fsIsOpen() && !!sfx().querySelector('.pomo-card') && !hcl('fs-dock') && /Simple timer/.test(document.getElementById('screen-sub').textContent));
+      ok('…with the running session on it, untouched', /^(09:5\d|10:00)$/.test(sfx().querySelector('.pomo-time').textContent) && canonJSON(held()) === canonJSON(before));
+      ok('…and remembered', fsCfg().view === 'pomo');
+      focusMode = null; show('today'); show('focus');
+      ok('…so the Focus tab opens on it next time', focusMode === 'pomo' && !fsIsOpen() && !!sfx().querySelector('.pomo-card'));
+      const back = sfx().querySelector('.pomo-card [data-focusmode="space"]');
+      ok('…which has a small way back to Focus space', !!back && /Focus space/.test(back.textContent));
+      tap(back);
+      ok('…that brings the space back, remembered', focusMode === 'space' && fsIsOpen() && _fs.el.classList.contains('docked') && fsCfg().view === 'space');
+      tap(q('.fs-top [data-focusmode="timebox"]'));
+      ok('the switch in the space\'s top bar opens Timebox, which puts the space away', focusMode === 'timebox' && !fsIsOpen() && !!document.getElementById('tb-add') && fsCfg().view === 'timebox');
+      ok('Timebox as before: the Focus space / Timebox toggle, Timebox on, its form, and no Pomodoro',
+        !!sfx().querySelector('.focus-toggle [data-focusmode="space"]') && sfx().querySelector('.focus-toggle [data-focusmode="timebox"]').classList.contains('on') && !sfx().querySelector('.focus-toggle [data-focusmode="space"]').classList.contains('on')
+        && /Timebox — plan your day/.test(document.getElementById('screen-sub').textContent) && !sfx().querySelector('.pomo-card') && !!document.getElementById('tb-label'));
+      focusMode = null; show('today'); show('focus');
+      ok('…and remembered too', focusMode === 'timebox' && !fsIsOpen() && !!document.getElementById('tb-add'));
+      tap(sfx().querySelector('.focus-toggle [data-focusmode="space"]'));
+      ok('the toggle\'s Focus space goes back to the docked space', focusMode === 'space' && fsIsOpen() && _fs.el.classList.contains('docked'));
+      ok('none of it touched the Pomodoro', canonJSON(held()) === canonJSON(before));
+      show('today');
 
       // -- the controls are the real Pomodoro --
       localStorage.setItem('dp.pomo', JSON.stringify({ cfg: cfgP, run: null, done: { d: T, n: 0 } }));
-      show('focus'); tap(document.querySelector('#s-focus [data-fs-open]'));
+      show('focus');
       ok('with no session running: "Ready when you are" and a Start button', q('.fs-phase').textContent === 'Ready when you are' && q('.fs-time').textContent === '25:00' && !!q('[data-fsp="start"]'));
       tap(q('[data-fsp="start"]'));
       ok('Start focus starts the real Pomodoro', !!pomoState().run && pomoState().run.phase === 'focus' && !pomoState().run.paused && pomoState().run.mins === 25 && !!q('[data-fsp="pause"]'), pomoState().run);
@@ -7501,7 +7538,7 @@
         { id: 'tFS2', text: 'Finished yesterday', done: true, doneDate: addDays(T, -1), created: addDays(T, -3), color: '' },
         { id: 'tFS3', text: 'Made for tomorrow', done: false, created: addDays(T, 1), color: '' },
         { id: 'tFS4', text: 'Done today', done: true, doneDate: T, created: addDays(T, -2), color: '' }]));
-      tap(document.querySelector('#s-focus [data-fs-open]'));
+      renderFocus();   // the Focus tab is still showing: it opens the space again
       ok('the Tasks tab counts what is still open today', q('.fs-tn').textContent === '1', q('.fs-tn').textContent);
       tap(q('.fs-bar [data-fs-panel="tasks"]'));
       const rows = () => [..._fs.el.querySelectorAll('[data-fs-task]')].map(b => b.dataset.fsTask + (b.classList.contains('done') ? '✓' : ''));

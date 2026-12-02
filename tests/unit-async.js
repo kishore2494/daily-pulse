@@ -697,8 +697,7 @@
         ok('…and it is really in the database', _media.has(c2.photo));
         const bk = await mediaForBackup();
         ok('…and rides the backup\'s photos', bk.items.length === 1 && bk.items[0].ctx === 'focus' && bk.items.every(mediaItemValid), bk.items.map(i => i.ctx));
-        focusMode = 'pomo'; show('focus');
-        document.querySelector('#s-focus [data-fs-open]').click();
+        focusMode = 'space'; show('focus');
         ok('the space opens on Your photo', fsIsOpen() && _fs.scene === 'photo' && _fs.el.querySelector('.fs-scene-n').textContent === 'Your photo');
         _fs.el.querySelector('.fs-bar [data-fs-panel="scenes"]').click();
         ok('…with its moving-layer choices, and Change / Remove', _fs.el.querySelectorAll('[data-fs-layer]').length === FS_LAYERS.length && !!_fs.el.querySelector('[data-fs-photo]') && !!_fs.el.querySelector('[data-fs-photo-del]') && !_fs.el.querySelector('[data-fs-scene="photo"]').classList.contains('add'));
@@ -710,7 +709,7 @@
         fsClose();
         // a restored backup naming a photo this phone does not have
         localStorage.setItem('dp.focusspace', JSON.stringify({ scene: 'photo', photo: 'gone1' }));
-        document.querySelector('#s-focus [data-fs-open]').click();
+        renderFocus();   // the Focus tab is still showing: it opens the space again
         ok('a saved Your photo that is not on this phone falls back to a photo scene', fsIsOpen() && _fs.scene === 'library');
         // something moving the app on underneath it (a widget or notification tap)
         navigateTo('today');
@@ -728,6 +727,80 @@
         window.mediaPhotoRecord = photoRecSnap; window.pushState = pushSnap; window.pullState = pullSnap; window.confirm = confSnap;
         if (fsSnap != null) localStorage.setItem('dp.focusspace', fsSnap); else localStorage.removeItem('dp.focusspace');
         if (touchSnap != null) localStorage.setItem('dp.touched', touchSnap); else localStorage.removeItem('dp.touched');
+      }
+    }
+    /* ---- Focus space docked: sound, the moving layer and the wake lock follow the tab ---- */
+    {
+      const KEYS = ['dp.pomo', 'dp.focusspace', 'dp.pomohist', 'dp.pomomin', 'dp.timelog', 'dp.cfgAt', 'dp.touched'], snapK = {};
+      KEYS.forEach(k => { snapK[k] = localStorage.getItem(k); });
+      const AC0 = window.AudioContext, WL0 = Object.getOwnPropertyDescriptor(navigator, 'wakeLock'), GC0 = HTMLCanvasElement.prototype.getContext, fm0 = focusMode;
+      const au = { made: 0 }, wl = { req: 0, rel: 0 };
+      const nd = () => ({ connect() {}, disconnect() {}, start() {}, stop() {}, gain: { value: 0, setTargetAtTime() {} }, frequency: { value: 0 }, Q: { value: 0 }, threshold: { value: 0 }, knee: { value: 0 }, ratio: { value: 0 }, attack: { value: 0 }, release: { value: 0 } });
+      function FakeAC() { au.made++; this.state = 'running'; this.currentTime = 0; this.sampleRate = 2000; this.destination = {}; }
+      Object.assign(FakeAC.prototype, { resume() { this.state = 'running'; return Promise.resolve(); }, suspend() { this.state = 'suspended'; return Promise.resolve(); },
+        createDynamicsCompressor: nd, createGain: nd, createBiquadFilter: nd, createOscillator: nd, createBufferSource: nd,
+        createBuffer(ch, len) { const d = new Float32Array(len); return { getChannelData: () => d }; } });
+      const grad = { addColorStop() {} }, ctx2d = new Proxy({}, { get: (o, k) => (k in o ? o[k] : () => grad), set: (o, k, v) => { o[k] = v; return true; } });
+      const flush = () => new Promise(r => setTimeout(r, 0));
+      const tap = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      const q = s => _fs && _fs.el.querySelector(s), sfx = () => document.getElementById('s-focus'), voices = () => Object.keys((_fsAu || {}).voices || {}).length;
+      const spk = () => q('.fs-top [data-fs-mute]').getAttribute('aria-pressed');   // "Mute sounds" pressed = you hear nothing
+      try {
+        window.AudioContext = FakeAC; _fsAu = null; _fsArmed = false;
+        Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: () => { wl.req++; return Promise.resolve({ release() { wl.rel++; return Promise.resolve(); }, addEventListener() {} }); } } });
+        HTMLCanvasElement.prototype.getContext = function () { return ctx2d; };
+        localStorage.setItem('dp.pomo', JSON.stringify({ cfg: Object.assign({}, POMO_DEFAULTS, { act: '' }), run: null, done: { d: todayStr(), n: 0 } }));
+        fsSaveCfg(Object.assign(fsCfg(), { scene: 'ocean', mixes: {}, muted: false, view: 'space' }));   // Ocean deck: waves and wind, both made here
+        navigateTo('today'); const mb0 = _mediaBusy; focusMode = null; navigateTo('focus'); await flush();
+        ok('switching to the Focus tab starts no sound: no audio at all with no session running', fsIsOpen() && au.made === 0 && _fsAu === null && !_fs.audible && spk() === 'true', au);
+        ok('…and holds no wake lock (docked with no session, the screen may sleep like on any tab)', wl.req === 0 && !_fs.wake);
+        ok('…the Sounds panel says when sound plays', (tap(q('.fs-bar [data-fs-panel="sounds"]')), /during a focus session/.test(q('.fs-shint').textContent)));
+        tap(q('.fs-bar [data-fs-panel="sounds"]'));
+        fsFxLayer(_fs, 'rain');   // what the scene's picture load does (jsdom loads no images)
+        const F1 = _fs;
+        ok('…while its moving layer runs', !!F1.fx.raf);
+        tap(q('[data-fsp="start"]')); await flush();
+        ok('Start focus brings the scene\'s sounds in (the tap lets the browser play them)', F1.audible && au.made === 1 && voices() === 2 && spk() === 'false', voices());
+        ok('…and holds the wake lock while the session runs', wl.req === 1 && !!F1.wake);
+        const gen = _fsAu.gen;
+        navigateTo('tasks'); await flush();
+        ok('leaving the tab puts the space away: moving layer stopped, canvas freed', !fsIsOpen() && !F1.el.isConnected && F1.fx.raf === 0 && F1.fx.cv.width === 0);
+        ok('…sound faded out to be suspended, wake lock let go', !F1.audible && _fsAu.gen > gen && wl.rel === 1 && !F1.wake);
+        await new Promise(r => setTimeout(r, 520));
+        ok('…and then suspended, its sounds stopped', _fsAu.ctx.state === 'suspended' && voices() === 0);
+        ok('…while the session keeps running, as before', !!pomoState().run && !pomoState().run.paused);
+        navigateTo('focus'); await flush();
+        ok('coming back while the session runs brings the sound back (same context) and the wake lock', _fs.audible && au.made === 1 && _fsAu.ctx.state === 'running' && voices() === 2 && wl.req === 2);
+        tap(q('[data-fsp="pause"]')); await flush();
+        ok('pausing lets the sound go (it comes with a running session) and the wake lock', !_fs.audible && wl.rel === 2 && pomoState().run.paused && spk() === 'true');
+        tap(q('.fs-top [data-fs-mute]')); await flush();
+        ok('the speaker switches sound on by hand, even paused', _fs.audible && fsCfg().muted === false && spk() === 'false' && wl.req === 2);
+        tap(q('.fs-mid [data-focusmode="pomo"]')); await flush();
+        ok('Simple timer puts the space and its sound away', !fsIsOpen() && !!sfx().querySelector('.pomo-card') && !document.querySelector('.fspace'));
+        tap(sfx().querySelector('.pomo-card [data-focusmode="space"]')); await flush();
+        ok('…and on the space again, the sound you switched on comes back', fsIsOpen() && _fs.audible && au.made === 1);
+        tap(q('.fs-top [data-fs-mute]')); await flush();
+        ok('the speaker mutes again, remembered', !_fs.audible && fsCfg().muted === true && spk() === 'true');
+        tap(q('[data-fsp="resume"]')); await flush();
+        ok('muted, a running session stays silent (but keeps the screen on)', !!pomoState().run && !pomoState().run.paused && !_fs.audible && wl.req === 3);
+        pomoReset(); await flush();
+        navigateTo('today'); navigateTo('focus'); await flush();
+        ok('nothing running and muted: the tab is silent, no wake lock', fsIsOpen() && !_fs.audible && !_fs.wake);
+        const r0 = wl.req;
+        tap(q('[data-fs-full]')); await flush();
+        ok('full screen holds the wake lock even with no session', _fs.full && wl.req === r0 + 1 && !!_fs.wake);
+        const sv = document.getElementById('savesheet'); if (sv && sv.classList.contains('on')) saveSheetClose();   // left by an earlier test: Back would close it first
+        handleBack(); await flush();
+        ok('…and back to docked lets it go', !_fs.full && !_fs.wake && wl.rel === wl.req, [_fs.full, !!_fs.wake, wl]);
+        ok('every space put away gave back its app-update hold', (fsClose(), _mediaBusy === mb0), [_mediaBusy, mb0]);
+      } finally {
+        try { if (fsIsOpen()) fsClose(); } catch (e) {}
+        window.AudioContext = AC0; if (AC0 === undefined) delete window.AudioContext;
+        if (WL0) Object.defineProperty(navigator, 'wakeLock', WL0); else delete navigator.wakeLock;
+        HTMLCanvasElement.prototype.getContext = GC0;
+        _fsAu = null; _fsArmed = false; focusMode = fm0;
+        KEYS.forEach(k => { if (snapK[k] != null) localStorage.setItem(k, snapK[k]); else localStorage.removeItem(k); });
+        navigateTo('today');
       }
     }
     if (mrSnap === undefined) delete window.MediaRecorder;
