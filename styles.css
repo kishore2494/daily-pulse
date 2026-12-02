@@ -4675,6 +4675,11 @@ html.locked #alarm { z-index: 400; }
 .lk-key:active:not(:disabled) { background: var(--border-hi); }
 .lk-key:disabled { opacity: .35; cursor: default; }
 .lk-key.lk-fn { background: transparent; border-color: transparent; font-size: 1.05rem; }
+/* build 124: the fingerprint key, bottom-left of the keypad like a phone's own lock screen */
+.lk-key.lk-bio { color: var(--accent-ink); display: inline-flex; align-items: center; justify-content: center; }
+.lk-key.lk-bio svg { width: 34px; height: 34px; }
+.lk-bio-row { margin-top: 12px; }
+.lk-bio-hint { margin-top: 10px; }
 .lk-link { background: none; border: 0; color: var(--accent-ink); font: inherit; font-size: .95rem;
   min-height: 44px; padding: 8px 14px; cursor: pointer; }
 .lk-code { font: 700 1.5rem/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .1em; margin: 8px 0 2px;

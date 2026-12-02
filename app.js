@@ -727,7 +727,8 @@ function lockRender() {
   const dots = Array.from({ length: n }, (_, i) => `<span class="lk-dot${i < k.buf.length ? ' on' : ''}"></span>`).join('');
   const off = wait || k.busy ? ' disabled' : '';
   const key = d => `<button class="lk-key" data-lk-key="${d}"${off}>${d}</button>`;
-  const ok = k.mode === 'set1' ? `<button class="lk-key lk-fn" data-lk-key="ok"${k.buf.length < 4 || off ? ' disabled' : ''}>OK</button>` : '<span></span>';
+  const ok = k.mode === 'set1' ? `<button class="lk-key lk-fn" data-lk-key="ok"${k.buf.length < 4 || off ? ' disabled' : ''}>OK</button>`
+    : k.mode === 'unlock' && bioOn() ? bioKeyHTML() : '<span></span>';   // build 124: the fingerprint, even during a PIN wait
   el.innerHTML = `${head}
     <div class="lk-dots${k.shake ? ' lk-shake' : ''}" role="img" aria-label="${k.buf.length} of ${n} digits">${dots}</div>
     <p class="lk-msg" aria-live="polite">${waitMsg || escapeHtml(k.msg)}</p>
@@ -761,7 +762,7 @@ async function lockKey(d) {
   if (!good) { lockFailed(); k.buf = ''; k.msg = 'Wrong PIN'; k.shake = true; lockRender(); return; }
   lockFailClear();
   if (k.mode === 'unlock') { lockHide(); return; }
-  if (k.then === 'off') { localStorage.removeItem('dp.lock'); lockHide(); lockSettingsRefresh(); toast('App lock is off'); return; }
+  if (k.then === 'off') { localStorage.removeItem('dp.lock'); bioOff(); lockHide(); lockSettingsRefresh(); toast('App lock is off'); return; }
   if (k.then === 'change') { _lk = { mode: 'set1', buf: '', msg: '', change: true }; lockRender(); return; }
   if (k.then === 'code') { await lockCodeStep(Object.assign({}, c), false); return; }
 }
@@ -796,7 +797,7 @@ async function lockRecover() {
   k.busy = false;
   if (_lk !== k) return;
   if (!good) { lockFailed(); k.msg = 'That code does not match'; lockRender(); return; }
-  lockFailClear(); localStorage.removeItem('dp.lock'); lockHide();
+  lockFailClear(); localStorage.removeItem('dp.lock'); bioOff(); lockHide();
   // Land on Settings ▸ App lock, so a new PIN is one tap away.
   try { navigateTo('settings'); settingsPage = 'lock'; renderSettings(); window.scrollTo(0, 0); } catch (e) {}
   toast('Unlocked. The lock is off now: set a new PIN here.');
@@ -820,6 +821,7 @@ function lockBackPress() {
    person was away for less than the chosen time. A Settings step left open for longer turns
    into the real lock, or Cancel would open the app for whoever picks the phone up. */
 function lockAway() {
+  if (_bio && _bio.busy) _bio.paused = true;   // build 124: something came over an open fingerprint prompt (see bioUnlock)
   if (!lockOn() || _lockAway) return;
   _lockAway = Date.now(); _lockAwayMono = lockMono();
   if (!_lk) lockShow('unlock', { soft: true });
@@ -835,12 +837,13 @@ function lockBack() {
   else if (away + 5000 < mono) away = Infinity;
   const k = _lk; if (!k || !lockOn()) return;
   const m = lockAfterMin(), limit = m ? m * 60000 : LOCK_GRACE_MS;
-  if (k.mode === 'unlock' && k.soft) { if (away < limit) lockHide(); else { k.soft = false; lockRender(); } return; }
-  if (k.mode !== 'unlock' && away >= limit) lockShow('unlock');
+  if (k.mode === 'unlock' && k.soft) { if (away < limit) lockHide(); else { k.soft = false; lockRender(); bioAuto(); } return; }
+  if (k.mode !== 'unlock' && away >= limit) { lockShow('unlock'); bioAuto(); return; }
+  if (k.mode === 'unlock') bioAuto();   // build 124: it was already up, and leaving closed its fingerprint prompt
 }
 function lockBoot() {
-  if (lockOn()) lockShow('unlock'); else document.documentElement.classList.remove('locked');
-  document.addEventListener('visibilitychange', () => { if (document.hidden) lockAway(); else lockBack(); });
+  if (lockOn()) { lockShow('unlock'); bioAuto(); } else document.documentElement.classList.remove('locked');
+  document.addEventListener('visibilitychange', () => { if (document.hidden) lockAway(); else { lockBack(); bioRecheck(); } });
   // Some Android shells skip visibilitychange; the App plugin's pause/resume covers them. Both
   // handlers are idempotent, so getting both events is harmless.
   try {
@@ -855,6 +858,8 @@ function lockBoot() {
     if (t.closest('#lk-forgot') && _lk) { _lk.mode = 'recover'; _lk.buf = ''; _lk.msg = ''; lockRender(); const i = document.getElementById('lk-codein'); if (i) i.focus(); return; }
     if (t.closest('#lk-back') && _lk) { _lk.mode = 'unlock'; _lk.msg = ''; lockRender(); return; }
     if (t.closest('#lk-recover')) { lockRecover(); return; }
+    if (t.closest('#lk-bio')) { bioUnlock(false); return; }
+    if (t.closest('[data-lock-bio]')) { bioToggle(); return; }
     if (t.closest('#lk-copy') && _lk) {
       const code = _lk.code;
       (async () => { try { await navigator.clipboard.writeText(code); toast('Copied'); } catch (e) { toast('Could not copy here. Write it down instead.', true); } })();
@@ -914,8 +919,125 @@ function lockCardHTML() {
         <button class="btn btn-ghost btn-sm" id="lock-change">Change PIN</button>
         <button class="btn btn-ghost btn-sm" id="lock-code">New recovery code</button>
       </div>
+      ${bioRowHTML()}
       <div class="btn-row"><button class="btn btn-ghost btn-sm lk-off" id="lock-off">Turn the lock off</button></div>
       ${note}</div>`;
+}
+/* ---------- build 124: fingerprint unlock, on top of the PIN ----------
+   DaylogBiometric (BiometricPlugin.java) exists only in native builds 124+. Older builds
+   (121–123) load this same site without it, and so does a browser: bioPlugin() is null there,
+   the switch never shows, and the lock works exactly as before.
+   The PIN stays. The fingerprint is a shortcut past the keypad, never a replacement: it needs a
+   PIN lock to exist, it only opens the unlock screen (Change PIN, a new recovery code and Turn
+   off still ask for the PIN), turning the lock off or using the recovery code switches it off
+   too, and a cancel, a lockout or any error just leaves the keypad. The away/back timing and
+   the clock-back checks in lockBack() decide WHEN the lock is up; this only adds a way through.
+   dp.lockbio = { on } — a settings-like store saved with cfgSave but NOT in CFG_SYNC, and in
+   BACKUP_EXCLUDED: fingerprints belong to this phone, and a sync or a restore onto another one
+   must never switch it on without the one successful touch that turning it on asks for. */
+var BIO_DELAY_MS = 300;    // the auto prompt waits for the app to be fully back in front
+var BIO_GAP_MS = 1500;     // …and never comes this soon after one closed (some phones pause the app behind it)
+var BIO_STALE_MS = 45000;  // a prompt that never answered stops blocking a retry (the native side gives up at 30 s)
+var BIO_QUICK_MS = 800;    // an auto prompt cancelled sooner than this was interrupted, not refused (see bioUnlock)
+var _bio = { avail: null, checking: false, busy: false, busyAt: 0, closedAt: null, seq: 0, paused: false };
+function bioPlugin() {
+  try {
+    const p = window.Capacitor && window.Capacitor.Plugins, b = p && p.DaylogBiometric;
+    return b && typeof b.authenticate === 'function' && typeof b.isAvailable === 'function' ? b : null;
+  } catch (e) { return null; }
+}
+function bioOn() { return lockOn() && !!bioPlugin() && objOf(safeParse(localStorage.getItem('dp.lockbio'), null)).on === true; }
+function bioOff() { localStorage.removeItem('dp.lockbio'); }
+function bioBusy() { return _bio.busy && lockMono() - _bio.busyAt < BIO_STALE_MS; }
+/* What the phone can do: asked once, and again on every return to Daylog (a fingerprint may have
+   been added or removed in Android Settings meanwhile). */
+async function bioCheck() {
+  const p = bioPlugin(); if (!p || _bio.checking) return _bio.avail;
+  _bio.checking = true;
+  let a;
+  try {
+    const r = await p.isAvailable();
+    a = { available: !!(r && r.available === true), enrolled: !!(r && r.enrolled === true), reason: String((r && r.reason) || '') };
+  } catch (e) { a = { available: false, enrolled: false, reason: 'error' }; }
+  _bio.checking = false;
+  const changed = JSON.stringify(a) !== JSON.stringify(_bio.avail);
+  _bio.avail = a;
+  if (changed) lockSettingsRefresh();
+  return a;
+}
+function bioRecheck() { if (lockOn() && bioPlugin()) bioCheck(); }
+/* One prompt at a time. Settles to { ok: true } or { ok: false, reason, ms }; never throws.
+   ms = how long the prompt was up, from the native side (null if it did not say). */
+async function bioAsk(title, subtitle) {
+  const p = bioPlugin(); if (!p) return { ok: false, reason: 'missing', ms: null };
+  if (bioBusy()) return { ok: false, reason: 'busy', ms: null };
+  const seq = ++_bio.seq; _bio.busy = true; _bio.busyAt = lockMono(); _bio.paused = false;
+  let r = null;
+  try { r = await p.authenticate({ title, subtitle: subtitle || '' }); } catch (e) {}
+  if (seq === _bio.seq) { _bio.busy = false; _bio.closedAt = lockMono(); }
+  return r && r.ok === true ? { ok: true } : { ok: false, reason: String((r && r.reason) || 'error'), ms: r && Number.isFinite(r.ms) ? r.ms : null };
+}
+/* Words for a prompt that did not pass. A cancel or "Use PIN" says nothing: the keypad is there. */
+function bioWhy(reason, where) {
+  const quiet = ['canceled', 'use-pin', 'timeout', 'busy', 'not-ready', 'missing'];
+  if (quiet.includes(reason)) return '';
+  const lock = where === 'lock';
+  if (reason === 'lockout') return lock ? 'Too many tries with the fingerprint. Use your PIN.' : 'too many tries, wait a little and try again';
+  if (reason === 'lockout-permanent') return lock ? 'Fingerprint is paused until you unlock the phone itself. Use your PIN.' : 'unlock the phone with its own PIN first';
+  if (reason === 'none-enrolled') return lock ? 'This phone has no fingerprint saved now. Use your PIN.' : 'add a fingerprint in Android Settings first';
+  return lock ? 'The fingerprint did not work this time. Use your PIN.' : 'the fingerprint sensor did not answer';
+}
+/* The lock screen: the fingerprint key opens the prompt, and on a return to a locked Daylog it
+   opens by itself (bioAuto). A pass takes the lock down, like the right PIN does. */
+async function bioUnlock(auto, retried) {
+  const k = _lk; if (!k || k.mode !== 'unlock' || k.soft || !bioOn()) return;
+  const t0 = lockMono(), r = await bioAsk('Unlock Daylog', '');
+  const now = _lk; if (!now || (now.mode !== 'unlock' && now.mode !== 'recover') || now.soft) return;   // the PIN got there first
+  if (r.ok) { lockFailClear(); lockHide(); return; }
+  /* An auto prompt that could not show yet, or that something else closed. Android evicts the
+     prompt when another window comes up over Daylog (on the test phone, the notification-permission
+     ask that runs at launch), reports it as a person's cancel, and androidx may hand it over only
+     once Daylog is back in front. So a cancel counts as an interruption when Daylog was paused
+     while the prompt was open, or it closed faster than a person can react (the native ms; the
+     page's own clock is late at launch). One quiet retry; "Use PIN" is never retried. */
+  const interrupted = r.reason === 'canceled' && (_bio.paused || (r.ms != null ? r.ms : lockMono() - t0) < BIO_QUICK_MS);
+  if (auto && !retried && (r.reason === 'not-ready' || interrupted)) { setTimeout(() => { if (!document.hidden && !bioBusy()) bioUnlock(true, true); }, 700); return; }
+  const m = bioWhy(r.reason, 'lock');
+  if (m && now.mode === 'unlock') { now.msg = m; lockRender(); }
+}
+function bioAuto() {
+  if (!_lk || !bioOn()) return;
+  setTimeout(() => {
+    const k = _lk;
+    if (!k || k.mode !== 'unlock' || k.soft || document.hidden || bioBusy()) return;
+    if (_bio.closedAt != null && lockMono() - _bio.closedAt < BIO_GAP_MS) return;
+    bioUnlock(true);
+  }, BIO_DELAY_MS);
+}
+function bioKeyHTML() {
+  return `<button class="lk-key lk-fn lk-bio" id="lk-bio" aria-label="Unlock with fingerprint"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.81 4.47c-.08 0-.16-.02-.23-.06C15.66 3.42 14 3 12.01 3c-1.98 0-3.86.47-5.57 1.41-.24.13-.54.04-.68-.2-.13-.24-.04-.55.2-.68C7.82 2.52 9.86 2 12.01 2c2.13 0 3.99.47 6.03 1.52.25.13.34.43.21.67-.09.18-.26.28-.44.28zM3.5 9.72c-.1 0-.2-.03-.29-.09-.23-.16-.28-.47-.12-.7.99-1.4 2.25-2.5 3.75-3.27C9.98 4.04 14 4.03 17.15 5.65c1.5.77 2.76 1.86 3.75 3.25.16.22.11.54-.12.7-.23.16-.54.11-.7-.12-.9-1.26-2.04-2.25-3.39-2.94-2.87-1.47-6.54-1.47-9.4.01-1.36.7-2.5 1.7-3.4 2.96-.08.14-.23.21-.39.21zm6.25 12.07c-.13 0-.26-.05-.35-.15-.87-.87-1.34-1.43-2.01-2.64-.69-1.23-1.05-2.73-1.05-4.34 0-2.97 2.54-5.39 5.66-5.39s5.66 2.42 5.66 5.39c0 .28-.22.5-.5.5s-.5-.22-.5-.5c0-2.42-2.09-4.39-4.66-4.39-2.57 0-4.66 1.97-4.66 4.39 0 1.44.32 2.77.93 3.85.64 1.15 1.08 1.64 1.85 2.42.19.2.19.51 0 .71-.11.1-.24.15-.37.15zm7.17-1.85c-1.19 0-2.24-.3-3.1-.89-1.49-1.01-2.38-2.65-2.38-4.39 0-.28.22-.5.5-.5s.5.22.5.5c0 1.41.72 2.74 1.94 3.56.71.48 1.54.71 2.54.71.24 0 .64-.03 1.04-.1.27-.05.53.13.58.41.05.27-.13.53-.41.58-.57.11-1.07.12-1.21.12zM14.91 22c-.04 0-.09-.01-.13-.02-1.59-.44-2.63-1.03-3.72-2.1-1.4-1.39-2.17-3.24-2.17-5.22 0-1.62 1.38-2.94 3.08-2.94 1.7 0 3.08 1.32 3.08 2.94 0 1.07.93 1.94 2.08 1.94s2.08-.87 2.08-1.94c0-3.77-3.25-6.83-7.25-6.83-2.84 0-5.44 1.58-6.61 4.03-.39.81-.59 1.76-.59 2.8 0 .78.07 2.01.67 3.61.1.26-.03.55-.29.64-.26.1-.55-.04-.64-.29-.49-1.31-.73-2.61-.73-3.96 0-1.2.23-2.29.68-3.24 1.33-2.79 4.28-4.6 7.51-4.6 4.55 0 8.25 3.51 8.25 7.83 0 1.62-1.38 2.94-3.08 2.94s-3.08-1.32-3.08-2.94c0-1.07-.93-1.94-2.08-1.94s-2.08.87-2.08 1.94c0 1.71.66 3.31 1.87 4.51.95.94 1.86 1.46 3.27 1.85.27.07.42.35.35.61-.05.23-.26.38-.47.38z"/></svg></button>`;
+}
+/* Settings ▸ App lock: the switch shows only on a phone that has a fingerprint saved. Turning it
+   on asks for one successful touch first; turning it off needs nothing (it only takes a way in away). */
+function bioRowHTML() {
+  if (!lockOn() || !bioPlugin()) return '';
+  if (!_bio.avail) { bioCheck(); return ''; }
+  if (!_bio.avail.available) return '';
+  if (!_bio.avail.enrolled) return `<p class="hint lk-bio-hint">Add a fingerprint in your phone's Settings to unlock Daylog with it.</p>`;
+  const on = bioOn();
+  return `<div class="at-row lk-bio-row">
+        <div class="at-txt"><div class="at-lbl">Unlock with fingerprint</div>
+          <div class="at-sub">${on ? 'On · your PIN still works, and is still needed to change or turn off the lock' : 'Your PIN stays as well'}</div></div>
+        <button class="at-tog ${on ? 'on' : ''}" ${togAria(on, 'Unlock with fingerprint')} data-lock-bio><span class="at-knob"></span></button>
+      </div>`;
+}
+async function bioToggle() {
+  if (bioOn()) { bioOff(); lockSettingsRefresh(); toast('Fingerprint unlock is off. Your PIN opens Daylog.'); return; }
+  if (!lockOn() || !bioPlugin() || bioBusy()) return;
+  const r = await bioAsk('Turn on fingerprint unlock', 'Touch the sensor to confirm');
+  if (!r.ok || !lockOn()) { const why = bioWhy(r.reason, 'settings'); lockSettingsRefresh(); toast('Fingerprint unlock stays off' + (why ? ': ' + why : '')); return; }
+  if (!cfgSave('dp.lockbio', { on: true })) { toast('Could not save that', true); return; }
+  lockSettingsRefresh(); toast('Fingerprint unlock is on. Your PIN still works too.');
 }
 lockBoot();
 
@@ -13775,6 +13897,7 @@ const BACKUP_EXCLUDED = [
   'logsecMigrated', 'moodInputMigrated', 'navmig255',   // one-shot migration markers
   'fbDraft',                           // an unsent feedback message on this install
   'lock', 'lockFail',                  // v273: this phone's PIN lock and its wrong-try count; a restore must not lock anyone out
+  'lockbio',                           // build 124: fingerprint unlock; fingerprints are per phone, and turning it on needs a touch there
 ];
 /* Sections of the backup FILE that are not localStorage keys, so the BACKUP_KEYS loop cannot
    carry them; each has its own export and restore code. `_media` is the photos and voice notes

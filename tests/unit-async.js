@@ -1492,6 +1492,214 @@
       window.toast = tSnap; settingsPage = null; navigateTo('today');
     }
   }
+  /* ---------- build 124: fingerprint unlock (a mocked DaylogBiometric plugin) ---------- */
+  {
+    const snap = {}; ['dp.lock', 'dp.lockFail', 'dp.lockbio', 'dp.cfgAt'].forEach(k => { snap[k] = localStorage.getItem(k); });
+    const tSnap = window.toast, capSnap = window.Capacitor;
+    const toasts = []; window.toast = m => toasts.push(m);
+    const $ = s => document.querySelector(s);
+    const tap = s => { const b = $(s); if (b) b.click(); return !!b; };
+    const keys = async str => { for (const d of str) { const b = $(`[data-lk-key="${d}"]`); if (b) b.click(); await sleep(0); } };
+    const open = () => !!(_lk) && $('#lock').classList.contains('on');
+    const settled = () => until(() => !_lk || !_lk.busy, 4000);
+    const page = () => { navigateTo('settings'); settingsPage = 'lock'; renderSettings(); };
+    const resetBio = () => { _bio.avail = null; _bio.checking = false; _bio.busy = false; _bio.closedAt = null; };
+    const away = ms => { lockAway(); _lockAway = Date.now() - ms; lockBack(); };
+    // The mock answers from a queue (default: a cancel); `hold` keeps a prompt open until released;
+    // `delay` answers after that many ms (a person's cancel takes longer than BIO_QUICK_MS).
+    const B = { avail: { available: true, enrolled: true, strong: true, reason: '' }, next: [], calls: 0, availCalls: 0, hold: false, delay: 0, last: null, release: null,
+      async isAvailable() { B.availCalls++; return Object.assign({}, B.avail); },
+      async authenticate(o) {
+        B.calls++; B.last = o;
+        if (B.hold) return new Promise(res => { B.release = res; });
+        const n = B.next.shift();
+        if (B.delay) await sleep(B.delay);
+        if (n === 'throw') throw new Error('native blew up');
+        return n || { ok: false, reason: 'canceled' };
+      } };
+    const human = BIO_QUICK_MS + 100;
+    const withPlugin = () => { window.Capacitor = { Plugins: { LocalNotifications: { addListener() {} }, DaylogBiometric: B } }; };
+    const oldBuild = () => { window.Capacitor = { Plugins: { LocalNotifications: { addListener() {} }, DaylogShare: { shareImage() {} } } }; };
+    try {
+      // a PIN lock (1234) with a recovery code, hashed with few rounds so this stays fast
+      const salt = lockSalt(), rs = lockSalt();
+      localStorage.setItem('dp.lock', JSON.stringify({ v: 1, len: 4, it: 1000, salt, hash: await lockHash('1234', salt, 1000), rs, rh: await lockHash('ABCDE23456', rs, 1000), after: 1 }));
+      localStorage.removeItem('dp.lockFail'); localStorage.removeItem('dp.lockbio'); lockHide(); resetBio();
+
+      // no plugin: a browser, or the older native builds 121–123 that load this same site
+      delete window.Capacitor;
+      page();
+      ok('bio: a browser shows no fingerprint switch', !!$('#lock-off') && !$('[data-lock-bio]') && !/fingerprint/i.test($('#s-settings').textContent));
+      oldBuild(); localStorage.setItem('dp.lockbio', JSON.stringify({ on: true })); page();
+      ok('bio: an older native build (no DaylogBiometric) shows no switch either', !$('[data-lock-bio]') && !bioOn());
+      lockShow('unlock'); bioAuto(); await sleep(BIO_DELAY_MS + 50);
+      ok('bio: …and its lock screen is today\'s keypad: no fingerprint key, no prompt, even with the setting left on',
+        open() && !$('#lk-bio') && $('.lk-pad').children.length === 12 && $('.lk-pad').children[9].tagName === 'SPAN' && B.calls === 0);
+      await keys('1234'); await settled();
+      ok('bio: …and the PIN opens it as before', !open());
+      localStorage.removeItem('dp.lockbio');
+
+      // the plugin, but no usable sensor
+      withPlugin(); resetBio(); B.avail = { available: false, enrolled: false, strong: false, reason: 'no-hardware' };
+      page(); await until(() => B.availCalls > 0 && _bio.avail, 2000); await sleep(10);
+      ok('bio: a phone with no sensor gets no switch', B.availCalls === 1 && !$('[data-lock-bio]'));
+      resetBio(); B.avail = { available: true, enrolled: false, strong: false, reason: 'none-enrolled' };
+      page(); await until(() => _bio.avail, 2000); await sleep(10);
+      ok('bio: a sensor with no fingerprint saved: no switch, a hint where to add one', !$('[data-lock-bio]') && /Add a fingerprint in your phone's Settings/.test($('#s-settings').textContent));
+      resetBio(); B.avail = { available: true, enrolled: true, strong: true, reason: '' };
+      page(); await until(() => _bio.avail, 2000); await sleep(10);
+      const sw = () => $('[data-lock-bio]');
+      ok('bio: available + enrolled: the switch shows, off', !!sw() && sw().getAttribute('aria-checked') === 'false' && /Unlock with fingerprint/.test($('#s-settings').textContent));
+      ok('bio: the PIN controls are all still there beside it', !!$('#lock-change') && !!$('#lock-code') && !!$('#lock-off'));
+
+      // turning it on needs one successful touch
+      B.next = [{ ok: false, reason: 'canceled' }]; const c0 = B.calls;
+      sw().click(); await until(() => B.calls > c0 && !_bio.busy, 2000); await sleep(10);
+      ok('bio: turning it on asks for a fingerprint first', B.calls === c0 + 1 && /Turn on fingerprint unlock/.test(B.last.title));
+      ok('bio: …a cancel leaves it off', !bioOn() && !localStorage.getItem('dp.lockbio') && sw().getAttribute('aria-checked') === 'false' && toasts.some(m => /stays off$/.test(m)));
+      B.next = [{ ok: false, reason: 'lockout' }]; sw().click(); await until(() => !_bio.busy, 2000); await sleep(10);
+      ok('bio: …a lockout leaves it off and says why', !bioOn() && toasts.some(m => /stays off: too many tries/.test(m)));
+      B.next = [{ ok: true }]; sw().click(); await until(() => bioOn(), 2000); await sleep(10);
+      ok('bio: …one success turns it on', bioOn() && JSON.parse(localStorage.getItem('dp.lockbio')).on === true && sw().getAttribute('aria-checked') === 'true' && toasts.some(m => /Fingerprint unlock is on/.test(m)));
+      ok('bio: the PIN lock itself is untouched', lockOn() && lockCfg().len === 4);
+
+      // phone-local: not synced, not backed up, never stamped for sync
+      ok('bio: not a synced store, and not in the sync payload', !CFG_SYNC.some(x => x[1] === 'dp.lockbio') && !/lockbio/.test(pushState.toString()));
+      ok('bio: backups leave it out (fingerprints are per phone)', BACKUP_EXCLUDED.includes('lockbio') && !BACKUP_KEYS.includes('lockbio') && !('lockbio' in backupBlob().data));
+      ok('bio: …and cfgSave gave it no sync stamp', !('lockbio' in safeParse(localStorage.getItem('dp.cfgAt'), {})));
+
+      // the lock screen
+      lockShow('unlock');
+      ok('bio: the lock screen has a fingerprint key, and the whole PIN keypad', !!$('#lk-bio') && $('#lk-bio').getAttribute('aria-label') === 'Unlock with fingerprint' && !!$('[data-lk-key="0"]') && !!$('#lk-forgot'));
+      B.next = [{ ok: true }]; tap('#lk-bio'); await until(() => !open(), 2000);
+      ok('bio: a fingerprint opens Daylog', !open() && B.last.title === 'Unlock Daylog');
+      ok('bio: Settings steps still ask for the PIN (no fingerprint key there)',
+        (lockShow('verify', { then: 'off' }), !$('#lk-bio')) && (lockShow('verify', { then: 'change' }), !$('#lk-bio')) && (lockShow('set1'), !$('#lk-bio')));
+      lockHide();
+
+      // on resume
+      let c1 = B.calls; away(10000);
+      ok('bio: back within the time: no prompt, no lock', !open() && (await sleep(BIO_DELAY_MS + 60), B.calls === c1));
+      _bio.closedAt = null; B.next = [{ ok: true }]; away(2 * 60000);
+      ok('bio: back after the time: the lock is up…', open() && !_lk.soft);
+      await until(() => !open(), 3000);
+      ok('bio: …the prompt opens by itself and a fingerprint opens Daylog', !open() && B.calls === c1 + 1);
+      c1 = B.calls; _bio.closedAt = null; B.next = [{ ok: false, reason: 'use-pin' }]; away(2 * 60000);
+      await until(() => B.calls > c1 && !_bio.busy, 3000); await sleep(10);
+      ok('bio: "Use PIN" (or a cancel) leaves the keypad, quietly', open() && _lk.mode === 'unlock' && $('.lk-msg').textContent === '');
+      await keys('1234'); await settled();
+      ok('bio: …and the PIN opens it', !open());
+
+      // a prompt that pauses the app behind it must not bring itself back (a loop of prompts)
+      c1 = B.calls; _bio.closedAt = null; B.delay = human; B.next = [{ ok: false, reason: 'canceled' }];
+      lockShow('unlock'); bioAuto(); await until(() => B.calls > c1 && !_bio.busy, 3000);
+      lockAway(); lockBack(); await sleep(BIO_DELAY_MS + 60);
+      ok('bio: no new prompt straight after one closed (the app was only paused behind it)', B.calls === c1 + 1 && open());
+      _bio.closedAt = lockMono() - 5000; B.next = [{ ok: true }]; lockAway(); lockBack(); await until(() => !open(), 3000);
+      ok('bio: …but a real return to the lock screen prompts again', !open() && B.calls === c1 + 2);
+      B.delay = 0;
+
+      // one prompt at a time; the PIN is never blocked by one
+      c1 = B.calls; B.hold = true; lockShow('unlock'); tap('#lk-bio'); tap('#lk-bio'); await sleep(10);
+      ok('bio: a second tap while the prompt is open does not open another', B.calls === c1 + 1 && bioBusy());
+      await keys('1234'); await settled();
+      ok('bio: the PIN works while a prompt is pending', !open());
+      B.release({ ok: true }); B.hold = false; await until(() => !_bio.busy, 2000);
+      ok('bio: a late answer after the PIN won changes nothing', !open() && !_lk);
+
+      // errors never throw and never block the PIN
+      lockShow('unlock'); B.next = [{ ok: false, reason: 'lockout' }]; tap('#lk-bio'); await until(() => !_bio.busy, 2000); await sleep(10);
+      ok('bio: a lockout says to use the PIN', open() && /Too many tries with the fingerprint\. Use your PIN\./.test($('.lk-msg').textContent));
+      B.next = ['throw']; tap('#lk-bio'); await until(() => !_bio.busy, 2000); await sleep(10);
+      ok('bio: a plugin that throws leaves the lock up with the keypad', open() && /did not work this time/.test($('.lk-msg').textContent) && !$('[data-lk-key="5"]').disabled);
+      B.next = [{ ok: false, reason: 'none-enrolled' }]; tap('#lk-bio'); await until(() => !_bio.busy, 2000); await sleep(10);
+      ok('bio: fingerprints removed from the phone: says so, PIN still there', open() && /no fingerprint saved now/.test($('.lk-msg').textContent));
+      await keys('1234'); await settled();
+      ok('bio: …and the PIN opens it', !open());
+
+      // native not ready yet on resume: one quiet retry
+      c1 = B.calls; _bio.closedAt = null; B.next = [{ ok: false, reason: 'not-ready' }, { ok: true }];
+      lockShow('unlock'); bioAuto(); await until(() => !open(), 4000);
+      ok('bio: a prompt that could not show yet is retried once', !open() && B.calls === c1 + 2);
+      // an auto prompt closed at once (another window came up over Daylog: Android evicts it) is retried once
+      c1 = B.calls; _bio.closedAt = null; B.next = [{ ok: false, reason: 'canceled' }, { ok: true }];
+      lockShow('unlock'); bioAuto(); await until(() => !open(), 4000);
+      ok('bio: an auto prompt evicted at once is retried, and the retry can open Daylog', !open() && B.calls === c1 + 2);
+      c1 = B.calls; _bio.closedAt = null; B.next = [{ ok: false, reason: 'canceled' }, { ok: false, reason: 'canceled' }, { ok: true }];
+      lockShow('unlock'); bioAuto(); await until(() => B.calls >= c1 + 2 && !_bio.busy, 4000); await sleep(1000);
+      ok('bio: …only once: a second quick close leaves the keypad', open() && B.calls === c1 + 2 && $('.lk-msg').textContent === '');
+      c1 = B.calls; B.next = [{ ok: false, reason: 'canceled' }]; tap('#lk-bio'); await until(() => !_bio.busy, 2000); await sleep(1000);
+      ok('bio: a quick cancel of a prompt the person opened is not retried', open() && B.calls === c1 + 1);
+      c1 = B.calls; _bio.closedAt = null; B.delay = human; B.next = [{ ok: false, reason: 'canceled' }];
+      lockAway(); lockBack(); await until(() => B.calls > c1 && !_bio.busy, 3000); await sleep(1000);
+      ok('bio: a person\'s cancel of an auto prompt is not retried', open() && B.calls === c1 + 1);
+      // paused while an auto prompt is open (seen on the emulator: the notification-permission ask at
+      // launch evicts the prompt, and the cancel only arrives when Daylog is back in front, 3.3 s later)
+      c1 = B.calls; _bio.closedAt = null; B.hold = true;
+      lockShow('unlock'); bioAuto(); await until(() => B.calls > c1, 2000);
+      lockAway(); B.hold = false; B.next = [{ ok: true }]; B.release({ ok: false, reason: 'canceled', ms: 3272 }); lockBack();
+      await until(() => !open(), 4000);
+      ok('bio: a cancel while Daylog was paused behind the prompt is retried once, and the retry can open it', !open() && B.calls === c1 + 2);
+      c1 = B.calls; _bio.closedAt = null; B.hold = true;
+      lockShow('unlock'); bioAuto(); await until(() => B.calls > c1, 2000);
+      lockAway(); B.hold = false; B.release({ ok: false, reason: 'use-pin', ms: 3000 }); lockBack(); await sleep(1200);
+      ok('bio: …but "Use PIN" while paused is not retried', open() && B.calls === c1 + 1);
+      c1 = B.calls; _bio.closedAt = null; B.hold = true;
+      lockShow('unlock'); bioAuto(); await until(() => B.calls > c1, 2000);
+      lockAway(); B.release({ ok: false, reason: 'canceled', ms: 3000 }); lockBack(); await until(() => B.calls > c1 + 1, 2000);
+      lockAway(); B.hold = false; B.release({ ok: false, reason: 'canceled', ms: 3000 }); lockBack(); await sleep(1200);
+      ok('bio: …and only once: a second interrupted prompt leaves the keypad', open() && B.calls === c1 + 2 && !bioBusy());
+      await keys('1234'); await settled();
+      // the native side's own measure wins over this page's clock (late while the page is still loading)
+      c1 = B.calls; _bio.closedAt = null; B.delay = human; B.next = [{ ok: false, reason: 'canceled', ms: 300 }, { ok: true }];
+      lockShow('unlock'); bioAuto(); await until(() => !open(), 5000);
+      ok('bio: evicted 0.3 s in by the native clock, though the page saw it late: retried', !open() && B.calls === c1 + 2);
+      c1 = B.calls; _bio.closedAt = null; B.delay = 0; B.next = [{ ok: false, reason: 'canceled', ms: 2500 }];
+      lockShow('unlock'); bioAuto(); await until(() => B.calls > c1 && !_bio.busy, 3000); await sleep(1000);
+      ok('bio: a prompt up for 2.5 s by the native clock was a person: not retried', open() && B.calls === c1 + 1);
+      B.delay = 0; B.next = []; await keys('1234'); await settled();
+
+      // during a PIN wait (too many wrong PINs) the fingerprint still works
+      localStorage.setItem('dp.lockFail', JSON.stringify({ n: 5, until: Date.now() + 60000 }));
+      lockShow('unlock');
+      ok('bio: during a PIN wait the keypad is off but the fingerprint key is not', $('[data-lk-key="1"]').disabled && !$('#lk-bio').disabled);
+      B.next = [{ ok: true }]; tap('#lk-bio'); await until(() => !open(), 2000);
+      ok('bio: …a fingerprint opens it and clears the wrong-PIN count', !open() && !localStorage.getItem('dp.lockFail'));
+
+      // the clock-back check still decides that the lock is up; the fingerprint is only a way through
+      c1 = B.calls; B.delay = human; B.next = [{ ok: false, reason: 'canceled' }]; _bio.closedAt = null;
+      lockAway(); _lockAway = Date.now() + 10 * 60000; lockBack();
+      ok('bio: a clock set back while away still brings the lock up', open() && !_lk.soft);
+      await until(() => B.calls > c1 && !_bio.busy, 3000); await sleep(10);
+      ok('bio: …the prompt offered, a cancel leaves it locked', open() && B.calls === c1 + 1);
+      B.delay = 0; await keys('1234'); await settled();
+
+      // cold start: lockBoot puts the lock up and offers the prompt
+      ok('bio: a cold start with the lock on offers the prompt', /lockShow\('unlock'\); bioAuto\(\);/.test(lockBoot.toString()));
+
+      // turning it off; the lock going away takes it along
+      c1 = B.calls; page(); await sleep(10); sw().click();
+      ok('bio: turning it off needs no fingerprint, and the PIN lock stays', !bioOn() && lockOn() && B.calls === c1 && toasts.some(m => /Fingerprint unlock is off/.test(m)));
+      B.next = [{ ok: true }]; sw().click(); await until(() => bioOn(), 2000);
+      lockShow('unlock'); tap('#lk-forgot'); $('#lk-codein').value = 'abcde 23456'; tap('#lk-recover'); await until(() => !open(), 4000);
+      ok('bio: the recovery code turns the lock off and fingerprint with it', !lockOn() && !localStorage.getItem('dp.lockbio'));
+      ok('bio: no lock, no switch', (page(), !$('[data-lock-bio]')));
+      localStorage.setItem('dp.lock', JSON.stringify({ v: 1, len: 4, it: 1000, salt, hash: await lockHash('1234', salt, 1000), after: 1 }));
+      localStorage.setItem('dp.lockbio', JSON.stringify({ on: true })); page(); await sleep(10);
+      tap('#lock-off'); await keys('1234'); await until(() => !open(), 4000);
+      ok('bio: Turn the lock off (with the PIN) removes the fingerprint setting too', !lockOn() && !localStorage.getItem('dp.lockbio'));
+      localStorage.setItem('dp.lockbio', JSON.stringify({ on: true }));
+      ok('bio: a stray setting with no PIN lock is off', !bioOn());
+    } catch (e) {
+      ok('bio: suite ran without throwing', false, String(e && e.stack || e).slice(0, 300));
+    } finally {
+      lockHide(); B.hold = false; B.delay = 0;
+      Object.keys(snap).forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); });
+      window.Capacitor = capSnap; if (window.Capacitor === undefined) delete window.Capacitor;
+      _bio.avail = null; _bio.busy = false; _bio.closedAt = null;
+      window.toast = tSnap; settingsPage = null; navigateTo('today');
+    }
+  }
   /* ---------- audit 4: a restore is read-before-write too (dp.pullFirst) ----------
      The pull a restore starts can fail (offline, a slow script). The next save then pushed the
      restored, older state, and the Sheet's saveState_ replaces _State whole: days logged since the
