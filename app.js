@@ -821,6 +821,7 @@ function lockBackPress() {
    person was away for less than the chosen time. A Settings step left open for longer turns
    into the real lock, or Cancel would open the app for whoever picks the phone up. */
 function lockAway() {
+  if (_bio && _bio.busy) _bio.paused = true;   // build 124: something came over an open fingerprint prompt (see bioUnlock)
   if (!lockOn() || _lockAway) return;
   _lockAway = Date.now(); _lockAwayMono = lockMono();
   if (!_lk) lockShow('unlock', { soft: true });
@@ -938,7 +939,7 @@ var BIO_DELAY_MS = 300;    // the auto prompt waits for the app to be fully back
 var BIO_GAP_MS = 1500;     // …and never comes this soon after one closed (some phones pause the app behind it)
 var BIO_STALE_MS = 45000;  // a prompt that never answered stops blocking a retry (the native side gives up at 30 s)
 var BIO_QUICK_MS = 800;    // an auto prompt cancelled sooner than this was interrupted, not refused (see bioUnlock)
-var _bio = { avail: null, checking: false, busy: false, busyAt: 0, closedAt: null, seq: 0 };
+var _bio = { avail: null, checking: false, busy: false, busyAt: 0, closedAt: null, seq: 0, paused: false };
 function bioPlugin() {
   try {
     const p = window.Capacitor && window.Capacitor.Plugins, b = p && p.DaylogBiometric;
@@ -965,15 +966,16 @@ async function bioCheck() {
   return a;
 }
 function bioRecheck() { if (lockOn() && bioPlugin()) bioCheck(); }
-/* One prompt at a time. Settles to { ok: true } or { ok: false, reason }; never throws. */
+/* One prompt at a time. Settles to { ok: true } or { ok: false, reason, ms }; never throws.
+   ms = how long the prompt was up, from the native side (null if it did not say). */
 async function bioAsk(title, subtitle) {
-  const p = bioPlugin(); if (!p) return { ok: false, reason: 'missing' };
-  if (bioBusy()) return { ok: false, reason: 'busy' };
-  const seq = ++_bio.seq; _bio.busy = true; _bio.busyAt = lockMono();
+  const p = bioPlugin(); if (!p) return { ok: false, reason: 'missing', ms: null };
+  if (bioBusy()) return { ok: false, reason: 'busy', ms: null };
+  const seq = ++_bio.seq; _bio.busy = true; _bio.busyAt = lockMono(); _bio.paused = false;
   let r = null;
   try { r = await p.authenticate({ title, subtitle: subtitle || '' }); } catch (e) {}
   if (seq === _bio.seq) { _bio.busy = false; _bio.closedAt = lockMono(); }
-  return r && r.ok === true ? { ok: true } : { ok: false, reason: String((r && r.reason) || 'error') };
+  return r && r.ok === true ? { ok: true } : { ok: false, reason: String((r && r.reason) || 'error'), ms: r && Number.isFinite(r.ms) ? r.ms : null };
 }
 /* Words for a prompt that did not pass. A cancel or "Use PIN" says nothing: the keypad is there. */
 function bioWhy(reason, where) {
@@ -992,11 +994,14 @@ async function bioUnlock(auto, retried) {
   const t0 = lockMono(), r = await bioAsk('Unlock Daylog', '');
   const now = _lk; if (!now || (now.mode !== 'unlock' && now.mode !== 'recover') || now.soft) return;   // the PIN got there first
   if (r.ok) { lockFailClear(); lockHide(); return; }
-  /* An auto prompt that could not show yet, or was closed faster than a person can react: Android
-     evicts the prompt when another window comes up over Daylog at launch (a permission ask did it
-     on the test phone, ~0.5 s in). One quiet retry; a real cancel or "Use PIN" is never retried. */
-  const quick = r.reason === 'canceled' && lockMono() - t0 < BIO_QUICK_MS;
-  if (auto && !retried && (r.reason === 'not-ready' || quick)) { setTimeout(() => { if (!document.hidden && !bioBusy()) bioUnlock(true, true); }, 700); return; }
+  /* An auto prompt that could not show yet, or that something else closed. Android evicts the
+     prompt when another window comes up over Daylog (on the test phone, the notification-permission
+     ask that runs at launch), reports it as a person's cancel, and androidx may hand it over only
+     once Daylog is back in front. So a cancel counts as an interruption when Daylog was paused
+     while the prompt was open, or it closed faster than a person can react (the native ms; the
+     page's own clock is late at launch). One quiet retry; "Use PIN" is never retried. */
+  const interrupted = r.reason === 'canceled' && (_bio.paused || (r.ms != null ? r.ms : lockMono() - t0) < BIO_QUICK_MS);
+  if (auto && !retried && (r.reason === 'not-ready' || interrupted)) { setTimeout(() => { if (!document.hidden && !bioBusy()) bioUnlock(true, true); }, 700); return; }
   const m = bioWhy(r.reason, 'lock');
   if (m && now.mode === 'unlock') { now.msg = m; lockRender(); }
 }

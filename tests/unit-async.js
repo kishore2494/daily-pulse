@@ -1633,6 +1633,30 @@
       c1 = B.calls; _bio.closedAt = null; B.delay = human; B.next = [{ ok: false, reason: 'canceled' }];
       lockAway(); lockBack(); await until(() => B.calls > c1 && !_bio.busy, 3000); await sleep(1000);
       ok('bio: a person\'s cancel of an auto prompt is not retried', open() && B.calls === c1 + 1);
+      // paused while an auto prompt is open (seen on the emulator: the notification-permission ask at
+      // launch evicts the prompt, and the cancel only arrives when Daylog is back in front, 3.3 s later)
+      c1 = B.calls; _bio.closedAt = null; B.hold = true;
+      lockShow('unlock'); bioAuto(); await until(() => B.calls > c1, 2000);
+      lockAway(); B.hold = false; B.next = [{ ok: true }]; B.release({ ok: false, reason: 'canceled', ms: 3272 }); lockBack();
+      await until(() => !open(), 4000);
+      ok('bio: a cancel while Daylog was paused behind the prompt is retried once, and the retry can open it', !open() && B.calls === c1 + 2);
+      c1 = B.calls; _bio.closedAt = null; B.hold = true;
+      lockShow('unlock'); bioAuto(); await until(() => B.calls > c1, 2000);
+      lockAway(); B.hold = false; B.release({ ok: false, reason: 'use-pin', ms: 3000 }); lockBack(); await sleep(1200);
+      ok('bio: …but "Use PIN" while paused is not retried', open() && B.calls === c1 + 1);
+      c1 = B.calls; _bio.closedAt = null; B.hold = true;
+      lockShow('unlock'); bioAuto(); await until(() => B.calls > c1, 2000);
+      lockAway(); B.release({ ok: false, reason: 'canceled', ms: 3000 }); lockBack(); await until(() => B.calls > c1 + 1, 2000);
+      lockAway(); B.hold = false; B.release({ ok: false, reason: 'canceled', ms: 3000 }); lockBack(); await sleep(1200);
+      ok('bio: …and only once: a second interrupted prompt leaves the keypad', open() && B.calls === c1 + 2 && !bioBusy());
+      await keys('1234'); await settled();
+      // the native side's own measure wins over this page's clock (late while the page is still loading)
+      c1 = B.calls; _bio.closedAt = null; B.delay = human; B.next = [{ ok: false, reason: 'canceled', ms: 300 }, { ok: true }];
+      lockShow('unlock'); bioAuto(); await until(() => !open(), 5000);
+      ok('bio: evicted 0.3 s in by the native clock, though the page saw it late: retried', !open() && B.calls === c1 + 2);
+      c1 = B.calls; _bio.closedAt = null; B.delay = 0; B.next = [{ ok: false, reason: 'canceled', ms: 2500 }];
+      lockShow('unlock'); bioAuto(); await until(() => B.calls > c1 && !_bio.busy, 3000); await sleep(1000);
+      ok('bio: a prompt up for 2.5 s by the native clock was a person: not retried', open() && B.calls === c1 + 1);
       B.delay = 0; B.next = []; await keys('1234'); await settled();
 
       // during a PIN wait (too many wrong PINs) the fingerprint still works
