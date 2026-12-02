@@ -1,3 +1,10 @@
+## 2026-12-02 — website deploy: Google Analytics removed, privacy policy updated
+
+- Kishore chose to remove GA (privacy is the selling point). Tag gone from 140 pages + `tools/gen-seo-pages.mjs` +
+  `factory-data.json`. privacy.html: microphone section covers voice notes/recordings (on the phone only, recordings
+  not in backups, background only after you start it, with a notification); "Our website has no analytics, ads or
+  trackers either"; effective date 2 December 2026. Deployed (app still v282); verified live.
+
 ## 2026-12-02 — Play bulk reports readable; build 123 demo video; Reddit post
 
 - `play.mjs metrics` works now (the bulk-report permission took ~3 days to reach the bucket). Nov 1–27: 123 user
