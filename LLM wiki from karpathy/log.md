@@ -1,3 +1,12 @@
+## 2026-12-03 — Patterns: screen-time mood line gets the honesty floor (d1fa72e, not deployed)
+
+- Reddit (r/SideProject, u/MobileXapps) flagged "Heavy screen days cost you −1.2 mood" as possible noise. True: it
+  fired at 6 paired days (2 per third) with no count. Now: ≥14 days with screen time + mood, ≥5 days in each third,
+  confidence from the same formula as the other insights (high n≥30 & effect/sd≥0.5; medium ≥0.3), low confidence
+  hidden, sub-line ends "(N days · X confidence)". 4 unit tests (6/12 days hidden, 20 shown with count). 4 TZ pass.
+- Same reader asked about moving phones: already covered by Settings ▸ Backup & restore (one file: days, photos,
+  voice notes; recordings excluded). Ships with the next "deploy".
+
 ## 2026-12-02 — v284 LIVE: Focus tab opens Focus space; fingerprint web side
 
 - Kishore: "make Focus straight Focus space, a small button for plain Pomodoro, keep Timebox a separate tab". Focus tab
