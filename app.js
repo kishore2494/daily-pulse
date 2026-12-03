@@ -5921,11 +5921,16 @@ function computePatterns() {
 
   const hsAll = healthStore(); const scrPairs = [];
   Object.keys(hsAll).forEach(d => { const sc = hsAll[d].screenMin, m = num(d, 'mood'); if (sc != null && m != null) scrPairs.push([sc, m]); });
-  if (scrPairs.length >= 6) { const sorted = [...scrPairs].sort((a, b) => a[0] - b[0]); const third = Math.floor(sorted.length / 3);
+  // Same honesty floor as the other insights (a Reddit reader rightly flagged that 6 days
+  // was noise): at least 14 days with both numbers, 5 in each third, the day count shown,
+  // and nothing at low confidence.
+  if (scrPairs.length >= 14) { const sorted = [...scrPairs].sort((a, b) => a[0] - b[0]); const third = Math.floor(sorted.length / 3);
     const lo = sorted.slice(0, third), hi = sorted.slice(-third);
-    if (lo.length >= 2 && hi.length >= 2) { const dlt = avg(lo.map(p => p[1])) - avg(hi.map(p => p[1]));
-      if (dlt >= 0.7) out.push({ ico: 'phone', w: 4, head: `Heavy screen days cost you −${dlt.toFixed(1)} mood`,
-        sub: `Your heaviest screen days (~${fmtMin(Math.round(dpMedian(hi.map(p => p[0]))))}) average mood <b>${avg(hi.map(p => p[1])).toFixed(1)}</b> vs <b>${avg(lo.map(p => p[1])).toFixed(1)}</b> on the lightest.` }); } }
+    if (lo.length >= 5 && hi.length >= 5) { const dlt = avg(lo.map(p => p[1])) - avg(hi.map(p => p[1]));
+      const sd = dpStd(lo.concat(hi).map(p => p[1])) || 1, n = scrPairs.length;
+      const conf = (n >= 30 && dlt / sd >= 0.5) ? 'high' : (dlt / sd >= 0.3 ? 'medium' : 'low');
+      if (dlt >= 0.7 && conf !== 'low') out.push({ ico: 'phone', w: 4, head: `Heavy screen days cost you −${dlt.toFixed(1)} mood`,
+        sub: `Your heaviest screen days (~${fmtMin(Math.round(dpMedian(hi.map(p => p[0]))))}) average mood <b>${avg(hi.map(p => p[1])).toFixed(1)}</b> vs <b>${avg(lo.map(p => p[1])).toFixed(1)}</b> on the lightest (${n} days · ${conf} confidence).` }); } }
 
   // 7 — your logging blind spot (weekday you most often miss, last 28 days)
   if (dates.length >= 7) {

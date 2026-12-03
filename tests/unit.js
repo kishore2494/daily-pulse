@@ -131,6 +131,19 @@
   ok('sleep sweet spot detected', pats.some(p => /sleep sweet spot/i.test(p.head)), pats.map(p => p.head).join('|'));
   ok('habit lift detected', pats.some(p => /lifts your mood/i.test(p.head)));
   ok('patterns escape labels', !pats.some(p => /<img|onerror/i.test(p.head)));
+  // Screen-time → mood: needs 14 paired days and shows the count (6 days was noise)
+  const scrRun = (days) => {
+    const E = {}, H = {};
+    for (let i = 1; i <= days; i++) { const d = addDays(todayStr(), -i), heavy = i % 2 === 0;
+      E[d] = { mood: heavy ? 4 : 8, energy: 6 }; H[d] = { screenMin: heavy ? 420 : 90 }; }
+    localStorage.setItem('dp.entries', JSON.stringify(E)); localStorage.setItem('dp.health', JSON.stringify(H));
+    return computePatterns().find(p => /Heavy screen days cost you .* mood/.test(p.head));
+  };
+  ok('screen insight hidden on 6 days', !scrRun(6));
+  ok('screen insight hidden on 12 days', !scrRun(12));
+  const scr20 = scrRun(20);
+  ok('screen insight shown on 20 days', !!scr20);
+  ok('screen insight shows its day count + confidence', scr20 && /\(20 days · (medium|high) confidence\)/.test(scr20.sub), scr20 && scr20.sub);
   if (pSnapE != null) localStorage.setItem('dp.entries', pSnapE); else localStorage.removeItem('dp.entries');
   if (pSnapT != null) localStorage.setItem('dp.timelog', pSnapT); else localStorage.removeItem('dp.timelog');
   if (pSnapH != null) localStorage.setItem('dp.health', pSnapH); else localStorage.removeItem('dp.health');
