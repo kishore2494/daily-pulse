@@ -1,4 +1,4 @@
-## 2026-12-08 — Trips (GPS walks, runs, rides) built on a branch + native build 125 (NOT deployed, NOT uploaded)
+## 2026-12-08 — Trips (GPS walks, runs, rides) merged into main + native build 125 built (NOT deployed, NOT uploaded)
 
 - Kishore chose "record trips with phone GPS" and "route shape only". Web: app.js `TRIPS` block (drawer row,
   live view, list, detail page with canvas route + stats + height chart, day page section, Stats ▸ Health card),
@@ -9,7 +9,7 @@
 - Branch `worktree-agent-a149624aaa040e6b7`; merge + deploy need Kishore's word. Build 125 replaces 123/124 for
   upload (it contains both).
 
-## 2026-12-08 — Muscle map built (3D figure of load and recovery; branch only, NOT merged or deployed)
+## 2026-12-08 — Muscle map merged into main (3D figure of load and recovery; What's new w47; NOT deployed)
 
 - Kishore picked "a 3D figure you can rotate" after seeing a training app show recovery on a body. Built our
   own: `body3d.js` (new, ~23 KB, WebGL, no library, lazy-loaded, precached in sw.js) + one "GYM ▸ MUSCLE MAP"
