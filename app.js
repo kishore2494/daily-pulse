@@ -7362,7 +7362,7 @@ function renderDash() {
   // The other tabs are pre-built STRINGS; the trophy case is a function, so it is called
   // here rather than put in the map — a function reference would stringify its own source
   // into the page. It is also the only tab that replays full history, so it stays lazy.
-  const body = { overview: overviewHTML, time: timeHTML, check: checkHTML, health: healthHTML }[dashTab] || overviewHTML;
+  const body = { overview: overviewHTML, time: timeHTML, check: checkHTML, health: healthHTML + tripHealthCardHTML() }[dashTab] || overviewHTML;
   document.getElementById('s-dash').innerHTML = sampleBannerHTML('these trends') + `
     <div class="seg-row">${TABS.map(([k, l]) => `<button class="seg-btn ${dashTab===k?'on':''}" data-dashtab="${k}">${l}</button>`).join('')}</div>
     ${/* Overview carries the picker inside its body, above the cards it drives */''}
@@ -7704,7 +7704,7 @@ function historyDayHTML(d) {
 
   const mems = memsOn(d);
   const memHTML = mems.length ? `<div class="mem-grid hd-mems">${mems.map(m => memCardHTML(m, 'data-hday-mem')).join('')}</div>` : '';
-  const nothing = !en && !tiles.length && !items.length && !clips.length && !exDone.length && !plan && !money && !notesHTML && !mems.length;
+  const nothing = !en && !tiles.length && !items.length && !clips.length && !exDone.length && !plan && !money && !notesHTML && !mems.length && !tripsOn(d).length;
   return `<div class="hd-nav">
       <button class="back-btn" data-hday-back>← ${_dayFrom ? escapeHtml(dayFromLabel(_dayFrom.screen)) : 'All days'}</button>
       <span class="hd-step">
@@ -7722,6 +7722,7 @@ function historyDayHTML(d) {
     ${sec('check', 'Checklist', habs + (en && en.hnotes ? `<div class="hd-hnotes">${Object.keys(en.hnotes).filter(k => hnoteGet(en, k)).map(k => `<div class="hd-hnote"><b>${escapeHtml((habitCfg().find(h => h.key === k) || {}).label || k)}</b> ${hdText(en.hnotes[k])}</div>`).join('')}</div>` : ''), en && HABITS.length ? hDone + ' of ' + HABITS.length + ' done' : '')}
     ${sec('clock', 'Where the time went', timeHTML)}
     ${sec('dumbbell', 'Workout', gym)}
+    ${sec('route', 'Trips', tripDayHTML(d))}
     ${sec('calendar', 'Done &amp; planned', plan)}
     ${sec('wallet', 'Money', money, out ? finFmt(out, { noPaise: true }) + ' out' : '')}
     ${sec('note', 'Notes from this day', notesHTML)}
@@ -12146,7 +12147,7 @@ document.addEventListener('click', async (ev) => {
     // The photo database must really go too. A flag survives the reload so a delete that was
     // blocked or slow is finished at the next start; the time limit means the reload always comes.
     try { localStorage.setItem('dp.mediaWipe', '1'); } catch (e) {}
-    const wiped = Promise.all([mediaWipe(), recWipe()]).then(([ok, ok2]) => { if (ok && ok2) localStorage.removeItem('dp.mediaWipe'); });
+    const wiped = Promise.all([mediaWipe(), recWipe(), tripWipe()]).then(([ok, ok2]) => { if (ok && ok2) localStorage.removeItem('dp.mediaWipe'); });
     Promise.all([Promise.race([wiped, new Promise(r => setTimeout(r, 5000))]), new Promise(r => setTimeout(r, 900))])
       .then(() => location.reload());
     return;
@@ -14257,6 +14258,7 @@ const BACKUP_KEYS = ['entries', 'tasks', 'notes', 'plans', 'projects', 'pjnames'
   'intentcfg',                      // the morning intention: on/off, and that its offer was answered
   'focusspace',                     // Focus space: last scene, sound mixes, volume (Your photo rides the media section)
   'pomomin',                        // focus minutes per day, from each session's own length (pomohist keeps the counts)
+  'trips',                          // GPS trips (Play build 125+ or a browser): in the backup file, never in the Sheet sync
   /* Added v231, and the v231 note about it was WRONG. dp.settings — name, reminder time, sync
      URL — was never actually being lost: backupBlob() special-cased it as `{ settings:
      DB.settings() }` and importData had a matching `d.settings` branch, both there since the
@@ -14302,6 +14304,7 @@ const BACKUP_EXCLUDED = [
   'fbDraft',                           // an unsent feedback message on this install
   'lock', 'lockFail',                  // v273: this phone's PIN lock and its wrong-try count; a restore must not lock anyone out
   'lockbio',                           // build 124: fingerprint unlock; fingerprints are per phone, and turning it on needs a touch there
+  'tripLive',                          // a browser trip still recording on this install (its fixes so far); saved as a trip at the next start
 ];
 /* Sections of the backup FILE that are not localStorage keys, so the BACKUP_KEYS loop cannot
    carry them; each has its own export and restore code. `_media` is the photos and voice notes
@@ -16541,6 +16544,802 @@ document.addEventListener('click', (ev) => {
   if (d.filmMake !== undefined) { filmRecStart(); return; }
   if (d.filmSend !== undefined) { filmSend(); return; }
 });
+
+/* ============================================================
+   TRIPS — record a walk, run or ride with the phone's GPS (2026-12-08)
+   Kishore chose "record trips with phone GPS" and "route shape only": the route is drawn on a
+   plain canvas. No map tiles, no network call, nothing leaves the phone.
+
+   Two engines behind one screen, like Recordings:
+   - the native `DaylogTrip` plugin (Play build 125+): TripService, a foreground service of type
+     "location", reads GPS fixes and appends every one to an app-private file as it arrives, so a
+     WebView or app death loses nothing. It keeps going with the screen off; its notification
+     shows the time and distance with a Stop button, and it stops itself after 12 hours. This
+     side reads the fixes (`points({id, from})`), saves the trip, then `discard`s the file. A trip
+     that ended while Daylog was closed (Stop in the notification, the 12-hour stop, the process
+     killed) is in `status().pending` and is saved at the next start or return.
+   - navigator.geolocation.watchPosition in a browser: records only while the page is open. The
+     screen is kept on (wake lock) and the accepted fixes go to dp.tripLive every few seconds,
+     so a tab that closed mid-trip still saves what it had at the next start.
+   Play builds 124 and older have neither (their WebView has no location permission): the
+   screen says the next app update brings it, and offers no Start button.
+
+   The maths (pure, tests/unit.js): haversine distance; fixes worse than ±30 m dropped; a step
+   smaller than the fixes' own uncertainty is jitter, not movement; jumps no walker or car makes
+   dropped; moving time; max speed over at least 10 s; climb counted top to bottom once a
+   swing is 5 m tall;
+   Douglas–Peucker down to ≤800 points; 1e-5° (~1 m), 1 s and 1 m rounding, in one
+   polyline-style string.
+
+   Store: dp.trips = [{ id, kind, start, end, day, dist (m), moving (ms), maxSpd (m/s), gain,
+   loss, alt (has altitude), n (fixes received), pts (encoded), src }], newest first. The raw
+   track is not kept, so the stats are worked out once, at save, and stored with it. In
+   BACKUP_KEYS; NOT synced to the Sheet (where you went does not belong in a spreadsheet cell;
+   pushState names what it sends, and this is not in it).
+   `var` throughout: the drawer, the day page, show() and Back read these, and may run before
+   this part of app.js has been evaluated (a `let` would throw there instead of saying "none").
+   ============================================================ */
+var TRIP_KINDS = [
+  { k: 'walk', l: 'Walk', e: '🚶', n: 'walk', pace: true, cap: 12 },
+  { k: 'run', l: 'Run', e: '🏃', n: 'run', pace: true, cap: 12 },
+  { k: 'cycle', l: 'Cycle', e: '🚴', n: 'ride', cap: 30 },
+  { k: 'scooter', l: 'Scooter', e: '🛵', n: 'scooter ride', cap: 45 },
+  { k: 'drive', l: 'Drive', e: '🚗', n: 'drive', cap: 75 },
+];
+var TRIP_ACC_MAX = 30;           // m: a fix less sure of itself than this is dropped
+var TRIP_STEP_MIN = 3;           // m: the smallest step that can count as moving
+var TRIP_STEP_MAX = 20;          // m: the most the accuracy rule may ask for
+var TRIP_STILL_SPD = 0.3;        // m/s: the receiver says you are standing still
+var TRIP_MOVE_SPD = 0.5;         // m/s: slower than this is not moving time
+var TRIP_MAXPTS = 800;           // points kept per trip
+var TRIP_EPS_MIN = 1.5;          // m: a bend smaller than this is not worth a point
+var TRIP_ALT_BAND = 5;           // m: GPS height wobbles; a climb counts once past this
+var TRIP_CAP_MS = 12 * 3600 * 1000;   // a trip stops itself after 12 hours (the native side too)
+var TRIP_MIN_DIST = 10;          // m: shorter than this is not a trip
+var TRIP_PAGE = 1000;            // fixes per points() call
+var _trip = null;                // the live trip: { src, id, kind, start, fst, pts, dist, moving, n, from, fix, gps, … }
+var _tripOpen = null;            // the trip whose page is open
+var _tripFromDay = null;         // …opened from that day's page: Back goes there
+var _tripIssue = null;           // why Start did not start: denied | precise | gps | failed | web-denied
+var _tripKind = null;            // the kind picked on the Start card
+var _tripTick = null, _tripBusy = false, _tripBootP = null, _tripHooked = false, _tripChain = null;
+var _tripSettling = new Set(), _tripWiped = false;   // _tripWiped: Delete everything ran; nothing is saved until the reload
+
+/* ---------- pure parts (tests/unit.js) ---------- */
+function tripKind(k) { return TRIP_KINDS.find(x => x.k === k) || TRIP_KINDS[0]; }
+/* Great-circle distance in metres (mean Earth radius). */
+function tripHav(lat1, lon1, lat2, lon2) {
+  const r = Math.PI / 180, dLat = (lat2 - lat1) * r, dLon = (lon2 - lon1) * r;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371008.8 * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+/* One fix from either engine: a native row [t, lat, lon, acc, alt, spd] (-1 or null = unknown),
+   or a GeolocationPosition. */
+function tripFix(a) {
+  const n = v => v == null || v === '' || !isFinite(+v) ? null : +v;
+  if (Array.isArray(a)) {
+    const acc = n(a[3]), spd = n(a[5]);
+    return { t: +a[0], lat: +a[1], lon: +a[2], acc: acc == null || acc < 0 ? null : acc, alt: n(a[4]), spd: spd == null || spd < 0 ? null : spd };
+  }
+  const c = a && a.coords; if (!c) return null;
+  return { t: +a.timestamp || Date.now(), lat: +c.latitude, lon: +c.longitude, acc: n(c.accuracy), alt: n(c.altitude), spd: n(c.speed) };
+}
+function tripFilterInit(kind) { return { cap: tripKind(kind).cap, last: null, rej: 0 }; }
+/* Keep this fix? Compared with the last one kept, never with the last one seen, so slow
+   movement adds up until it is a real step. */
+function tripFilterStep(st, p) {
+  if (!p || !isFinite(p.lat) || !isFinite(p.lon) || !isFinite(p.t) || Math.abs(p.lat) > 90 || Math.abs(p.lon) > 180 || (p.lat === 0 && p.lon === 0)) return false;
+  const acc = p.acc == null ? 10 : +p.acc;
+  if (!(acc <= TRIP_ACC_MAX)) return false;
+  const L = st.last;
+  if (!L) { st.last = p; return true; }
+  if (p.t <= L.t) return false;
+  const d = tripHav(L.lat, L.lon, p.lat, p.lon), dt = (p.t - L.t) / 1000;
+  /* Jitter: standing still, the fixes wander around you by about their own accuracy. A step
+     smaller than that is the receiver, not you. When the receiver measures your speed itself
+     (Doppler, independent of position) it decides: moving → small steps count, still → the
+     drift needs twice the room. */
+  let need = Math.max(TRIP_STEP_MIN, Math.min(TRIP_STEP_MAX, 0.8 * (acc + (L.acc == null ? 10 : +L.acc)) / 2));
+  if (p.spd != null && p.spd >= 1) need = TRIP_STEP_MIN;
+  else if (p.spd != null && p.spd < TRIP_STILL_SPD) need *= 2;
+  if (d < need) return false;
+  // A jump faster than this kind of trip can go is a bad fix. Six in a row: believe them (a tunnel, a cold start).
+  if (d / dt > st.cap && ++st.rej <= 5) return false;
+  st.rej = 0; st.last = p; return true;
+}
+function tripFilter(fixes, kind) { const st = tripFilterInit(kind); return (fixes || []).filter(p => tripFilterStep(st, p)); }
+/* Distance, moving time, top speed and climb of the kept fixes. Top speed is over at least
+   10 s, so one jumpy pair of fixes is never a record. Height: a 5 m dead band, or GPS height's
+   wobble would add a climb to a flat walk. */
+function tripStats(pts, start, end) {
+  pts = pts || [];
+  let dist = 0, moving = 0, maxSpd = 0, gain = 0, loss = 0, ref = null, hasAlt = false;
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], d = tripHav(a.lat, a.lon, b.lat, b.lon), dt = (b.t - a.t) / 1000;
+    dist += d; cum.push(dist);
+    if (dt > 0 && d / dt >= TRIP_MOVE_SPD) moving += dt * 1000;
+  }
+  for (let i = 0, j = 0; i < pts.length; i++) {
+    while (j < pts.length && pts[j].t - pts[i].t < 10000) j++;
+    if (j >= pts.length) break;
+    const sp = (cum[j] - cum[i]) / ((pts[j].t - pts[i].t) / 1000);
+    if (sp > maxSpd) maxSpd = sp;
+  }
+  if (!maxSpd && pts.length > 1) { const dt = (pts[pts.length - 1].t - pts[0].t) / 1000; if (dt > 0) maxSpd = dist / dt; }
+  // Climb and descent, top to bottom: a swing counts in full once it is TRIP_ALT_BAND tall, so
+  // GPS height wobble smaller than that adds nothing and a real hill is not cut short at its top.
+  let lo = null, hi = null, ext = 0, dir = 0;
+  pts.forEach(p => {
+    if (p.alt == null || !isFinite(p.alt)) return;
+    const a = p.alt; hasAlt = true;
+    if (ref == null) { ref = lo = hi = a; return; }
+    if (!dir) {
+      lo = Math.min(lo, a); hi = Math.max(hi, a);
+      if (a - lo >= TRIP_ALT_BAND) { dir = 1; ref = lo; ext = a; } else if (hi - a >= TRIP_ALT_BAND) { dir = -1; ref = hi; ext = a; }
+    } else if (dir > 0) {
+      if (a > ext) ext = a; else if (ext - a >= TRIP_ALT_BAND) { gain += ext - ref; ref = ext; ext = a; dir = -1; }
+    } else if (a < ext) ext = a; else if (a - ext >= TRIP_ALT_BAND) { loss += ref - ext; ref = ext; ext = a; dir = 1; }
+  });
+  if (dir > 0) gain += ext - ref; else if (dir < 0) loss += ref - ext;
+  const s = +start || (pts[0] ? pts[0].t : 0);
+  const e = Math.max(+end || 0, pts.length ? pts[pts.length - 1].t : 0, s);
+  return { dist, moving: Math.min(moving, e - s), dur: e - s, maxSpd, gain, loss, hasAlt };
+}
+/* Douglas–Peucker, ranked: every point gets the error it would leave if dropped (capped by its
+   parent's, so a kept point's parent is always kept too), then the most important ones are
+   kept, at most `max` and none below TRIP_EPS_MIN. Distances in metres on a local flat
+   projection; to a segment, not a line, so a loop that ends where it began still works. */
+function tripSimplify(pts, max) {
+  max = Math.max(2, max || TRIP_MAXPTS);
+  pts = pts || [];
+  if (pts.length > 40000) { const k = Math.ceil(pts.length / 40000), last = pts.length - 1; pts = pts.filter((p, i) => i % k === 0 || i === last); }
+  const n = pts.length; if (n <= 2) return pts.slice();
+  const k = 6371008.8 * Math.PI / 180, kx = k * Math.cos(pts[0].lat * Math.PI / 180);
+  const X = pts.map(p => p.lon * kx), Y = pts.map(p => p.lat * k);
+  const sig = new Float64Array(n), ord = new Int32Array(n), stack = [[0, n - 1, Infinity]];
+  let found = 0;
+  while (stack.length) {
+    const [a, b, cap] = stack.pop();
+    if (b - a < 2) continue;
+    const dx = X[b] - X[a], dy = Y[b] - Y[a], L2 = dx * dx + dy * dy;
+    let best = -1, bi = a + 1;
+    for (let i = a + 1; i < b; i++) {
+      let t = L2 ? ((X[i] - X[a]) * dx + (Y[i] - Y[a]) * dy) / L2 : 0;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const d = Math.hypot(X[i] - X[a] - t * dx, Y[i] - Y[a] - t * dy);
+      if (d > best) { best = d; bi = i; }
+    }
+    const s = Math.min(best, cap);
+    sig[bi] = s; ord[bi] = ++found;
+    stack.push([a, bi, s], [bi, b, s]);
+  }
+  const idx = [];
+  for (let i = 1; i < n - 1; i++) if (sig[i] >= TRIP_EPS_MIN) idx.push(i);
+  idx.sort((i, j) => sig[j] - sig[i] || ord[i] - ord[j]);
+  const keep = idx.slice(0, max - 2).sort((i, j) => i - j);
+  return [pts[0]].concat(keep.map(i => pts[i]), [pts[n - 1]]);
+}
+/* Google's polyline varint, four numbers a point: lat and lon in 1e-5° (~1 m), seconds since
+   the start, metres of height (0 steps when the trip has none), each as the change from the
+   point before. Plain ASCII, so it sits in JSON as is (a backslash costs one extra byte). */
+function tripVar(v) {
+  v = v < 0 ? ~(v << 1) : v << 1;
+  let s = '';
+  while (v >= 0x20) { s += String.fromCharCode((0x20 | (v & 0x1f)) + 63); v >>>= 5; }
+  return s + String.fromCharCode(v + 63);
+}
+function tripEncode(pts, t0) {
+  let out = '', a = 0, b = 0, c = 0, e = 0, alt = 0;
+  for (const p of pts || []) if (p.alt != null && isFinite(p.alt)) { alt = Math.round(p.alt); break; }
+  for (const p of pts || []) {
+    const la = Math.round(p.lat * 1e5), lo = Math.round(p.lon * 1e5), t = Math.round((p.t - t0) / 1000);
+    if (p.alt != null && isFinite(p.alt)) alt = Math.round(p.alt);
+    out += tripVar(la - a) + tripVar(lo - b) + tripVar(t - c) + tripVar(alt - e);
+    a = la; b = lo; c = t; e = alt;
+  }
+  return out;
+}
+function tripDecode(s, t0) {
+  s = String(s || '');
+  const out = [], v = [0, 0, 0, 0];
+  let i = 0, k = 0;
+  while (i < s.length) {
+    let r = 0, sh = 0, ch;
+    do { ch = s.charCodeAt(i++) - 63; r |= (ch & 0x1f) << sh; sh += 5; } while (ch >= 0x20 && i < s.length && sh < 35);
+    v[k] += (r & 1) ? ~(r >> 1) : (r >> 1);
+    if (++k === 4) { out.push({ lat: v[0] / 1e5, lon: v[1] / 1e5, t: (+t0 || 0) + v[2] * 1000, alt: v[3] }); k = 0; }
+  }
+  return out;
+}
+/* A trip record from what was recorded, or null when there is no route to keep. `fixes` are
+   run through the filter here; `accepted` were already (the live view filtered them as they came). */
+function tripMake(o) {
+  const kind = tripKind(o && o.kind).k;
+  const pts = o && Array.isArray(o.accepted) ? o.accepted.filter(p => p && isFinite(p.lat) && isFinite(p.lon) && isFinite(p.t)) : tripFilter(o && o.fixes, kind);
+  if (pts.length < 2) return null;
+  const st = tripStats(pts, o.start, o.end);
+  if (st.dist < TRIP_MIN_DIST) return null;
+  const start = +o.start || pts[0].t;
+  return {
+    id: String(o.id), kind, start, end: start + st.dur, day: todayStr(new Date(start)),
+    dist: Math.round(st.dist), moving: Math.round(st.moving), maxSpd: Math.round(st.maxSpd * 100) / 100,
+    gain: Math.round(st.gain), loss: Math.round(st.loss), alt: st.hasAlt,
+    n: +o.n || (Array.isArray(o.fixes) ? o.fixes.length : pts.length), pts: tripEncode(tripSimplify(pts, TRIP_MAXPTS), start), src: o.src === 'web' ? 'web' : 'native',
+  };
+}
+function tripDist(m) { m = +m || 0; return m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(m < 100000 ? 2 : 1) + ' km'; }
+function tripSpd(v) { return (Math.max(0, +v || 0) * 3.6).toFixed(1) + ' km/h'; }
+/* Minutes per km; a dash when there is nothing to divide, or slower than 99:59. */
+function tripPace(ms, m) {
+  if (!(m > 0) || !(ms > 0)) return '–';
+  const s = Math.round(ms / 1000 / (m / 1000));
+  return s > 5999 ? '–' : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' /km';
+}
+function tripTitle(t) {
+  const h = new Date(+t.start).getHours();
+  return (h >= 5 && h < 12 ? 'Morning ' : h >= 12 && h < 17 ? 'Afternoon ' : h >= 17 && h < 21 ? 'Evening ' : 'Night ') + tripKind(t.kind).n;
+}
+
+/* ---------- the store ---------- */
+function tripOk(r) { return !!(r && typeof r === 'object' && typeof r.id === 'string' && r.id && +r.start > 0 && typeof r.pts === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.day)); }
+function tripsAll() { const v = safeParse(localStorage.getItem('dp.trips'), []); return Array.isArray(v) ? v.filter(tripOk) : []; }
+function tripsSave(list) { return safeSet('dp.trips', JSON.stringify(list.slice().sort((a, b) => b.start - a.start))); }
+function tripAdd(rec) { return tripsSave(tripsAll().filter(t => t.id !== rec.id).concat([rec])); }
+function tripsOn(d) { return tripsAll().filter(t => t.day === d).sort((a, b) => a.start - b.start); }
+function tripById(id) { return tripsAll().find(t => t.id === id) || null; }
+
+/* ---------- engines ---------- */
+function tripNative() {
+  const p = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.DaylogTrip;
+  return p && typeof p.start === 'function' ? p : null;
+}
+/* native | web (a browser, while the page is open) | update (an older Play build) | none */
+function tripMode() {
+  if (tripNative()) return 'native';
+  if (nativeShell()) return 'update';
+  return navigator.geolocation && typeof navigator.geolocation.watchPosition === 'function' ? 'web' : 'none';
+}
+function tripLiveNew(src, id, kind, start) {
+  return { src, id: String(id), kind: tripKind(kind).k, start: +start || Date.now(), fst: tripFilterInit(kind), pts: [], dist: 0, moving: 0, n: 0, from: 0, fix: null, fixAt: 0, gps: 'wait', stopping: false, tk: 0 };
+}
+/* One fix into the live trip: counted, shown, and kept if the filter keeps it. */
+function tripFeed(tr, p) {
+  if (!tr || !p) return false;
+  tr.n++; tr.fix = p; tr.fixAt = Date.now();
+  if (tr.gps !== 'denied') tr.gps = 'ok';
+  if (!tripFilterStep(tr.fst, p)) return false;
+  const L = tr.pts[tr.pts.length - 1];
+  if (L) { const d = tripHav(L.lat, L.lon, p.lat, p.lon), dt = (p.t - L.t) / 1000; tr.dist += d; if (dt > 0 && d / dt >= TRIP_MOVE_SPD) tr.moving += dt * 1000; }
+  tr.pts.push(p);
+  return true;
+}
+function tripNowSpd(tr) {
+  const f = tr && tr.fix; if (!f || Date.now() - tr.fixAt > 8000) return 0;
+  if (f.spd != null) return f.spd;
+  const P = tr.pts, n = P.length; if (n < 2) return 0;
+  const a = P[n - 2], b = P[n - 1], dt = (b.t - a.t) / 1000;
+  return dt > 0 && dt <= 30 && Date.now() - tr.fixAt < 8000 ? tripHav(a.lat, a.lon, b.lat, b.lon) / dt : 0;
+}
+
+/* Start: pick the engine, ask for what it needs, and say plainly what is missing. */
+async function tripStart(kind) {
+  if (_tripBusy || _trip) return;
+  _tripBusy = true; _tripIssue = null; _tripKind = tripKind(kind).k;
+  tripPaint();
+  try {
+    const m = tripMode();
+    if (m === 'native') await tripNativeStart(_tripKind);
+    else if (m === 'web') await tripWebStart(_tripKind);
+  } catch (e) { _tripIssue = 'failed'; }
+  finally { _tripBusy = false; tripPaint(); }
+}
+async function tripNativeStart(kind) {
+  const P = tripNative();
+  await tripAttach();   // one already running (started before a reload) is picked up, never started twice
+  if (_trip) return;
+  let perm = null;
+  try { perm = await P.permission(); } catch (e) {}
+  if (perm && perm.location !== 'granted') { try { perm = await P.requestPermission(); } catch (e) {} }
+  if (!perm || perm.location !== 'granted') { _tripIssue = 'denied'; return; }
+  if (perm.precise === false) { _tripIssue = 'precise'; return; }
+  if (perm.gps === false) { _tripIssue = 'gps'; return; }
+  // the notification is how a trip running with the screen off is seen and stopped
+  try { const LN = window.Capacitor.Plugins.LocalNotifications; if (LN && LN.checkPermissions && LN.requestPermissions && (await LN.checkPermissions()).display === 'prompt') await LN.requestPermissions(); } catch (e) {}
+  let r;
+  try { r = await P.start({ kind }); }
+  catch (e) {
+    const c = String((e && e.code) || '');
+    if (c === 'busy') { await tripAttach(); return; }
+    _tripIssue = c === 'permission' ? 'denied' : c === 'precise' ? 'precise' : c === 'gps_off' ? 'gps' : 'failed';
+    return;
+  }
+  _trip = tripLiveNew('native', r.id, kind, r.startedAt);
+  tripTickStart();
+}
+/* Serialised: start-up, a return to the app and the plugin's event can all ask at once. */
+function tripAttach() {
+  const run = async () => {
+    const P = tripNative(); if (!P || _tripWiped) return;
+    tripHook();
+    let st = null;
+    try { st = await P.status(); } catch (e) { return; }
+    if (!st) return;
+    if (st.running && st.id) {
+      if (!_trip || _trip.id !== String(st.id)) _trip = tripLiveNew('native', st.id, st.kind, st.startedAt);
+      if (st.gps === false) _trip.gps = 'off'; else if (_trip.gps === 'off') _trip.gps = 'wait';
+      await tripPull(_trip);
+      tripTickStart();
+    } else if (_trip && _trip.src === 'native' && !_trip.stopping) { _trip = null; tripTickStop(); }   // it ended while we were away
+    for (const p of (Array.isArray(st.pending) ? st.pending : [])) await tripSettle(p);
+    tripPaint();
+  };
+  _tripChain = (_tripChain || Promise.resolve()).then(run, run).catch(() => {});
+  return _tripChain;
+}
+function tripHook() {
+  const P = tripNative(); if (_tripHooked || !P || typeof P.addListener !== 'function') return;
+  _tripHooked = true;
+  try { const l = P.addListener('tripState', tripOnState); if (l && l.catch) l.catch(() => {}); } catch (e) {}
+}
+/* From the service: started, stopped (here, from the notification, at 12 h), GPS on or off. */
+function tripOnState(s) {
+  if (!s) return;
+  if (s.running) {
+    if (_trip && _trip.id === String(s.id)) { if (s.gps === false) _trip.gps = 'off'; else if (_trip.gps === 'off') _trip.gps = 'wait'; tripLivePaint(); }
+    return;
+  }
+  tripAttach();
+}
+/* Read the fixes the service wrote since the last read. One read at a time per trip. */
+function tripPull(tr) {
+  const P = tripNative(); if (!P || !tr) return Promise.resolve();
+  if (tr.pullP) return tr.pullP;
+  tr.pullP = (async () => {
+    for (let guard = 0; guard < 500; guard++) {
+      const r = await P.points({ id: tr.id, from: tr.from, limit: TRIP_PAGE });
+      const rows = (r && Array.isArray(r.points)) ? r.points : [];
+      rows.forEach(a => tripFeed(tr, tripFix(a)));
+      tr.from += rows.length;
+      if (rows.length < TRIP_PAGE) break;
+    }
+  })().catch(() => {}).then(() => { tr.pullP = null; });
+  return tr.pullP;
+}
+/* A trip the service has finished: read the rest, save it, then let the service delete its file.
+   The file is deleted only once the trip is in dp.trips, so a full phone or a kill in between
+   leaves it to be saved next time. */
+async function tripSettle(p) {
+  if (!p || !p.id || _tripSettling.has(String(p.id)) || _tripWiped) return;
+  const id = String(p.id), P = tripNative();
+  _tripSettling.add(id);
+  try {
+    if (tripById(id)) { try { await P.discard({ id }); } catch (e) {} return; }   // saved before; the delete was cut off
+    const tr = _trip && _trip.id === id ? _trip : tripLiveNew('native', id, p.kind, p.startedAt);
+    await tripPull(tr);
+    const rec = tripMake({ id, kind: tr.kind, start: tr.start, end: +p.endedAt || Date.now(), accepted: tr.pts, n: tr.n, src: 'native' });
+    if (!rec) {
+      try { await P.discard({ id }); } catch (e) {}
+      if (p.reason === 'user' || p.reason === 'notification') toast('Nothing to save: the trip had no GPS route yet');
+    } else if (!tripAdd(rec)) {
+      toast('Phone storage is full: the trip is kept and saved when there is room', true);
+    } else {
+      try { await P.discard({ id }); } catch (e) {}
+      toast(tripSavedMsg(rec, p.reason));
+    }
+    if (_trip === tr) { _trip = null; tripTickStop(); }
+  } finally { _tripSettling.delete(id); }
+}
+function tripSavedMsg(rec, reason) {
+  const what = tripTitle(rec) + ' · ' + tripDist(rec.dist);
+  return reason === 'cap' ? 'A trip reached 12 hours and stopped itself. Saved: ' + what
+    : reason === 'killed' || reason === 'closed' ? 'A trip that was cut off is saved: ' + what
+    : 'Saved: ' + what;
+}
+async function tripStop() {
+  const tr = _trip; if (!tr || tr.stopping) return;
+  tr.stopping = true; tripPaint();
+  if (tr.src === 'web') { tripWebFinish(tr, 'user'); return; }
+  let r = null;
+  try { r = await tripNative().stop(); }
+  catch (e) {
+    tr.stopping = false;
+    if (String((e && e.code) || '') === 'not_running') { if (_trip === tr) _trip = null; await tripAttach(); return; }
+    toast('Could not stop the trip. Try the notification', true); tripPaint(); return;
+  }
+  await tripSettle(Object.assign({ id: tr.id, kind: tr.kind, startedAt: tr.start }, r || {}, { reason: 'user' }));
+  if (_trip === tr) _trip = null;
+  tripTickStop(); tripPaint();
+}
+
+/* ---------- the browser engine ---------- */
+async function tripWebStart(kind) {
+  try {
+    if (navigator.permissions && navigator.permissions.query) {
+      const q = await navigator.permissions.query({ name: 'geolocation' });
+      if (q && q.state === 'denied') { _tripIssue = 'web-denied'; return; }
+    }
+  } catch (e) {}
+  const tr = tripLiveNew('web', 'tr' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), kind, Date.now());
+  _trip = tr;
+  try {
+    tr.watch = navigator.geolocation.watchPosition(pos => tripWebFix(tr, pos), err => tripWebErr(tr, err), { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  } catch (e) { _trip = null; _tripIssue = 'failed'; return; }
+  tr.beat = setInterval(() => tripLiveSave(tr, true), 5000);
+  tripWake(tr);
+  tripLiveSave(tr, true);
+  tripTickStart();
+}
+function tripWebFix(tr, pos) {
+  if (_trip !== tr || tr.stopping) return;
+  if (tripFeed(tr, tripFix(pos))) tripLiveSave(tr);
+  if (Date.now() - tr.start > TRIP_CAP_MS) { tripWebFinish(tr, 'cap'); return; }
+  if (!document.hidden) tripLivePaint();
+}
+function tripWebErr(tr, err) {
+  if (_trip !== tr || tr.stopping) return;
+  const c = err && err.code;
+  if (c === 1) {   // permission refused (now, or taken away mid-trip)
+    if (tr.pts.length < 2) { tripWebEnd(tr); localStorage.removeItem('dp.tripLive'); _trip = null; _tripIssue = 'web-denied'; tripTickStop(); }
+    else { tripWebFinish(tr, 'denied'); return; }
+  } else if (c === 2) tr.gps = 'off';   // no position: location switched off, or no signal
+  tripPaint();
+}
+function tripWebEnd(tr) {
+  try { navigator.geolocation.clearWatch(tr.watch); } catch (e) {}
+  clearInterval(tr.beat);
+  try { if (tr.wake) tr.wake.release(); } catch (e) {}
+  tr.wake = null;
+}
+function tripWebFinish(tr, reason) {
+  tripWebEnd(tr);
+  const rec = tripMake({ id: tr.id, kind: tr.kind, start: tr.start, end: Date.now(), accepted: tr.pts, n: tr.n, src: 'web' });
+  const saved = rec ? tripAdd(rec) : false;
+  if (!rec || saved) localStorage.removeItem('dp.tripLive');   // a full phone keeps it, for the next start
+  if (_trip === tr) _trip = null;
+  tripTickStop();
+  if (!rec) toast('Nothing to save: the trip had no GPS route yet');
+  else if (!saved) toast('Phone storage is full: could not save the trip', true);
+  else toast(tripSavedMsg(rec, reason));
+  tripPaint();
+}
+function tripWake(tr) {
+  try {
+    if (navigator.wakeLock && navigator.wakeLock.request) navigator.wakeLock.request('screen')
+      .then(l => { if (_trip === tr) tr.wake = l; else l.release(); }).catch(() => {});
+  } catch (e) {}
+}
+/* The kept fixes, in case the tab closes: [t, lat, lon, acc, alt, spd]. */
+function tripLiveSave(tr, force) {
+  const now = Date.now();
+  if (!tr || tr.src !== 'web' || (!force && now - (tr.savedAt || 0) < 4000)) return;
+  tr.savedAt = now;
+  safeSet('dp.tripLive', JSON.stringify({ id: tr.id, kind: tr.kind, start: tr.start, n: tr.n, beat: now,
+    pts: tr.pts.map(p => [p.t, +p.lat.toFixed(6), +p.lon.toFixed(6), p.acc == null ? null : Math.round(p.acc), p.alt == null ? null : Math.round(p.alt * 10) / 10, p.spd == null ? null : Math.round(p.spd * 100) / 100]) }));
+}
+/* A browser trip whose page closed: save what it had. Not while it may still be live in another
+   tab (its heartbeat is under 15 s old). */
+function tripWebRecover(now) {
+  if (_trip && _trip.src === 'web') return false;
+  const lv = safeParse(localStorage.getItem('dp.tripLive'), null);
+  if (!lv || typeof lv !== 'object' || !lv.id) return false;
+  if ((now || Date.now()) - (+lv.beat || 0) < 15000) return false;
+  const pts = (Array.isArray(lv.pts) ? lv.pts : []).map(tripFix).filter(Boolean);
+  const last = pts.length ? pts[pts.length - 1].t : +lv.beat;
+  const rec = tripById(String(lv.id)) ? null : tripMake({ id: lv.id, kind: lv.kind, start: lv.start, end: Math.max(last || 0, +lv.start || 0), accepted: pts, n: lv.n, src: 'web' });
+  if (rec && !tripAdd(rec)) return false;
+  localStorage.removeItem('dp.tripLive');
+  if (rec) setTimeout(() => toast(tripSavedMsg(rec, 'closed')), 1800);
+  return !!rec;
+}
+window.addEventListener('pagehide', () => { if (_trip && _trip.src === 'web') tripLiveSave(_trip, true); });
+document.addEventListener('visibilitychange', () => {
+  const tr = _trip;
+  if (document.hidden) { if (tr && tr.src === 'web') tripLiveSave(tr, true); return; }
+  if (tr && tr.src === 'web' && (!tr.wake || tr.wake.released)) tripWake(tr);
+  if (tripNative() && _tripBootP) tripAttach();
+  if (isOn('trips')) tripLivePaint();
+});
+function tripBoot() {
+  if (_tripBootP) return _tripBootP;
+  _tripBootP = (async () => {
+    try { tripWebRecover(); } catch (e) {}
+    try { await tripAttach(); } catch (e) {}
+  })();
+  return _tripBootP;
+}
+setTimeout(() => { try { tripBoot(); } catch (e) {} }, 1500);
+setTimeout(() => { try { if (tripWebRecover()) tripPaint(); } catch (e) {} }, 17000);   // a tab reopened within 15 s of closing
+
+/* ---------- the live view ---------- */
+function tripTickStart() { if (!_tripTick) _tripTick = setInterval(tripTickRun, 1000); tripLivePaint(); }
+function tripTickStop() { clearInterval(_tripTick); _tripTick = null; }
+function tripTickRun() {
+  const tr = _trip; if (!tr) { tripTickStop(); tripPaint(); return; }
+  if (document.hidden || !isOn('trips')) { const pk = document.querySelector('[data-trip-peek]'); if (pk) pk.textContent = tripPeek(); return; }
+  if (tr.src === 'native' && ++tr.tk % 2 === 0) tripPull(tr).then(() => tripLivePaint());
+  tripLivePaint();
+}
+function tripPeek() { return _trip ? 'Recording · ' + tripDist(_trip.dist) : 'Walk, run or ride, on GPS'; }
+function tripGpsText(tr) {
+  if (tr.stopping) return 'Saving…';
+  if (tr.gps === 'off') return tr.src === 'native' ? 'Location is off. Turn it on to keep recording.' : 'No position: is location turned on?';
+  if (!tr.fix) return 'Waiting for GPS…';
+  if (Date.now() - tr.fixAt > 20000) return 'GPS signal lost. Waiting…';
+  const a = tr.fix.acc;
+  return a == null ? 'GPS' : a > TRIP_ACC_MAX ? 'Weak GPS (±' + Math.round(a) + ' m): finding a better fix' : 'GPS ±' + Math.round(a) + ' m';
+}
+function tripLivePaint() {
+  const tr = _trip, sc = document.getElementById('s-trips');
+  if (!tr || !sc || !isOn('trips')) return;
+  const set = (k, v) => { const el = sc.querySelector(`[data-trip-el="${k}"]`); if (el && el.textContent !== v) el.textContent = v; };
+  const k = tripKind(tr.kind), now = tripNowSpd(tr);
+  set('time', fmtRecLen(Math.max(0, Date.now() - tr.start)));
+  set('dist', tripDist(tr.dist));
+  set('now', k.pace ? (now > 0.3 ? tripPace(1000 / now * 1000, 1000) : '–') : tripSpd(now));
+  set('avg', k.pace ? tripPace(tr.moving, tr.dist) : tripSpd(tr.moving > 0 ? tr.dist / (tr.moving / 1000) : 0));
+  set('gps', tripGpsText(tr));
+  const sub = document.getElementById('screen-sub');
+  if (sub && !_tripOpen) sub.textContent = tr.stopping ? 'Saving…' : 'Recording now';
+  const cv = sc.querySelector('canvas[data-trip-cv="live"]');
+  if (cv && cv._n !== tr.pts.length) { cv._n = tr.pts.length; tripDraw(cv, tr.pts, true); }
+}
+
+/* ---------- drawing: the route on a plain background, north up ---------- */
+function tripColors() {
+  const probe = document.createElement('span'); document.body.appendChild(probe);
+  const k = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const get = v => {
+    probe.style.color = ''; probe.style.color = `var(${v})`;
+    if (!k) return getComputedStyle(probe).color || '#888';
+    k.clearRect(0, 0, 1, 1); k.fillStyle = '#808080'; k.fillStyle = getComputedStyle(probe).color; k.fillRect(0, 0, 1, 1);
+    const d = k.getImageData(0, 0, 1, 1).data; return `rgb(${d[0]},${d[1]},${d[2]})`;
+  };
+  const c = { route: get('--accent'), good: get('--good'), bad: get('--bad'), text: get('--text'), dim: get('--text-dim'), ring: get('--bg-card') };
+  c.font = getComputedStyle(document.body).fontFamily || 'sans-serif';
+  probe.remove();
+  return c;
+}
+/* Fit the route in the canvas (at least 60 m across, so a short walk is not blown up), draw it,
+   the start (green) and end (red; the live position while recording), a north arrow and a
+   scale bar with a round length. */
+function tripDraw(cv, pts, live) {
+  const W = cv.clientWidth || 320, H = cv.clientHeight || 220, dpr = Math.min(3, window.devicePixelRatio || 1);
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const g = cv.getContext && cv.getContext('2d'); if (!g) return;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const C = tripColors();
+  if (!pts || !pts.length) {
+    g.fillStyle = C.dim; g.font = `500 14px ${C.font}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(live ? 'Your route appears here as you move' : 'No route', W / 2, H / 2);
+    return;
+  }
+  if (pts.length > 4000) { const s = Math.ceil(pts.length / 4000), last = pts.length - 1; pts = pts.filter((p, i) => i % s === 0 || i === last); }
+  const k = 6371008.8 * Math.PI / 180, kx = k * Math.cos(pts[0].lat * Math.PI / 180);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  const P = pts.map(p => { const x = (p.lon - pts[0].lon) * kx, y = (p.lat - pts[0].lat) * k;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; return [x, y]; });
+  const pad = 26, s = Math.min((W - 2 * pad) / Math.max(1, x1 - x0), (H - 2 * pad) / Math.max(1, y1 - y0), Math.min(W, H) / 60);
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, X = x => W / 2 + (x - cx) * s, Y = y => H / 2 - (y - cy) * s;
+  g.lineJoin = 'round'; g.lineCap = 'round';
+  g.beginPath(); P.forEach(([x, y], i) => i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)));
+  g.globalAlpha = 0.22; g.strokeStyle = C.route; g.lineWidth = 10; g.stroke();
+  g.globalAlpha = 1; g.lineWidth = 4; g.stroke();
+  const dot = (x, y, r, fill) => { g.beginPath(); g.arc(X(x), Y(y), r + 2.5, 0, 2 * Math.PI); g.fillStyle = C.ring; g.fill();
+    g.beginPath(); g.arc(X(x), Y(y), r, 0, 2 * Math.PI); g.fillStyle = fill; g.fill(); };
+  const a = P[0], b = P[P.length - 1];
+  if (P.length > 1 && Math.hypot(X(a[0]) - X(b[0]), Y(a[1]) - Y(b[1])) < 16) {
+    // a loop: the start becomes a ring around the end, so both stay visible
+    g.beginPath(); g.arc(X(a[0]), Y(a[1]), 12, 0, 2 * Math.PI); g.lineWidth = 7; g.strokeStyle = C.ring; g.stroke();
+    g.lineWidth = 3.5; g.strokeStyle = C.good; g.stroke();
+  } else dot(a[0], a[1], 6, C.good);
+  if (P.length > 1 || live) dot(b[0], b[1], live ? 7 : 6, live ? C.route : C.bad);
+  // north arrow, top right
+  const nx = W - 18, ny = 14;
+  g.fillStyle = C.dim; g.beginPath(); g.moveTo(nx, ny); g.lineTo(nx + 6, ny + 12); g.lineTo(nx, ny + 9); g.lineTo(nx - 6, ny + 12); g.closePath(); g.fill();
+  g.font = `700 11px ${C.font}`; g.textAlign = 'center'; g.textBaseline = 'top'; g.fillText('N', nx, ny + 14);
+  // scale bar, bottom left: the longest round length that fits in a third of the width
+  const steps = [5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000];
+  let L = steps[0]; steps.forEach(v => { if (v * s <= W * 0.34) L = v; });
+  const bw = L * s, bx = 12, by = H - 14;
+  g.strokeStyle = C.dim; g.lineWidth = 2; g.lineCap = 'butt';
+  g.beginPath(); g.moveTo(bx, by - 5); g.lineTo(bx, by); g.lineTo(bx + bw, by); g.lineTo(bx + bw, by - 5); g.stroke();
+  g.fillStyle = C.dim; g.font = `600 11px ${C.font}`; g.textAlign = 'left'; g.textBaseline = 'bottom';
+  g.fillText(L >= 1000 ? L / 1000 + ' km' : L + ' m', bx + 2, by - 4);
+}
+/* A small route thumbnail for the lists: an inline SVG, drawn in the row's own colour. */
+function tripThumbSVG(t) {
+  const pts = tripDecode(t.pts, t.start); if (pts.length < 2) return `<span class="trip-th">${tripKind(t.kind).e}</span>`;
+  const k = Math.cos(pts[0].lat * Math.PI / 180);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  pts.forEach(p => { const x = p.lon * k, y = p.lat; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; });
+  const sp = Math.max(x1 - x0, y1 - y0) || 1e-6, f = v => (v * 36).toFixed(1);
+  const d = pts.map((p, i) => (i ? 'L' : 'M') + f(((p.lon * k - x0) - (x1 - x0) / 2) / sp + 0.5) + ' ' + f(0.5 - ((p.lat - y0) - (y1 - y0) / 2) / sp)).join('');
+  return `<svg class="trip-th" viewBox="-4 -4 44 44" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+/* Height along the way, as an SVG area: metres against distance. */
+function tripAltSVG(t, pts) {
+  const P = pts.filter(p => isFinite(p.alt)); if (!t.alt || P.length < 2) return '';
+  const cum = [0]; for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + tripHav(P[i - 1].lat, P[i - 1].lon, P[i].lat, P[i].lon));
+  const tot = cum[cum.length - 1] || 1;
+  let lo = Infinity, hi = -Infinity; P.forEach(p => { if (p.alt < lo) lo = p.alt; if (p.alt > hi) hi = p.alt; });
+  const span = Math.max(10, hi - lo), base = lo - (span - (hi - lo)) / 2, W = 320, H = 96;
+  const xy = P.map((p, i) => [(cum[i] / tot * W).toFixed(1), (H - 4 - (p.alt - base) / span * (H - 12)).toFixed(1)]);
+  const line = xy.map(([x, y], i) => (i ? 'L' : 'M') + x + ' ' + y).join('');
+  return `<div class="card trip-alt"><h2 class="h2-icon">${hicon('trending')}<span>Height</span> <span class="hint">${Math.round(lo)}–${Math.round(hi)} m</span></h2>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" class="trip-alt-svg" aria-label="Height from ${Math.round(lo)} to ${Math.round(hi)} metres">
+      <path d="${line}L${W} ${H}L0 ${H}Z" class="trip-alt-a"/><path d="${line}" class="trip-alt-l" vector-effect="non-scaling-stroke"/></svg>
+    <div class="trip-alt-ax"><span>0</span><span>${escapeHtml(tripDist(tot))}</span></div></div>`;
+}
+
+/* ---------- the screen ---------- */
+function renderTrips() {
+  const sc = document.getElementById('s-trips'); if (!sc) return;
+  const t = _tripOpen ? tripById(_tripOpen) : null;
+  if (_tripOpen && !t) { _tripOpen = null; _tripFromDay = null; }
+  document.getElementById('screen-title').textContent = t ? tripTitle(t) : 'Trips';
+  document.getElementById('screen-sub').textContent = t ? prettyDate(t.day) : _trip ? 'Recording now' : 'Walks, runs and rides';
+  sc.innerHTML = t ? tripDetailHTML(t) : tripTopHTML() + tripListHTML();
+  sc.querySelectorAll('canvas[data-trip-cv]').forEach(cv => {
+    if (cv.dataset.tripCv === 'live') { cv._n = _trip ? _trip.pts.length : 0; tripDraw(cv, _trip ? _trip.pts : [], true); }
+    else { const r = tripById(cv.dataset.tripCv); if (r) tripDraw(cv, tripDecode(r.pts, r.start), false); }
+  });
+  if (_trip) tripLivePaint();
+  if (!_tripBootP) tripBoot();
+}
+function tripPaint() {
+  if (isOn('trips')) renderTrips();
+  const pk = document.querySelector('[data-trip-peek]'); if (pk) pk.textContent = tripPeek();
+}
+function tripIssueHTML() {
+  const i = _tripIssue; if (!i) return '';
+  const M = {
+    denied: ['Daylog is not allowed to use your location.', 'In Settings ▸ Permissions ▸ Location, pick "Allow only while using the app". Then tap Start again.', 'settings', 'Open settings'],
+    precise: ['Daylog needs your precise location to draw a route.', 'In Settings ▸ Permissions ▸ Location, turn on "Use precise location". Then tap Start again.', 'settings', 'Open settings'],
+    gps: ['Location is turned off on this phone.', 'Turn it on, then tap Start again.', 'locset', 'Turn on location'],
+    failed: ['The trip did not start.', 'Android did not allow it to start. Keep Daylog open and try again.', '', ''],
+    'web-denied': ['This browser is not allowed to read your location.', 'Allow location for this site (the icon by the address), then tap Start again.', '', ''],
+  }[i];
+  if (!M) return '';
+  return `<div class="trip-issue" role="alert"><b>${escapeHtml(M[0])}</b><span>${escapeHtml(M[1])}</span>${M[2] && tripNative() ? `<button class="btn btn-ghost btn-sm" data-trip-${M[2]}>${escapeHtml(M[3])}</button>` : ''}</div>`;
+}
+function tripTopHTML() {
+  const tr = _trip, mode = tripMode();
+  if (tr) {
+    const k = tripKind(tr.kind);
+    const note = tr.src === 'native' ? 'It keeps recording with the screen off. Stop it here or from the notification.'
+      : 'It keeps recording only while this page is open. The screen stays on.';
+    return `<div class="card trip-live">
+      <div class="trip-live-h"><span class="rec-dot-s on" aria-hidden="true"></span>${tr.stopping ? 'Saving…' : 'Recording'} · ${k.e} ${escapeHtml(k.l)}</div>
+      <div class="trip-live-t" data-trip-el="time">${fmtRecLen(Date.now() - tr.start)}</div>
+      <div class="trip-live-st">
+        <div><b data-trip-el="dist">${tripDist(tr.dist)}</b><span>distance</span></div>
+        <div><b data-trip-el="now">–</b><span>${k.pace ? 'pace now' : 'speed now'}</span></div>
+        <div><b data-trip-el="avg">–</b><span>${k.pace ? 'avg pace' : 'avg speed'}</span></div>
+      </div>
+      <canvas class="trip-cv" data-trip-cv="live" role="img" aria-label="Your route so far"></canvas>
+      <div class="trip-gps" data-trip-el="gps">${escapeHtml(tripGpsText(tr))}</div>
+      <button class="btn btn-primary trip-stop" data-trip-stop ${tr.stopping ? 'disabled' : ''}><span class="rec-stop-ic" aria-hidden="true"></span> Stop and save</button>
+      <div class="hint trip-note">${note}</div>
+    </div>`;
+  }
+  const kind = _tripKind || (tripsAll()[0] || {}).kind || 'walk';
+  const kinds = `<div class="trip-kinds" role="group" aria-label="What kind of trip">${TRIP_KINDS.map(x => `<button type="button" class="trip-kind${x.k === kind ? ' on' : ''}" data-trip-kind="${x.k}" aria-pressed="${x.k === kind}"><span class="trip-ke" aria-hidden="true">${x.e}</span><span>${escapeHtml(x.l)}</span></button>`).join('')}</div>`;
+  const privacy = 'Your route is drawn on this phone, without maps. Nothing is sent anywhere.';
+  const body = mode === 'native' ? `${kinds}<button class="btn btn-primary trip-go" data-trip-start ${_tripBusy ? 'disabled' : ''}>${_tripBusy ? 'Starting…' : 'Start ' + escapeHtml(tripKind(kind).l.toLowerCase())}</button>
+      <div class="hint trip-note">It keeps recording with the screen off, with a notification to stop it. ${privacy}</div>`
+    : mode === 'web' ? `${kinds}<button class="btn btn-primary trip-go" data-trip-start ${_tripBusy ? 'disabled' : ''}>${_tripBusy ? 'Starting…' : 'Start ' + escapeHtml(tripKind(kind).l.toLowerCase())}</button>
+      <div class="hint trip-note"><b>Keeps recording only while this page is open.</b> For trips with the screen off, use the Daylog app from Google Play. ${privacy}</div>`
+    : mode === 'update' ? `<div class="trip-issue"><b>Trips need the next Daylog update.</b><span>Update Daylog from Google Play to record walks, runs and rides with GPS.</span></div>`
+    : `<div class="trip-issue"><b>This browser cannot read your location.</b><span>Open Daylog in Chrome, or install the Daylog app from Google Play.</span></div>`;
+  return `<div class="card trip-start"><h2 class="h2-icon">${hicon('route')}<span>Record a trip</span></h2>${body}${tripIssueHTML()}</div>`;
+}
+function tripRowHTML(t, fromDay) {
+  const k = tripKind(t.kind), dur = Math.max(0, t.end - t.start);
+  return `<button class="trip-row" data-trip-open="${escapeHtml(t.id)}"${fromDay ? ` data-trip-from-day="${escapeHtml(t.day)}"` : ''}>
+    ${tripThumbSVG(t)}<span class="trip-row-t"><b>${k.e} ${escapeHtml(tripTitle(t))}</b><span>${escapeHtml(recClock(t.start))} · ${escapeHtml(tripDist(t.dist))} · ${escapeHtml(fmtDur(dur, true))}</span></span>${icon('chevR', 18)}</button>`;
+}
+function tripListHTML() {
+  const all = tripsAll();
+  if (!all.length) return `<div class="trip-empty"><b>No trips yet</b><span>Pick what you are doing and tap Start. Your trips show here and on each day's page.</span></div>`;
+  const month = todayStr().slice(0, 7), inMonth = all.filter(t => t.day.slice(0, 7) === month);
+  const sum = inMonth.length ? `<div class="trip-sum">This month: ${plural(inMonth.length, 'trip')} · ${escapeHtml(tripDist(inMonth.reduce((s, t) => s + t.dist, 0)))} · ${escapeHtml(fmtDur(inMonth.reduce((s, t) => s + (t.moving || 0), 0), true))} moving</div>` : '';
+  const days = [];
+  all.forEach(t => { const g = days[days.length - 1]; if (g && g.d === t.day) g.l.push(t); else days.push({ d: t.day, l: [t] }); });
+  return sum + days.map(g => `<div class="trip-day-h">${escapeHtml(relDay(g.d) === 'Today' || relDay(g.d) === 'Yesterday' ? relDay(g.d) : prettyDate(g.d))}<span>${escapeHtml(tripDist(g.l.reduce((s, t) => s + t.dist, 0)))}</span></div>
+    <div class="trip-list">${g.l.map(t => tripRowHTML(t, false)).join('')}</div>`).join('');
+}
+function tripDetailHTML(t) {
+  const k = tripKind(t.kind), dur = Math.max(0, t.end - t.start), pts = tripDecode(t.pts, t.start);
+  const tile = (v, l) => `<div class="stat"><div class="v">${escapeHtml(v)}</div><div class="l">${escapeHtml(l)}</div></div>`;
+  const tiles = [tile(tripDist(t.dist), 'distance'), tile(fmtDur(dur, true), 'duration'), tile(fmtDur(t.moving || 0, true), 'moving time'),
+    k.pace ? tile(tripPace(t.moving, t.dist), 'avg pace') : tile(tripSpd(t.moving > 0 ? t.dist / (t.moving / 1000) : 0), 'avg speed'),
+    tile(tripSpd(t.maxSpd), 'top speed'),
+    k.pace ? tile(tripSpd(t.moving > 0 ? t.dist / (t.moving / 1000) : 0), 'avg speed') : tile(dur - (t.moving || 0) < 1000 ? '0m' : fmtDur(dur - (t.moving || 0), true), 'stopped')];
+  if (t.alt) tiles.push(tile('+' + (t.gain || 0) + ' m', 'climb'), tile('−' + (t.loss || 0) + ' m', 'descent'));
+  return `<div class="trip-nav"><button class="back-btn" data-trip-back>← ${_tripFromDay ? 'The day' : 'All trips'}</button></div>
+    <div class="card trip-det">
+      <div class="trip-det-h"><span class="trip-det-e" aria-hidden="true">${k.e}</span><span><b>${escapeHtml(k.l)}</b><span>${escapeHtml(recClock(t.start))}–${escapeHtml(recClock(t.end))}</span></span></div>
+      <canvas class="trip-cv" data-trip-cv="${escapeHtml(t.id)}" role="img" aria-label="Route of this trip, north up"></canvas>
+      <div class="trip-legend"><span><i class="trip-ld s"></i>start</span><span><i class="trip-ld e"></i>end</span><span>north is up</span></div>
+      <div class="stat-grid trip-grid">${tiles.join('')}</div>
+    </div>
+    ${tripAltSVG(t, pts)}
+    <div class="card trip-acts">
+      <button class="rec-act" data-trip-day="${escapeHtml(t.day)}">${icon('calendar', 16)} Open the day</button>
+      <button class="rec-act danger" data-trip-del="${escapeHtml(t.id)}">${icon('trash', 16)} Delete trip</button>
+    </div>`;
+}
+/* The day page's Trips section (historyDayHTML). */
+function tripDayHTML(d) {
+  const l = tripsOn(d);
+  return l.length ? `<div class="trip-list">${l.map(t => tripRowHTML(t, true)).join('')}</div>` : '';
+}
+/* Stats ▸ Health: this range's trips, and the way in. Nothing when there is no way to record and nothing recorded. */
+function tripHealthCardHTML() {
+  const all = tripsAll(), mode = tripMode();
+  if (!all.length && mode !== 'native' && mode !== 'web') return '';
+  const from = addDays(todayStr(), -((+dashRange || 7) - 1)), l = all.filter(t => t.day >= from);
+  const line = l.length ? `${plural(l.length, 'trip')} · ${escapeHtml(tripDist(l.reduce((s, t) => s + t.dist, 0)))} · ${escapeHtml(fmtDur(l.reduce((s, t) => s + (t.moving || 0), 0), true))} moving`
+    : all.length ? 'No trips in this range.' : 'Record a walk, run or ride with GPS. The route is drawn on your phone, without maps.';
+  return `<div class="card trip-hc"><h2 class="h2-icon">${hicon('route')}<span>Trips</span></h2><div class="trip-hc-l">${line}</div>
+    <button class="btn btn-ghost btn-sm" data-trip-go>Open Trips</button></div>`;
+}
+function tripDrawerHTML(cur) {
+  // An older Play build cannot record one: no row until it updates (unless trips came in a backup).
+  if (tripMode() === 'update' && !tripsAll().length) return '';
+  return `<button class="drawer-row${cur === 'trips' ? ' on' : ''}" data-screen="trips">
+      <span class="drawer-ico">${icon('route', 21)}</span>
+      <span class="drawer-lbl"><span>Trips</span><span class="drawer-peek" data-trip-peek>${escapeHtml(tripPeek())}</span></span></button>`;
+}
+/* Delete everything (Settings): a trip still recording is stopped and dropped, never saved
+   into the emptied store, and the service's unsaved files go too. */
+async function tripWipe() {
+  _tripWiped = true;
+  const tr = _trip; _trip = null; _tripOpen = null; _tripFromDay = null; tripTickStop();
+  if (tr && tr.src === 'web') tripWebEnd(tr);
+  const P = tripNative();
+  if (P) {
+    if (tr && tr.src === 'native') { try { await P.stop(); } catch (e) {} }
+    try { const st = await P.status(); for (const p of (st && Array.isArray(st.pending) ? st.pending : [])) { try { await P.discard({ id: p.id }); } catch (e) {} } } catch (e) {}
+  }
+  return true;
+}
+/* Back from a trip's page: to the day it was opened from, else the list. True when it handled it. */
+function tripBack() {
+  if (!_tripOpen) return false;
+  const d = _tripFromDay; _tripOpen = null; _tripFromDay = null;
+  if (d) { histDay = d; histTab = 'days'; show('history'); return true; }
+  renderTrips(); window.scrollTo(0, 0);
+  return true;
+}
+function tripDelete(id) {
+  const before = tripsAll(), t = before.find(x => x.id === id); if (!t) return;
+  if (!tripsSave(before.filter(x => x.id !== id))) { toast('Could not delete: phone storage is full', true); return; }
+  _tripOpen = null;
+  const d = _tripFromDay; _tripFromDay = null;
+  if (d) { histDay = d; histTab = 'days'; show('history'); } else renderTrips();
+  undoToast('Trip deleted', () => { if (!tripById(t.id)) tripAdd(t); if (isOn('trips')) renderTrips(); else if (isOn('history')) renderHistory(); });
+}
+document.addEventListener('click', (ev) => {
+  if (!ev.target.closest) return;
+  const el = ev.target.closest('[data-trip-kind],[data-trip-start],[data-trip-stop],[data-trip-open],[data-trip-back],[data-trip-del],[data-trip-day],[data-trip-settings],[data-trip-locset],[data-trip-go]');
+  if (!el) return;
+  const ds = el.dataset;
+  if (ds.tripKind) { if (!_trip) { _tripKind = ds.tripKind; _tripIssue = null; renderTrips(); } return; }
+  if ('tripStart' in ds) { tripStart(_tripKind || (tripsAll()[0] || {}).kind || 'walk'); return; }
+  if ('tripStop' in ds) { tripStop(); return; }
+  if (ds.tripOpen) { _tripOpen = ds.tripOpen; _tripFromDay = ds.tripFromDay || null; if (isOn('trips')) renderTrips(); else show('trips'); window.scrollTo(0, 0); return; }
+  if ('tripBack' in ds) { tripBack(); return; }
+  if (ds.tripDel) { tripDelete(ds.tripDel); return; }
+  if (ds.tripDay) { const d = ds.tripDay; _tripOpen = null; _tripFromDay = null; histDay = d; histTab = 'days'; show('history'); window.scrollTo(0, 0); return; }
+  const P = tripNative();
+  if ('tripSettings' in ds) { if (P && P.openSettings) P.openSettings().catch(() => {}); return; }
+  if ('tripLocset' in ds) { if (P && P.openLocationSettings) P.openLocationSettings().catch(() => {}); return; }
+  if ('tripGo' in ds) { _tripOpen = null; navigateTo('trips'); }
+});
+/* ===================== end TRIPS ===================== */
 
 /* ============================================================
    CUSTOM GOALS — free, because Strava charges for them.
@@ -23062,7 +23861,7 @@ function renderDrawer() {
       }).join('')}</div>` : ''}
     </div>` : '';
   document.getElementById('drawer-list').innerHTML =
-    `<h3 class="drawer-sec">Your tabs</h3>${items.map(row).join('')}${recDrawerHTML(cur)}${letterDrawerHTML(cur)}` + liftDrawerHTML(cur) + more;
+    `<h3 class="drawer-sec">Your tabs</h3>${items.map(row).join('')}${recDrawerHTML(cur)}${letterDrawerHTML(cur)}${tripDrawerHTML(cur)}` + liftDrawerHTML(cur) + more;
   const st = navCfg().find(n => n.k === 'settings');
   document.getElementById('drawer-foot').innerHTML =
     `<button class="drawer-row ${cur === 'settings' || cur === 'custom' ? 'on' : ''}" data-screen="settings">
@@ -23200,6 +23999,7 @@ function handleBack() {
   if (cur === 'settings' && settingsPage) { settingsPage = null; renderSettings(); wipeAbandonIfAway(); window.scrollTo(0, 0); return; }
   if (cur === 'history' && histDay) { histDayClose(); return; }
   if (cur === 'recordings' && _recEdit) { _recEdit = null; recRefresh(); return; }
+  if (cur === 'trips' && _tripOpen) { tripBack(); return; }   // a trip's page → the list (or the day it came from)
   if (cur === 'letters' && (_lt || _ltDelArm)) { letterLeave(); renderLetters(); window.scrollTo(0, 0); return; }   // a name or transcript being typed closes first
   if (cur === 'today' && _editFromHist) { histReturnFromEdit(); return; }   // came from History ▸ Edit
   // 3) not on the home tab → go back to it
@@ -23405,6 +24205,7 @@ function renderMore() {
 /* ---------- Navigation ---------- */
 const RENDER = { awards: renderAwards, projects: renderProjects, money: renderMoney, ask: renderAsk, today: openToday, time: openTime, tasks: renderTasks, notes: renderNotes, plans: renderPlans, focus: renderFocus, waves: renderWaves, gym: openGym, habits: renderHabits, dash: renderDash, cal: renderCal, write: renderWrite, memories: renderMemories, lift: renderLift, recordings: renderRecordings, letters: renderLetters, history: renderHistory, settings: renderSettings, custom: renderCustom, more: renderMore, search: renderSearch };
 RENDER.meals = renderMeals;   // Meals (see the Meals block)
+RENDER.trips = renderTrips;   // Trips (see the Trips block)
 /* The entrance: the screen's top-level blocks rise in, staggered. Marked per element and only
    once, after the render: an element a later re-render creates just appears, and nothing is
    ever replayed. (v259 toggled an `enter` class on the screen instead; removing it 900ms later
@@ -23480,6 +24281,7 @@ function navigateTo(name) {
   if (name === 'letters') letterLeave();                    // Letters opens the list (a draft saved first)
   if (name === 'projects') pjOpen = null;                   // Projects opens the list
   if (name === 'meals') mealsReset();                       // Meals opens this week, today
+  if (name === 'trips') { _tripOpen = null; _tripFromDay = null; }   // Trips opens the list
   _customFrom = null;
   _editFromHist = null; _dayFrom = null;
   /* Picking Settings — from the menu, a pinned tab or More — opens its HOME, not whichever
@@ -23514,6 +24316,7 @@ function escapeHtml(s) { return (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<
    (e.g. an emoji) if the name isn't in the set. */
 const ICONS = {
   utensils: '<path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>',   // Meals
+  route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',   // Trips
   play: '<circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/>',
   back15: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',    // Recordings: back 15 s
   fwd15: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',  // …and forward

@@ -1994,5 +1994,191 @@
       }
     } catch (e) { fail++; R.push('FAIL the Focus space sw.js test threw: ' + (e && e.stack || e)); }
   }
+
+  /* ---------- Trips: the native engine with a fake DaylogTrip plugin, and the browser engine ----------
+     The real Start/Stop buttons and the real settle path; the fake keeps "files" the way TripService does:
+     rows appended while running, a record of how it ended, deleted only on discard. */
+  {
+    const KEYS = ['dp.trips', 'dp.tripLive'];
+    const sn = KEYS.map(k => [k, localStorage.getItem(k)]);
+    const capSnap = window.Capacitor, tSnap = window.toast, ssSnap = window.safeSet;
+    const geoDesc = Object.getOwnPropertyDescriptor(navigator, 'geolocation');
+    const setGeo = v => { try { Object.defineProperty(navigator, 'geolocation', { value: v, configurable: true }); } catch (e) {} };
+    const toasts = [];
+    const lat0 = 13.0827, lon0 = 80.2707, M = 6371008.8 * Math.PI / 180;
+    const row = (dx, s, t0, o) => [t0 + s * 1000, lat0, lon0 + dx / (M * Math.cos(lat0 * Math.PI / 180)), (o && o.acc) || 6, (o && o.alt != null) ? o.alt : 21.5, (o && o.spd != null) ? o.spd : 1.4];
+    const walkRows = (t0, n, step) => { const r = []; for (let i = 0; i < n; i++) r.push(row(i * (step || 1.4), i, t0)); return r; };
+    const F = {
+      perm: { location: 'granted', precise: true, gps: true }, reqPerm: null, running: null, files: new Map(), ls: [], calls: [], startErr: null, n: 0,
+      async permission() { return Object.assign({}, this.perm); },
+      async requestPermission() { this.calls.push('request'); if (this.reqPerm) this.perm = Object.assign({}, this.reqPerm); return Object.assign({}, this.perm); },
+      async start(o) {
+        if (this.startErr) { const e = new Error('no'); e.code = this.startErr; throw e; }
+        if (this.running) { const e = new Error('busy'); e.code = 'busy'; throw e; }
+        const id = 'tn' + (++this.n), startedAt = Date.now();
+        this.running = { id, kind: o.kind, startedAt };
+        this.files.set(id, { meta: { id, kind: o.kind, startedAt, endedAt: 0, reason: '' }, rows: [] });
+        return { id, kind: o.kind, startedAt };
+      },
+      end(reason) { const r = this.running; this.running = null; const f = this.files.get(r.id); f.meta.endedAt = Date.now(); f.meta.reason = reason; return Object.assign({ total: f.rows.length }, f.meta); },
+      async stop() { if (!this.running) { const e = new Error('not running'); e.code = 'not_running'; throw e; } const m = this.end('user'); this.emit({ running: false, id: m.id, reason: 'user' }); return m; },
+      async status() {
+        const pending = [...this.files.values()].filter(f => f.meta.endedAt).map(f => Object.assign({ total: f.rows.length }, f.meta));
+        return Object.assign({ running: !!this.running, pending, gps: this.perm.gps }, this.running || {});
+      },
+      async points(o) { const f = this.files.get(o.id); if (!f) { const e = new Error('nf'); e.code = 'not_found'; throw e; } return { id: o.id, from: o.from, total: f.rows.length, points: f.rows.slice(o.from, o.from + o.limit) }; },
+      async discard(o) { this.calls.push('discard:' + o.id); return { removed: this.files.delete(o.id) }; },
+      addListener(ev, fn) { if (ev === 'tripState') this.ls.push(fn); return Promise.resolve({ remove() {} }); },
+      emit(s) { this.ls.forEach(f => f(s)); },
+      async openSettings() { this.calls.push('settings'); }, async openLocationSettings() { this.calls.push('locset'); },
+    };
+    const LN = { checkPermissions: async () => ({ display: 'granted' }), requestPermissions: async () => ({ display: 'granted' }), schedule: async () => {}, cancel: async () => {}, getPending: async () => ({ notifications: [] }), addListener: () => {}, registerActionTypes: async () => {} };
+    const sc = () => document.getElementById('s-trips');
+    const tap = sel => { const b = sc().querySelector(sel); if (b) b.click(); return !!b; };
+    try {
+      window.toast = m => { toasts.push(String(m)); };
+      localStorage.removeItem('dp.trips'); localStorage.removeItem('dp.tripLive');
+      window.Capacitor = { Plugins: { DaylogTrip: F, LocalNotifications: LN } };
+      _trip = null; _tripOpen = null; _tripIssue = null; _tripKind = null; _tripHooked = false; _tripChain = null; _tripWiped = false; _tripSettling.clear();
+      ok('trips native: build 125 is the native engine', tripMode() === 'native');
+      show('trips');
+      ok('trips native: Start, and the screen says it keeps going with the screen off', !!sc().querySelector('[data-trip-start]') && /screen off/.test(sc().textContent));
+
+      // -- permission refused: say why, offer the way to Settings --
+      F.perm = { location: 'prompt', precise: true, gps: true }; F.reqPerm = { location: 'denied', precise: false, gps: true };
+      tap('[data-trip-kind="run"]'); tap('[data-trip-start]');
+      await until(() => !_tripBusy && _tripIssue);
+      ok('trips native: it asks for location first', F.calls.includes('request'));
+      ok('trips native: refused → no trip, and the card says what to do', !_trip && _tripIssue === 'denied' && /not allowed to use your location/.test(sc().textContent) && /Allow only while using the app/.test(sc().textContent));
+      tap('[data-trip-settings]'); await sleep(0);
+      ok('trips native: …with a button to the app\'s settings', F.calls.includes('settings'));
+      F.perm = { location: 'granted', precise: false, gps: true };
+      tap('[data-trip-start]'); await until(() => !_tripBusy && _tripIssue === 'precise');
+      ok('trips native: approximate location only → asks for precise', !_trip && _tripIssue === 'precise' && /precise location/.test(sc().textContent));
+      F.perm = { location: 'granted', precise: true, gps: false };
+      tap('[data-trip-start]'); await until(() => !_tripBusy && _tripIssue === 'gps');
+      ok('trips native: location switched off → says so, with a button to turn it on', !_trip && /Location is turned off/.test(sc().textContent) && tap('[data-trip-locset]'));
+      await sleep(0);
+      ok('trips native: …which opens the location settings', F.calls.includes('locset'));
+      F.perm = { location: 'granted', precise: true, gps: true }; F.startErr = 'start_failed';
+      tap('[data-trip-start]'); await until(() => !_tripBusy && _tripIssue === 'failed');
+      ok('trips native: Android refusing the start is said plainly', !_trip && /did not start/.test(sc().textContent));
+      F.startErr = null;
+
+      // -- a trip: start, fixes, live view, stop --
+      tap('[data-trip-start]');
+      await until(() => _trip && !_tripBusy);
+      ok('trips native: Start starts the service with the kind picked', _trip && _trip.src === 'native' && _trip.kind === 'run' && F.running && F.running.kind === 'run' && !_tripIssue);
+      ok('trips native: the live card: time, distance, stop, the canvas, no Start', !!sc().querySelector('[data-trip-stop]') && !!sc().querySelector('canvas[data-trip-cv="live"]') && !sc().querySelector('[data-trip-start]') && /pace now/.test(sc().textContent));
+      const id1 = _trip.id, t1 = _trip.start;
+      F.files.get(id1).rows.push(...walkRows(t1 + 2000, 60, 3));   // 3 m/s for a minute
+      await tripPull(_trip); tripLivePaint();
+      ok('trips native: fixes are read from the service and add up', Math.abs(_trip.dist - 177) < 4 && _trip.from === 60, [_trip.dist, _trip.from]);
+      ok('trips native: …and shown', /1[78]\d m/.test(sc().querySelector('[data-trip-el="dist"]').textContent) && /GPS ±6 m/.test(sc().querySelector('[data-trip-el="gps"]').textContent), sc().querySelector('[data-trip-el="dist"]').textContent);
+      F.files.get(id1).rows.push(...walkRows(t1 + 62000, 40, 3).map(r => { r[2] += 180 / (M * Math.cos(lat0 * Math.PI / 180)); return r; }));
+      await tripPull(_trip);
+      ok('trips native: the next read starts where the last stopped', _trip.from === 100 && Math.abs(_trip.dist - 297) < 6, [_trip.from, _trip.dist]);
+      renderDrawer();
+      ok('trips native: the menu row says it is recording', /Recording · /.test((document.querySelector('#drawer-list [data-screen="trips"]') || {}).textContent || ''));
+      tap('[data-trip-stop]');
+      await until(() => !_trip && tripById(id1));
+      const s1 = tripById(id1);
+      ok('trips native: Stop saves the trip', !!s1 && s1.kind === 'run' && s1.src === 'native' && Math.abs(s1.dist - 297) < 6 && s1.alt === true && s1.n === 100, s1);
+      ok('trips native: …then the service\'s file is deleted, once it is saved', F.calls.includes('discard:' + id1) && !F.files.has(id1));
+      ok('trips native: …and the toast names it', toasts.some(m => /^Saved: .*run · 29\d m/.test(m)), toasts.slice(-2));
+      await sleep(30);
+      ok('trips native: the stop event that follows does not save it twice', tripsAll().filter(t => t.id === id1).length === 1);
+      ok('trips native: the list shows it', !!sc().querySelector(`[data-trip-open="${id1}"]`));
+
+      // -- stopped from the notification while Daylog is open --
+      tap('[data-trip-start]'); await until(() => _trip && !_tripBusy);
+      const id2 = _trip.id;
+      F.files.get(id2).rows.push(...walkRows(_trip.start + 1000, 50, 2));
+      F.end('notification'); F.emit({ running: false, id: id2, reason: 'notification' });
+      await until(() => !_trip && tripById(id2));
+      ok('trips native: Stop in the notification saves it too', !!tripById(id2) && !F.files.has(id2) && toasts.some(m => /^Saved: /.test(m)));
+
+      // -- a trip that ended while Daylog was closed (killed, or the 12-hour stop) --
+      _trip = null;
+      const tK = Date.now() - 3600000;
+      F.files.set('tk9', { meta: { id: 'tk9', kind: 'cycle', startedAt: tK, endedAt: tK + 900000, reason: 'killed' }, rows: walkRows(tK + 5000, 120, 6) });
+      F.files.set('tc9', { meta: { id: 'tc9', kind: 'drive', startedAt: tK - 43200000, endedAt: tK, reason: 'cap' }, rows: walkRows(tK - 43190000, 50, 20) });
+      await tripAttach();
+      ok('trips native: at the next start, a trip cut off is saved', !!tripById('tk9') && tripById('tk9').kind === 'cycle' && !F.files.has('tk9') && toasts.some(m => /cut off is saved/.test(m)));
+      ok('trips native: …and one the 12-hour limit stopped says so', !!tripById('tc9') && toasts.some(m => /12 hours/.test(m)));
+
+      // -- the app restarted while a trip runs: picked up, not started twice --
+      F.running = { id: 'tr7', kind: 'scooter', startedAt: Date.now() - 600000 };
+      F.files.set('tr7', { meta: { id: 'tr7', kind: 'scooter', startedAt: F.running.startedAt, endedAt: 0, reason: '' }, rows: walkRows(F.running.startedAt + 1000, 30, 10) });
+      _trip = null;
+      await tripAttach();
+      ok('trips native: a running trip is picked up after a restart, with what it recorded', _trip && _trip.id === 'tr7' && _trip.kind === 'scooter' && Math.abs(_trip.dist - 290) < 3, _trip && [_trip.id, _trip.dist]);
+      ok('trips native: …the start time is the service\'s', _trip.start === F.running.startedAt);
+      F.perm.gps = false; F.emit({ running: true, id: 'tr7', gps: false });
+      renderTrips();
+      ok('trips native: location switched off mid-trip is shown', /Location is off/.test(sc().querySelector('[data-trip-el="gps"]').textContent));
+      F.perm.gps = true;
+
+      // -- storage full: the file is kept until the trip is saved --
+      window.safeSet = (k, v) => k === 'dp.trips' ? false : ssSnap(k, v);
+      tap('[data-trip-stop]');
+      await until(() => !_trip);
+      ok('trips native: a full phone keeps the service\'s file, and says so', !tripById('tr7') && F.files.has('tr7') && toasts.some(m => /storage is full/.test(m)));
+      window.safeSet = ssSnap;
+      await tripAttach();
+      ok('trips native: …and the next return saves it', !!tripById('tr7') && !F.files.has('tr7'));
+
+      // -- nothing recorded --
+      tap('[data-trip-start]'); await until(() => _trip && !_tripBusy);
+      const id3 = _trip.id;
+      tap('[data-trip-stop]'); await until(() => !_trip);
+      ok('trips native: a trip with no route is not saved, its file goes, and it says why', !tripById(id3) && !F.files.has(id3) && toasts.some(m => /no GPS route yet/.test(m)));
+
+      // -- Delete everything while recording --
+      tap('[data-trip-start]'); await until(() => _trip && !_tripBusy);
+      const id4 = _trip.id; F.files.get(id4).rows.push(...walkRows(_trip.start + 1000, 30, 3));
+      F.files.set('tz1', { meta: { id: 'tz1', kind: 'walk', startedAt: 1, endedAt: 2, reason: 'killed' }, rows: walkRows(1000, 20, 3) });
+      const n0 = tripsAll().length;
+      await tripWipe();
+      await sleep(20);
+      ok('trips native: Delete everything stops the trip and drops the unsaved files, saving nothing', !F.running && !F.files.has(id4) && !F.files.has('tz1') && tripsAll().length === n0 && !_trip);
+      _tripWiped = false;
+
+      // -- the browser engine --
+      delete window.Capacitor;
+      let onPos = null, onErr = null, cleared = 0, opts = null;
+      setGeo({ watchPosition(a, b, o) { onPos = a; onErr = b; opts = o; return 42; }, clearWatch(w) { if (w === 42) cleared++; } });
+      ok('trips web: a browser with geolocation is the web engine', tripMode() === 'web');
+      renderTrips();
+      tap('[data-trip-kind="walk"]'); tap('[data-trip-start]');
+      await until(() => _trip && !_tripBusy);
+      ok('trips web: Start watches the position, high accuracy', _trip && _trip.src === 'web' && typeof onPos === 'function' && opts && opts.enableHighAccuracy === true);
+      ok('trips web: the live card says it only records while the page is open', /only while this page is open/.test(sc().textContent));
+      const tw = Date.now();
+      for (let i = 0; i < 40; i++) onPos({ timestamp: tw + i * 1000, coords: { latitude: lat0, longitude: lon0 + i * 2 / (M * Math.cos(lat0 * Math.PI / 180)), accuracy: 8, altitude: null, speed: 2 } });
+      ok('trips web: positions add up', Math.abs(_trip.dist - 78) < 3, _trip.dist);
+      tripLiveSave(_trip, true);
+      const lv = JSON.parse(localStorage.getItem('dp.tripLive') || 'null');
+      ok('trips web: what was kept is in dp.tripLive in case the tab closes', lv && lv.id === _trip.id && lv.pts.length === _trip.pts.length && lv.kind === 'walk');
+      onErr({ code: 2 });
+      ok('trips web: no position for a while is shown, the trip goes on', _trip && _trip.gps === 'off');
+      const idw = _trip.id;
+      tap('[data-trip-stop]');
+      await until(() => !_trip);
+      ok('trips web: Stop saves it, stops watching, clears dp.tripLive', !!tripById(idw) && tripById(idw).src === 'web' && cleared === 1 && localStorage.getItem('dp.tripLive') === null);
+      tap('[data-trip-start]'); await until(() => _trip && !_tripBusy);
+      onErr({ code: 1 });
+      ok('trips web: location refused at the start: no trip, and how to allow it', !_trip && _tripIssue === 'web-denied' && /not allowed to read your location/.test(sc().textContent) && localStorage.getItem('dp.tripLive') === null);
+    } catch (e) { fail++; R.push('FAIL the trips async tests threw: ' + (e && e.stack || e)); }
+    finally {
+      try { if (_trip && _trip.src === 'web') tripWebEnd(_trip); } catch (e) {}
+      _trip = null; _tripOpen = null; _tripIssue = null; _tripKind = null; _tripHooked = false; _tripChain = null; _tripWiped = false; tripTickStop();
+      window.toast = tSnap; window.safeSet = ssSnap;
+      window.Capacitor = capSnap; if (window.Capacitor === undefined) delete window.Capacitor;
+      if (geoDesc) Object.defineProperty(navigator, 'geolocation', geoDesc); else { try { delete navigator.geolocation; } catch (e) {} }
+      sn.forEach(([k, v]) => { if (v != null) localStorage.setItem(k, v); else localStorage.removeItem(k); });
+      show('today');
+    }
+  }
   return { pass, fail, results: R };
 })();
