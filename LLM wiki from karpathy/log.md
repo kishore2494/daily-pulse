@@ -1,3 +1,19 @@
+## 2026-12-08 — White screen on open: sw.js waited forever on a silent network (fix committed, not deployed)
+
+- Kishore: the Play app often opens fully white and stays white, even after closing and reopening. Cause found
+  in sw.js: network-first with no time limit, so a weak signal left index.html/styles.css hanging and nothing
+  painted. Fix: 3.5 s limit then the cached copy, 0.3 s for the rest of that launch, late answers still cached.
+  7 new tests in unit-async.js (proved failing on the old sw.js); real headless Chrome with a server that goes
+  silent: app painted in 4.5 s (10.6 s before the 0.3 s rule). 4 TZ pass, all checks pass. gotchas.md has the
+  details. No native change needed (Capacitor 8.4.2 restarts the app if the WebView renderer dies).
+  Ships with the next "deploy" (web only; reaches the Play app once its service worker updates).
+
+## 2026-12-05 — Ather: can Daylog read data straight from the scooter? (research, nothing built)
+
+- Kishore asked about reading the bike itself instead of the Ather app. No public work on Ather's Bluetooth or CAN;
+  only a hobby path (warranty risk). Noted no-hack options (smart plug on charger, Bluetooth-triggered GPS trips) under
+  the parked Ather section in roadmap.md.
+
 ## 2026-12-03 — v285 LIVE: Patterns screen-time mood line gets the honesty floor (d1fa72e)
 
 - Reddit (r/SideProject, u/MobileXapps) flagged "Heavy screen days cost you −1.2 mood" as possible noise. True: it

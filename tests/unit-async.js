@@ -1953,6 +1953,45 @@
       store.set('daily-pulse-v1', new Map());   // an older release's cache
       let w9; handlers.activate({ waitUntil: p => { w9 = p; } }); await w9;
       ok('sw.js: a new release clears old release caches and keeps the scenes already saved', !store.has('daily-pulse-v1') && store.has(media) && store.has(release) && store.get(media).has(U));
+
+      /* v286: a network that is up but sends nothing (weak signal) must not leave a white screen.
+         Same real sw.js, with the wait cut to 40 ms. */
+      {
+        const h2 = {}, st2 = new Map(), pend = [];
+        const strip = u => String(u).split('?')[0];
+        const c2 = name => { if (!st2.has(name)) st2.set(name, new Map()); const m = st2.get(name);
+          return { addAll: async list => { list.forEach(u => m.set(new URL(u, 'https://daylog.test/').href, { body: 'cached ' + u })); },
+            put: async (req, res) => { m.set(keyOf(req), res); }, match: async req => m.get(keyOf(req)) }; };
+        const fc2 = { open: async n => c2(n), keys: async () => [...st2.keys()], delete: async n => st2.delete(n),
+          match: async (req, o) => { const k = new URL(keyOf(req), 'https://daylog.test/').href;
+            for (const m of st2.values()) for (const [u, v] of m) if (u === k || (o && o.ignoreSearch && strip(u) === strip(k))) return v; } };
+        let netMode = 'stall';
+        const ff2 = () => netMode === 'stall' ? new Promise(r => pend.push(r))
+          : netMode === 'down' ? Promise.reject(new TypeError('offline'))
+          : Promise.resolve({ ok: true, status: 200, body: 'fresh', clone() { return this; } });
+        new Function('self', 'caches', 'fetch', 'location', 'clients', src.replace(/NET_WAIT_MS = \d+/, 'NET_WAIT_MS = 40'))(
+          { addEventListener: (t, f) => { h2[t] = f; }, skipWaiting: () => {}, clients: { claim: async () => {} } }, fc2, ff2, { origin: 'https://daylog.test' }, {});
+        let w; h2.install({ waitUntil: p => { w = p; } }); await w;
+        const go = (url, mode) => { let p = null, keep = null; h2.fetch({ request: { method: 'GET', url, mode }, respondWith: x => { p = x; }, waitUntil: x => { keep = x; } }); return { p, keep }; };
+        const within = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r('WAITING'), ms))]);
+        const nav = go('https://daylog.test/', 'navigate'), css = go('https://daylog.test/styles.css?v=999');
+        const navR = await within(nav.p, 1500), cssR = await within(css.p, 1500);
+        ok('sw.js: silent network: the app page comes from the cache after the wait, not a white screen', navR && navR.body === 'cached ./', navR);
+        ok('sw.js: silent network: a ?v= file falls back to its cached copy too', cssR && cssR.body === 'cached ./styles.css', cssR);
+        const relName = [...st2.keys()][0];
+        pend.splice(0).forEach(r => r({ ok: true, status: 200, body: 'late', clone() { return this; } }));
+        await nav.keep; await css.keep;
+        ok('sw.js: …and the late network answer is saved for the next launch', (st2.get(relName).get('https://daylog.test/') || {}).body === 'late' && (st2.get(relName).get('https://daylog.test/styles.css?v=999') || {}).body === 'late');
+        const none = go('https://daylog.test/not-cached.js');
+        ok('sw.js: silent network, nothing cached: it keeps waiting for the network', await within(none.p, 200) === 'WAITING');
+        pend.splice(0).forEach(r => r({ ok: true, status: 200, body: 'arrived', clone() { return this; } }));
+        ok('…and serves the network answer when it comes', ((await none.p) || {}).body === 'arrived');
+        netMode = 'ok';
+        ok('sw.js: a working network still wins (always the latest)', ((await within(go('https://daylog.test/app.js?v=999').p, 1500)) || {}).body === 'fresh');
+        netMode = 'down';
+        const offR = await within(go('https://daylog.test/app.js?v=999').p, 30);
+        ok('sw.js: no network at all: the cached copy at once', !!offR && /^(fresh|cached \.\/app\.js)$/.test(offR.body), offR);
+      }
     } catch (e) { fail++; R.push('FAIL the Focus space sw.js test threw: ' + (e && e.stack || e)); }
   }
   return { pass, fail, results: R };

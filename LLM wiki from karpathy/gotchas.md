@@ -473,3 +473,17 @@ internal track.
   the object `entriesRO()` returns.
 - `fmtDate` caches Intl formatters; the key carries `d.getTimezoneOffset()` (a formatter keeps the zone it was
   built in; after a flight with the app open dates read a day out otherwise).
+
+## Network-first with no time limit = white screen on a weak signal (2026-12-08)
+
+- sw.js was network-first for the app's own files with no timeout. Offline was fine (fetch fails at once,
+  cache answers), but on a signal that is up and passes no data, the fetch for index.html or the
+  render-blocking styles.css just hung: nothing painted, the Play app stayed fully white, and reopening it
+  hit the same wait. Kishore saw this "lots of times" (Dec 2026).
+- Fix (v286): `NET_WAIT_MS` 3.5 s, then the cached copy if one exists; after one silent request the rest of
+  that launch waits only `NET_WAIT_SLOW_MS` 0.3 s (30 s window). The late network answer is still saved
+  (`e.waitUntil`), so the next launch is current. Nothing cached → it still waits for the network.
+- A fully white screen means nothing loaded at all: a JS error shows the crash screen (#crash-reload) instead.
+- Tests: tests/unit-async.js runs the real sw.js with a stalled fake fetch (fails on the old sw.js with
+  "WAITING"). Real-Chrome check: local server that stops answering after the SW installs; app painted 4.5 s later.
+- Instant workaround on an old build: airplane mode, then open (fetch fails fast, cache answers).

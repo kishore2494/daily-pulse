@@ -1,6 +1,7 @@
 /* Daylog service worker
    Strategy: NETWORK-FIRST for the app's own files (so you ALWAYS get the latest
-   when online), with cache fallback so it still works fully offline. */
+   when online), with cache fallback so it still works fully offline, and a time limit
+   (NET_WAIT_MS) so a silent network never leaves a white screen. */
 const CACHE = 'daily-pulse-v285';
 const ASSETS = [
   './', './index.html', './styles.css', './app.js',
@@ -22,6 +23,9 @@ self.addEventListener('install', (e) => {
    so they are NOT in ASSETS. Each is cached the first time it is fetched, cache-first, in a cache
    of its own that a release keeps. Change the name only if a file there is replaced. */
 const MEDIA_CACHE = 'daylog-focus-media-1';
+const NET_WAIT_MS = 3500;   // how long a launch waits on a silent network before using the cached copy
+const NET_WAIT_SLOW_MS = 300;   // …and, once one request went silent, how long the next ones wait (30 s)
+let netSlowUntil = 0;
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys()
     .then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== MEDIA_CACHE).map(k => caches.delete(k))))
@@ -46,12 +50,32 @@ self.addEventListener('fetch', (e) => {
     }))));
     return;
   }
-  e.respondWith(
-    fetch(e.request)
-      .then(res => { if (res && res.ok) { const c = res.clone(); caches.open(CACHE).then(ch => ch.put(e.request, c)); } return res; })
-            // ignoreSearch: the page now requests styles.css?v=NNN / app.js?v=NNN to defeat the
-      // WebView + Pages edge caches, but the precache stores them unversioned. Without this
-      // an offline launch would find no match and render unstyled.
-      .catch(() => caches.match(e.request, { ignoreSearch: true }).then(hit => hit || caches.match('./index.html')))
-  );
+  // ignoreSearch: the page requests styles.css?v=NNN / app.js?v=NNN to defeat the WebView + Pages
+  // edge caches, but the precache stores them unversioned. Without it an offline launch would
+  // find no match and render unstyled.
+  const cached = () => caches.match(e.request, { ignoreSearch: true });
+  let saved = null;
+  const net = fetch(e.request).then(res => {
+    if (res && res.ok) { const c = res.clone(); saved = caches.open(CACHE).then(ch => ch.put(e.request, c)).catch(() => {}); }
+    return res;
+  });
+  /* v286: never a white screen on a weak connection. Network-first alone waited with no limit:
+     on a signal that is up but passes no data, index.html or styles.css never came, nothing was
+     painted, and reopening Daylog hit the same wait (Kishore, Dec 2026). Now, when the network
+     has not answered in NET_WAIT_MS and a cached copy exists, the copy is served; the network
+     answer still goes into the cache when it lands, so the next launch is current. Nothing
+     cached: wait for the network as before. A network error falls back to the cache at once. */
+  e.respondWith(new Promise(resolve => {
+    let done = false;
+    const give = r => { if (!done && r) { done = true; resolve(r); } };
+    const timer = setTimeout(() => { netSlowUntil = Date.now() + 30000; cached()
+      .then(hit => hit || (e.request.mode === 'navigate' ? caches.match('./index.html') : null))
+      .then(give, () => {}); }, Date.now() < netSlowUntil ? NET_WAIT_SLOW_MS : NET_WAIT_MS);
+    net.then(res => { clearTimeout(timer); if (!done) netSlowUntil = 0; give(res); }, () => {
+      clearTimeout(timer);
+      cached().then(hit => hit || caches.match('./index.html')).then(r => { if (!done) { done = true; resolve(r); } });
+    });
+  }));
+  // Keep the worker alive until the late network copy is saved.
+  if (e.waitUntil) e.waitUntil(net.then(() => saved, () => {}));
 });
