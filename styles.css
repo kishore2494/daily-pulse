@@ -386,6 +386,47 @@ textarea { resize: vertical; min-height: 64px; }
 .day-go { color: var(--text-faint); font-size: 22px; flex: 0 0 auto; }
 .back-btn { background: none; border: none; color: var(--accent-ink); font-size: 14.5px; font-weight: 600; cursor: pointer; font-family: inherit; padding: 6px 2px 12px; }
 
+/* Gym ▸ Muscle map: the 3D figure (body3d.js), its summary, legend and group list */
+.bm-stage { position: relative; height: 300px; margin: -4px -8px 0; }
+.bm-cv { display: block; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; -webkit-user-select: none; user-select: none; }
+.bm-cv:active { cursor: grabbing; }
+.bm-card.nofig .bm-stage, .bm-card.nofig .bm-seg, .bm-card.flat .bm-seg { display: none; }
+.bm-card.flat .bm-stage { height: 280px; }
+.seg-row.bm-seg { width: max-content; margin: 6px auto 0; }
+.bm-seg .seg-btn { min-width: 84px; }
+.bm-info { min-height: 72px; margin-top: 12px; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--bg-input); border: 1px solid var(--border); }
+.bm-in-l { font-size: 13.5px; line-height: 1.5; color: var(--text-dim); }
+.bm-in-l b, .bm-in-h b { color: var(--text); font-weight: 650; }
+.bm-in-tip { margin-top: 6px; font-size: 12.5px; color: var(--text-dim); }
+.bm-in-h { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.bm-in-h b { font-size: 15px; white-space: nowrap; }
+.bm-in-h .hint { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
+.bm-x { flex: 0 0 auto; position: relative; align-self: center; border: 0; background: none; color: var(--text-dim); font-size: 14px; padding: 2px 4px; cursor: pointer; }
+.bm-x::after { content: ''; position: absolute; inset: -12px -10px; }
+.bm-bar { height: 6px; margin: 9px 0 6px; border-radius: 99px; background: var(--border); overflow: hidden; }
+.bm-bar span { display: block; height: 100%; border-radius: inherit; }
+.bm-in-r { font-size: 13.5px; font-weight: 650; color: var(--text); }
+.bm-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 10px 2px 0; font-size: 12px; color: var(--text-dim); }
+.bm-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.bm-legend i { width: 10px; height: 10px; border-radius: 50%; }
+.bm-legend i.grad { width: 30px; border-radius: 99px; background: linear-gradient(90deg, #f87171, #fbbf24, #34d399); }
+.bm-legend i.faint, .bm-dot.none { background: transparent; border: 1.5px dashed var(--text-faint); }
+.bm-list { margin-top: 12px; border-top: 1px solid var(--border); }
+.bm-list > summary { display: flex; align-items: center; justify-content: space-between; min-height: 46px; list-style: none; cursor: pointer; font-weight: 600; font-size: 13.5px; }
+.bm-list > summary::-webkit-details-marker { display: none; }
+.bm-list > summary::after { content: '▾'; color: var(--text-dim); margin-left: 8px; }
+.bm-list[open] > summary::after { content: '▴'; }
+.bm-list > summary .hint { margin-left: auto; }
+.bm-row { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 50px; padding: 6px 6px; border: 0; border-top: 1px solid var(--border); background: none; color: var(--text); text-align: left; font: 400 14px/1.3 var(--font-ui); cursor: pointer; }
+.bm-row.on { background: var(--bg-input); border-radius: 10px; }
+.bm-dot { flex: 0 0 auto; width: 12px; height: 12px; border-radius: 50%; }
+.bm-rn { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.bm-rn > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.bm-rs { font-size: 12px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bm-rr { flex: 0 0 auto; font: 600 12.5px/1 var(--font-ui); color: var(--text-dim); }
+.card .bm-note { margin: 12px 2px 0; line-height: 1.45; color: var(--text-dim); }
+.bm-mini .bm-in-l { margin-bottom: 12px; }
+
 /* Gym group chips */
 .grp-row { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 8px; margin: 0 -16px; padding-left: 16px; padding-right: 16px; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
 .grp-row::-webkit-scrollbar { display: none; }

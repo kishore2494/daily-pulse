@@ -5392,6 +5392,102 @@
     }
   })();
 
+  // ---- Gym ▸ Muscle map: the recovery model behind the 3D figure (crafted days, fixed clock) ----
+  (function () {
+    const keys = ['dp.gym', 'dp.gymAt', 'dp.gymcfg', 'dp.gymgroups'];
+    const snap = {}; keys.forEach(k => { snap[k] = localStorage.getItem(k); });
+    const selSnap = _bmSel, gvSnap = gymView, gdSnap = gymDate, dtSnap = dashTab;
+    const tap = (sel) => { const el = document.querySelector(sel); if (!el) { ok('the page has ' + sel, false); return false; } el.click(); return true; };
+    const at = (d, h, m) => new Date(d + 'T' + String(h).padStart(2, '0') + ':' + String(m || 0).padStart(2, '0') + ':00').getTime();
+    const NOW = at('2026-07-15', 12), HR = 3.6e6;
+    try {
+      localStorage.removeItem('dp.gymgroups'); localStorage.removeItem('dp.gymcfg');
+      const gym = {
+        '2026-07-14': { done: { 'day6/legs-0': true, 'day6/legs-1': true, 'day6/legs-4': true, 'day6/abs-0': true },
+                        log: { 'day6/legs-0': '4 × 12', 'day6/legs-1': '3x10 @ 80kg', 'day6/legs-4': 'felt strong' } },
+        '2026-07-12': { done: { 'day6/legs-2': true }, log: {} },
+        '2026-07-07': { done: { 'day6/legs-0': true }, log: {} },
+        '2026-07-11': { done: { 'day1/chest-0': true }, log: {} },
+        '2026-07-13': { done: { 'day3/core-0': true }, log: {} },
+        '2026-06-20': { done: { 'day4/biceps-0': true }, log: {} },
+        '2026-07-15': { done: { 'day2/triceps-0': false }, log: {} },   // ticked, then un-ticked
+        '2026-07-16': { done: { 'day2/triceps-1': true }, log: {} },    // a future day is not a session
+      };
+      const gat = {
+        '2026-07-14': { done: { 'day6/legs-0': at('2026-07-14', 18), 'day6/legs-1': at('2026-07-14', 18, 5), 'day6/abs-0': at('2026-07-14', 18, 10) } },
+        '2026-07-11': { done: { 'day1/chest-0': at('2026-07-13', 9) } },   // filled in two days later
+        '2026-07-13': { done: { 'day3/core-0': at('2026-07-13', 8) } },
+      };
+      const m = bodyMapModel(NOW, gym, gat), mu = m.muscles, G = id => m.groups.find(g => g.id === id);
+      ok('muscle map: every area the figure draws has a model entry', BM_MUSCLES.length === 15 && Object.keys(mu).length === 15 && m.any === true);
+      // when: the tick time on the day itself; legs-4 has no stamp and the latest stamp wins
+      ok('muscle map: a session counts from when it was ticked that day (18:05 → 17.9 h before noon next day)', approx((NOW - mu.quads.lastAt) / HR, 17 + 55 / 60, 1e-6), (NOW - mu.quads.lastAt) / HR);
+      ok('…so legs (72 h) are recovering, at 25%', mu.quads.state === 'recovering' && approx(mu.quads.pct, (17 + 55 / 60) / 72, 1e-6) && approx((mu.quads.readyAt - NOW) / HR, 72 - 17 - 55 / 60, 1e-6), mu.quads);
+      ok('…and quads, hamstrings, glutes and calves move together (a tick only says "legs")', ['hams', 'glutes', 'calves'].every(k => mu[k].state === 'recovering' && mu[k].readyAt === mu.quads.readyAt));
+      ok('load: sessions in the last 7 days (not the 8-day-old one), sets only from logs that start "N ×"', mu.quads.week === 2 && G('legs').n === 3 && mu.quads.sets === 7, [mu.quads.week, G('legs').n, mu.quads.sets]);
+      ok('a day filled in later counts from its midday, not from when it was typed', mu.chest.lastAt === at('2026-07-11', 12) && mu.chest.state === 'ready', [mu.chest.lastAt, mu.chest.state]);
+      ok('14+ days without training reads as rested (grey), never as ready', mu.biceps.state === 'rest' && bmColor(mu.biceps) === '#94a3b8' && /not trained for 25 days/.test(bmReadyText(mu.biceps, NOW)), [mu.biceps.state, bmReadyText(mu.biceps, NOW)]);
+      ok('an un-ticked exercise and a future day are not sessions', mu.triceps.state === 'never' && bmColor(mu.triceps) === null && G('triceps').n === 0, mu.triceps);
+      ok('never trained: no colour, so the figure shows its own faint tone', mu.delts.state === 'never' && mu.traps.state === 'never' && bmColor(mu.delts) === null, [mu.delts.state, mu.traps.state]);
+      // two groups feed one area: the one that needs longer decides
+      ok('abs: trained by Abs (24 h, yesterday 18:10) and Core (36 h, 2 days ago) → Abs decides: ready in ~6.2 h',
+        mu.abs.state === 'recovering' && approx((mu.abs.readyAt - NOW) / HR, 24 - 17 - 50 / 60, 1e-6) && mu.abs.by.join() === 'abs,core', mu.abs);
+      ok('…while Core on its own (36 h after 08:00 two days ago) is already ready', G('core').state === 'ready' && mu.lowerback.state === 'ready', [G('core').state, mu.lowerback.state]);
+      ok('cardio is listed but not drawn', G('cardio').muscles.length === 0 && BM_MUSCLES.every(x => !x.g.includes('cardio')));
+      ok('today\'s summary names what is recovering, soonest first, and what is ready', /Recovering:<\/b> Abs \(about 6 h\), Legs &amp; Calf \(about 2½ days\)/.test(bmSummaryHTML(m)) && /Ready:<\/b> Chest, Core/.test(bmSummaryHTML(m)), bmSummaryHTML(m));
+      ok('no gym days: nothing on the figure, and the card says how it fills in', (() => { const e = bodyMapModel(NOW, {}, {}); return !e.any && Object.values(e.muscles).every(x => x.state === 'never') && /Tick exercises/.test(bmSummaryHTML(e)); })());
+      ok('a sloppy store (no done, junk dates) does not throw', (() => { try { const e = bodyMapModel(NOW, { x: 1, '2026-07-14': null, '2026-07-13': { done: null } }, { '2026-07-13': 5 }); return !e.any; } catch (err) { return false; } })());
+      // a stamp is clamped to now (a phone clock that runs ahead)
+      ok('a tick stamped in the future counts from now, never from later', bodyMapModel(NOW, { '2026-07-15': { done: { 'day1/chest-0': true } } }, { '2026-07-15': { done: { 'day1/chest-0': at('2026-07-15', 20) } } }).muscles.chest.lastAt === NOW);
+      ok('the very first gym screen\'s ids (ex_squat) still count', bodyMapModel(NOW, { '2026-07-15': { done: { ex_squat: true } } }, {}).muscles.quads.state === 'recovering');
+
+      // custom exercises and custom groups
+      localStorage.setItem('dp.gymgroups', JSON.stringify([{ id: 'cg1', name: 'Glutes', emoji: '🍑', color: '#f472b6' }, { id: 'cg2', name: 'Yoga', emoji: '🧘', color: '#818cf8' }]));
+      localStorage.setItem('dp.gymcfg', JSON.stringify({ ex: {}, custom: { cg1: [{ id: 'cx1', name: 'Hip thrust' }], cg2: [{ id: 'cx2', name: 'Flow' }], chest: [{ id: 'cx3', name: 'Cable fly' }] } }));
+      const g2 = Object.assign({}, gym, { '2026-07-15': { done: { 'day1/cx1': true, 'day1/cx2': true, 'day1/cx3': true }, log: {} } });
+      const m2 = bodyMapModel(NOW, g2, { '2026-07-15': { done: { 'day1/cx1': at('2026-07-15', 9), 'day1/cx3': at('2026-07-15', 10) } } });
+      ok('a custom exercise in a built-in group trains that group', m2.muscles.chest.lastD === '2026-07-15' && approx((NOW - m2.muscles.chest.lastAt) / HR, 2, 1e-6), m2.muscles.chest);
+      ok('a custom group named "Glutes" lands on the glutes, at the glutes\' 72 h', m2.muscles.glutes.by.includes('cg1') && approx((m2.muscles.glutes.readyAt - NOW) / HR, 69, 1e-6) && m2.muscles.quads.readyAt < m2.muscles.glutes.readyAt, m2.muscles.glutes);
+      ok('a custom group whose name names no muscle is listed, not drawn', (() => { const y = m2.groups.find(g => g.id === 'cg2'); return y && y.n === 1 && y.muscles.length === 0 && y.state === 'other' && bmColor(y) === null; })());
+      const same = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+      ok('names: "Lower back" is only the lower back', same(bmNameMuscles('Lower back'), ['lowerback']), bmNameMuscles('Lower back'));
+      ok('names: "Back" is lats, upper and lower back', same(bmNameMuscles('Back'), ['lats', 'upperback', 'lowerback']));
+      ok('names: "Chest & Triceps" is both', same(bmNameMuscles('Chest & Triceps'), ['chest', 'triceps']), bmNameMuscles('Chest & Triceps'));
+      ok('names: 🦵 is the legs', same(bmNameMuscles('Leg day 🦵'), ['quads', 'hams', 'glutes', 'calves']));
+      ok('names: "Push day", "Full body", "Backpack walk" say no muscle', [bmNameMuscles('Push day'), bmNameMuscles('Full body'), bmNameMuscles('Backpack walk')].every(x => !x.length));
+
+      // words and colours
+      ok('ready-in text: under an hour / about 18 h / about 2 days / about 2½ days', bmHours(0.4) === 'under an hour' && bmHours(17.6) === 'about 18 h' && bmHours(48) === 'about 2 days' && bmHours(63) === 'about 2½ days', [bmHours(0.4), bmHours(17.6), bmHours(48), bmHours(63)]);
+      ok('last trained: today / yesterday / 3 days ago', bmAgo('2026-07-15', '2026-07-15') === 'today' && bmAgo('2026-07-14', '2026-07-15') === 'yesterday' && bmAgo('2026-07-12', '2026-07-15') === '3 days ago');
+      ok('colours: just trained red, halfway amber, ready green', bmColor({ state: 'recovering', pct: 0 }) === '#f87171' && bmColor({ state: 'recovering', pct: 0.5 }) === '#fbbf24' && bmColor({ state: 'ready' }) === '#34d399');
+
+      // the card on the Gym screen, and the way in from Stats (live clock: a legs tick an hour ago)
+      localStorage.removeItem('dp.gymgroups'); localStorage.removeItem('dp.gymcfg');
+      const T = todayStr(), hourAgo = Math.max(Date.now() - HR, new Date(T + 'T00:00:00').getTime());
+      localStorage.setItem('dp.gym', JSON.stringify({ [T]: { done: { 'day6/legs-0': true }, log: {} } }));
+      localStorage.setItem('dp.gymAt', JSON.stringify({ [T]: { done: { 'day6/legs-0': hourAgo } } }));
+      _bmSel = null; navigateTo('gym');
+      ok('Gym screen: the muscle map card with its stage, Front/Back and one row per group', !!document.querySelector('#s-gym #bm-card #bm-stage') && document.querySelectorAll('#s-gym [data-bm-view]').length === 2 && document.querySelectorAll('#s-gym [data-bm-group]').length === BM_ORDER.length);
+      ok('…the legs row says today, once this week, and when it is ready', /today · 1× this week/.test(document.querySelector('[data-bm-group="legs"]').textContent) && /^~\d/.test(document.querySelector('[data-bm-group="legs"] .bm-rr').textContent), document.querySelector('[data-bm-group="legs"]').textContent);
+      tap('[data-bm-group="legs"]');
+      ok('tapping a group shows it: its areas, the load line and the time to ready', /Legs &amp; Calf/.test(document.getElementById('bm-info').innerHTML) && /Quads, Glutes, Hamstrings, Calves/.test(document.getElementById('bm-info').textContent) && /Ready in about/.test(document.getElementById('bm-info').textContent) && document.querySelector('[data-bm-group="legs"]').classList.contains('on'), document.getElementById('bm-info').textContent);
+      tap('[data-bm-clear]');
+      ok('…and ✕ goes back to the summary', _bmSel === null && /Recovering:/.test(document.getElementById('bm-info').textContent));
+      bmSelect({ t: 'm', k: 'triceps' });
+      ok('a never-trained muscle says which group would fill it in', /Tick a Triceps &amp; Wrist exercise/.test(document.getElementById('bm-info').innerHTML) && /Not trained yet/.test(document.getElementById('bm-info').textContent), document.getElementById('bm-info').textContent);
+      bmSelect(null);
+      ok('Stats ▸ Time has the muscle map line and the way in', (() => { dashTab = 'time'; navigateTo('dash'); return !!document.querySelector('#s-dash .bm-mini [data-bm-open]'); })());
+      tap('[data-bm-open]');
+      ok('…which opens the Gym screen at the card', document.getElementById('s-gym').classList.contains('on') && !!document.getElementById('bm-card'));
+      localStorage.setItem('dp.gym', '{}');
+      ok('no gym days: Stats stays quiet about it', (() => { dashTab = 'time'; navigateTo('dash'); return !document.querySelector('#s-dash .bm-mini'); })());
+    } finally {
+      _bmSel = selSnap; gymView = gvSnap; gymDate = gdSnap; dashTab = dtSnap;
+      keys.forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); });
+      navigateTo('today');
+    }
+  })();
+
   // ---- v253: the Time tracker (independent review 4) ----
   (function () {
     const keys = ['dp.timelog', 'dp.timeacts', 'dp.actnames', 'dp.pausedAct', 'dp.pausedPid', 'dp.pomo', 'dp.timebox', 'dp.projects'];

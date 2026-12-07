@@ -1,3 +1,20 @@
+## 2026-12-08 — Muscle map built (3D figure of load and recovery; branch only, NOT merged or deployed)
+
+- Kishore picked "a 3D figure you can rotate" after seeing a training app show recovery on a body. Built our
+  own: `body3d.js` (new, ~23 KB, WebGL, no library, lazy-loaded, precached in sw.js) + one "GYM ▸ MUSCLE MAP"
+  block in app.js + one CSS block after the Gym day rows. Hooks: card in `gymHomeHTML`, `bodyMapMount()` in
+  `renderGym`, `bodyMapStatsHTML()` after Stats ▸ Time ▸ Gym breakdown. Details: features.md ▸ Muscle map.
+- Recovery is an estimate from ticks only: tick time (dp.gymAt) or midday for back-filled days; 72 h legs/back/
+  chest, 48 h arms/shoulders, 36 h core, 24 h abs/sides; 14+ days = grey; sets only from logs like "3 × 12".
+- No WebGL → flat front/back drawing (tappable); no script → the group list opens. Reduced motion respected;
+  render loop only while moving + on screen + app visible.
+- Checked: 36 unit tests (two mutations caught), 4 TZ, every check-*.mjs; headless Chrome 360×800 at DPR 3:
+  front, back, tapped muscle, group row, Stats card, dark, Paper/Clay/Glass/Dot styles, no-WebGL fallback,
+  no page errors.
+- Proposed What's new line (not added): "💪 <b>Muscle map</b>: a 3D figure on the Gym screen shows which
+  muscles are still recovering and which are ready, from the exercises you tick. Turn it, tap a muscle to see
+  when it was last trained and when it is ready again."
+
 ## 2026-12-08 — v286 LIVE: no white screen on open (sw.js waited forever on a silent network)
 
 - Kishore: the Play app often opens fully white and stays white, even after closing and reopening. Cause found

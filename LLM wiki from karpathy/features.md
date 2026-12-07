@@ -11,7 +11,7 @@ Nav = **5 pinned tabs + a More overflow grid** (v56). `dp.navcfg` items carry `p
 | Plans | plans | renderPlans | dp.plans | named plan → own checklist |
 | Focus | focus | renderFocus | dp.pomo, dp.timebox | Pomodoro (config cycles, countdown ring, native end-of-phase alarm, optional logs focus time to a Time activity, daily 🍅 count) + Timebox (plan today's blocks, start alarm, one-tap start) |
 | Waves | waves | renderWaves | dp.waves | binaural-beat generator (delta/theta/alpha/beta/gamma), offline Web Audio, needs headphones |
-| Gym | gym | openGym/renderGym | dp.gym + configs | 6-day split (`dp.daycfg`), exercises (`dp.gymcfg` overrides + `dp.gymgroups` custom), animated demos (workout-anims.js), per-set log |
+| Gym | gym | openGym/renderGym | dp.gym + configs | 6-day split (`dp.daycfg`), exercises (`dp.gymcfg` overrides + `dp.gymgroups` custom), animated demos (workout-anims.js), per-set log, 3D Muscle map card (see ▸ Muscle map) |
 | Habits | habits | renderHabits | dp.entries | streaks + 90-day heatmaps, built from HABITS (=visible `dp.habitcfg`) |
 | Stats | dash | renderDash | all | trends, Polymath Index, time analytics (v38), connections graph, weekly auto-review, wellbeing averages (DYNAMIC from deep-log config) |
 | Cal | cal | renderCal | dp.entries, dp.gym, dp.timelog, dp.events | month grid tinted by mood + dots; dated events with alarms |
@@ -296,6 +296,44 @@ Kishore 2026-11-26: "good about the video do it" (idea 3, "Your month as a film"
 - **Play app:** WebView has no Web Share and builds ≤123 have no `shareFile`, so `filmCanVideo()` hides
   "Make a video" there. `shareFile({base64, filename, mime})` was added to SharePlugin.java on 2026-11-26
   (video/audio/image only) and ships with the next native build after 123.
+
+## Muscle map — a 3D figure of training load and recovery (built 2026-12-08, NOT deployed)
+
+- Kishore saw a training app show load/recovery on a body and picked "a 3D figure you can rotate" over a 2D
+  front/back map. Our own figure and look; nothing copied.
+- **Where:** a card on the Gym home, below the day list and "Edit days & exercises" (`bodyMapCardHTML`, mounted
+  by `bodyMapMount()` from `renderGym`); a one-line card in Stats ▸ Time under "Gym breakdown"
+  (`bodyMapStatsHTML`, shown only with gym data) whose button (`data-bm-open`) opens the Gym at the card.
+- **Renderer:** `body3d.js` (~23 KB, no library; three.js would be ~650 KB). WebGL 1, 53 hand-placed
+  ellipsoids/rounded boxes (superellipsoids with exact normals, optional taper) on a neutral mannequin, A-pose,
+  key + fill + hemisphere + rim light, soft contact shadow. Loaded on first use by `body3dLib()` (`s.src =
+  'body3d.js'`, the same pattern as `libs/qrcode.js`, so check-release 2b sees it) and precached in sw.js ASSETS.
+  Tones come from the card's own computed background/text colour, so every theme and UI style fits.
+- **Interaction:** drag to turn (yaw, a little pitch, gentle fling), slow auto-turn until first touched,
+  Front/Back buttons (marked after a drag settles via `onSettle`), tap a muscle (ray–ellipsoid pick) or a group
+  row → info panel; the picked muscle/group stays bright and the rest dim; tapping it again, ✕, or empty space
+  clears. `prefers-reduced-motion`: no auto-turn, no fling, Front/Back jump. The rAF loop runs only while
+  something moves AND the canvas is on screen (IntersectionObserver) AND the app is visible; otherwise one frame
+  on demand. One canvas + WebGL context for the app's life, moved into each re-render (no context pile-up).
+  Canvas `touch-action: pan-y` so the page still scrolls. DPR capped at 3.
+- **No WebGL:** the same parts drawn flat, front and back side by side (`Body3D.draw2D`, tappable via
+  `pick2D`). Script failed to load: the card hides the stage and opens the group list. Never a blank box.
+- **Model (`bodyMapModel(now, gym, gymAt)`, pure; app.js "GYM ▸ MUSCLE MAP" block):**
+  - Ticks only (`dp.gym[date].done`), mapped to groups via `WORKOUT_BY_ID`, custom exercises in
+    `gymCfg().custom`, and old `ex_*` ids (`BM_LEGACY`). Un-ticks and future dates ignored.
+  - A group colours all its areas together (`BM_MUSCLES`: 15 areas; legs = quads + hamstrings + glutes +
+    calves; back = traps, upper back, lats, lower back; core feeds abs, obliques, lower back; forearms from
+    Triceps & Wrist and Biceps). Cardio is listed, never drawn.
+  - Custom groups land on the figure only when the name/emoji says so (`bmNameMuscles`, specific words first and
+    consumed: "Lower back" ≠ all of back; "Push day", "Full body" → listed as "not drawn").
+  - Session time = the tick's `dp.gymAt` stamp if it falls on that date, else midday of that date; clamped to now.
+  - Recovery hours `BM_GROUP_H`: chest/back/legs 72, shoulder/biceps/triceps 48, core 36, abs/sides 24 (custom
+    group: the longest of its areas). An area fed by several groups: the one that needs longer decides.
+  - Load: sessions (dates) in the last 7 days; sets only from typed logs starting "N ×"/"Nx".
+  - States: never (faint, no colour) · recovering (red → amber → yellow-green by %) · ready (green) ·
+    rest = last session 14+ calendar days ago (grey). Text: "Ready in about 18 h" / "about 2½ days" / "Ready".
+- Not synced or stored: everything is derived on render, so nothing new to back up.
+- Tests: tests/unit.js "Gym ▸ Muscle map" (36). Proposed What's new line: see log.md 2026-12-08.
 
 ## Week starts on Monday or Sunday (v276, 2026-11-28)
 

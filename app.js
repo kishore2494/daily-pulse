@@ -4673,6 +4673,7 @@ function renderGym() {
   document.getElementById('screen-title').textContent = 'Gym';
   document.getElementById('screen-sub').textContent = isToday ? prettyDate(gymDate) + " · today's workout" : 'Editing ' + prettyDate(gymDate);
   document.getElementById('s-gym').innerHTML = (gymView === 'day') ? gymDayHTML() : gymHomeHTML();
+  if (gymView !== 'day') bodyMapMount();   // the muscle map's 3D figure (see GYM ▸ MUSCLE MAP)
 }
 // HOME: 6 day labels (history-list style)
 function gymLastDayId() {   // the workout day ticked most recently before today's view
@@ -4707,6 +4708,7 @@ function gymHomeHTML() {
     </div>
     <div class="card" style="padding:4px 16px">${rows}</div>
     <button class="back-btn" id="gym-edit-plan">✎ Edit days &amp; exercises</button>
+    ${bodyMapCardHTML()}
     <div style="height:14px"></div>`;
 }
 // DAY: that day's workouts on the next page
@@ -4804,6 +4806,272 @@ function flushGymSave() {
   persistGym(true, p[0], p[1]);
 }
 document.addEventListener('change', (ev) => { if (ev.target.id === 'gym-date') { gymDate = ev.target.value; openGym(); } });
+
+/* ============================================================
+   GYM ▸ MUSCLE MAP  (a 3D figure coloured by training load and recovery)
+   Kishore saw a training app show load and recovery on a body and picked "a 3D figure you can
+   rotate". The figure is our own: body3d.js draws it (WebGL, no library, loaded the first time
+   the card shows); this block works the numbers out of the gym ticks, which are all there is:
+   - which muscles: each ticked exercise's group (the plan, custom exercises, and custom groups
+     whose name or emoji clearly says a muscle). A group colours all of its areas together
+     (Legs & Calf = quads, hamstrings, glutes and calves): a tick says no more than that.
+   - when: the moment it was ticked (dp.gymAt) if that was on the day itself; a day filled in
+     later counts from midday.
+   - load: sessions (days) in the last 7 days, plus sets when a typed log starts "3 × 12".
+   - recovery: hours since the last session against a fixed time per group (BM_GROUP_H).
+     It is an estimate, and the card says so. Not trained for 14+ days = grey, never = faint.
+   ============================================================ */
+const BM_GROUP_H = { chest: 72, back: 72, legs: 72, shoulder: 48, biceps: 48, triceps: 48, abs: 24, side: 24, core: 36 };
+/* The figure's areas: body3d.js's muscle key, its name, the side that shows it, and the built-in
+   groups that train it (the first one sets its recovery time when a custom group maps to it). */
+const BM_MUSCLES = [
+  { k: 'chest', name: 'Chest', side: 'front', g: ['chest'] },
+  { k: 'delts', name: 'Shoulders', side: 'front', g: ['shoulder'] },
+  { k: 'biceps', name: 'Biceps', side: 'front', g: ['biceps'] },
+  { k: 'forearms', name: 'Forearms', side: 'front', g: ['triceps', 'biceps'] },
+  { k: 'abs', name: 'Abs', side: 'front', g: ['abs', 'core'] },
+  { k: 'obliques', name: 'Obliques', side: 'front', g: ['side', 'core'] },
+  { k: 'quads', name: 'Quads', side: 'front', g: ['legs'] },
+  { k: 'traps', name: 'Traps', side: 'back', g: ['shoulder', 'back'] },
+  { k: 'triceps', name: 'Triceps', side: 'back', g: ['triceps'] },
+  { k: 'upperback', name: 'Upper back', side: 'back', g: ['back'] },
+  { k: 'lats', name: 'Lats', side: 'back', g: ['back'] },
+  { k: 'lowerback', name: 'Lower back', side: 'back', g: ['back', 'core'] },
+  { k: 'glutes', name: 'Glutes', side: 'back', g: ['legs'] },
+  { k: 'hams', name: 'Hamstrings', side: 'back', g: ['legs'] },
+  { k: 'calves', name: 'Calves', side: 'back', g: ['legs'] },
+];
+const BM_ORDER = ['chest', 'shoulder', 'biceps', 'triceps', 'back', 'legs', 'abs', 'side', 'core', 'cardio'];
+// The very first gym screen's exercise ids (DEFAULT_EXERCISES), in case old days still carry them.
+const BM_LEGACY = { ex_pushup: 'chest', ex_bench: 'chest', ex_squat: 'legs', ex_lunge: 'legs', ex_deadlift: 'back', ex_pullup: 'back', ex_plank: 'core', ex_curl: 'biceps', ex_cardio: 'cardio' };
+/* A custom group goes on the figure only when its name (or emoji) says which muscle. The more
+   specific words are matched first and used up, so "Lower back" is not also all of "back". */
+const BM_NAME_RULES = [
+  [/glute|butt|hip thrust|🍑/, ['glutes']], [/quad/, ['quads']], [/hamstring/, ['hams']], [/calf|calves/, ['calves']],
+  [/\blegs?\b|🦵/, ['quads', 'hams', 'glutes', 'calves']], [/forearm|wrist|grip/, ['forearms']],
+  [/bicep/, ['biceps']], [/tricep/, ['triceps']], [/\barms?\b/, ['biceps', 'triceps', 'forearms']],
+  [/chest|\bpecs?\b/, ['chest']], [/shoulder|\bdelts?\b/, ['delts']], [/\btraps?\b|trapezius|neck|shrug/, ['traps']],
+  [/\blats?\b/, ['lats']], [/lower back|erector|lumbar/, ['lowerback']], [/upper back|rhomboid/, ['upperback']],
+  [/\bback\b/, ['lats', 'upperback', 'lowerback']], [/\babs\b|abdom|six.?pack/, ['abs']],
+  [/oblique|\bsides?\b/, ['obliques']], [/\bcore\b/, ['abs', 'obliques', 'lowerback']],
+];
+function bmNameMuscles(text) {
+  let s = ' ' + String(text || '').toLowerCase() + ' '; const out = [];
+  BM_NAME_RULES.forEach(([re, ks]) => { if (re.test(s)) { ks.forEach(k => { if (!out.includes(k)) out.push(k); }); s = s.replace(re, ' '); } });
+  return out;
+}
+const bmDays = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 864e5);
+function bmState(r, today, now) {
+  if (!r.lastD) return 'never';
+  if (bmDays(r.lastD, today) >= 14) return 'rest';
+  return now < r.readyAt ? 'recovering' : 'ready';
+}
+/* The model, from the stored ticks. now/gym/at can be passed in (tests); otherwise the live store. */
+function bodyMapModel(now, gym, at) {
+  now = +now || Date.now();
+  gym = objOf(gym === undefined ? DB.gym() : gym); at = objOf(at === undefined ? listMeta('dp.gymAt') : at);
+  const cfg = gymCfg(), cust = objOf(cfg.custom), today = todayStr(new Date(now)), weekFrom = addDays(today, -6), exGroup = {};
+  Object.keys(cust).forEach(gid => (Array.isArray(cust[gid]) ? cust[gid] : []).forEach(x => { if (x && x.id) exGroup[x.id] = gid; }));
+  const sess = {};   // group → date → { at, sets }
+  Object.keys(gym).forEach(d => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d > today) return;
+    const done = objOf(objOf(gym[d]).done), log = objOf(objOf(gym[d]).log), st = objOf(objOf(at[d]).done), hit = new Set();
+    Object.keys(done).forEach(k => {
+      if (!done[k]) return;
+      const id = k.split('/').pop(), gid = (WORKOUT_BY_ID[id] && WORKOUT_BY_ID[id].group) || exGroup[id] || BM_LEGACY[id];
+      if (!gid) return;
+      const day = (sess[gid] = sess[gid] || {})[d] = sess[gid][d] || { at: 0, sets: 0 }; hit.add(gid);
+      const t = +st[k];
+      if (t && todayStr(new Date(t)) === d) day.at = Math.max(day.at, t);   // ticked on the day: that is when
+      const sm = /^\s*(\d{1,2})\s*[×xX*]\s*\d/.exec(String(log[k] || '')); if (sm) day.sets += Math.min(+sm[1], 20);
+    });
+    hit.forEach(gid => { const day = sess[gid][d]; day.at = Math.min(day.at || new Date(d + 'T12:00:00').getTime(), now); });
+  });
+  const stat = (gid, H) => {
+    const s = sess[gid] || {}, ds = Object.keys(s).sort(), wk = ds.filter(d => d >= weekFrom);
+    if (!ds.length) return { gid, H, n: 0, wk: [], sets: 0 };
+    const lastD = ds[ds.length - 1], lastAt = s[lastD].at;
+    return { gid, H, n: ds.length, lastD, lastAt, readyAt: lastAt + H * 3.6e6, wk, sets: wk.reduce((a, d) => a + s[d].sets, 0) };
+  };
+  const muscleH = k => BM_GROUP_H[BM_MUSCLES.find(m => m.k === k).g[0]];
+  const groups = BM_ORDER.map(id => ({ id, muscles: BM_MUSCLES.filter(m => m.g.includes(id)).map(m => m.k), H: BM_GROUP_H[id] || 0 }))
+    .concat(gymGroups().filter(g => g && g.id).map(g => { const ms = bmNameMuscles(g.name + ' ' + (g.emoji || '')); return { id: g.id, custom: true, muscles: ms, H: ms.length ? Math.max(...ms.map(muscleH)) : 0 }; }));
+  groups.forEach(g => {
+    const c = cookedGroupById(g.id) || {};
+    Object.assign(g, { name: c.name || g.id, emoji: c.emoji || '', color: c.color || '' }, stat(g.id, g.H));
+    g.pct = g.n && g.H ? Math.max(0, Math.min(1, (now - g.lastAt) / (g.H * 3.6e6))) : 0;
+    g.state = !g.H && g.lastD ? (bmDays(g.lastD, today) >= 14 ? 'rest' : 'other') : bmState(g, today, now);   // 'other' = cardio or not on the figure
+  });
+  const muscles = {};
+  BM_MUSCLES.forEach(mu => {
+    const by = groups.filter(g => g.muscles.includes(mu.k)), on = by.filter(g => g.n);
+    const r = { k: mu.k, name: mu.name, side: mu.side, groups: by.map(g => g.id) };
+    if (on.length) {
+      const bind = on.reduce((a, b) => b.readyAt > a.readyAt ? b : a), latest = on.reduce((a, b) => b.lastAt > a.lastAt ? b : a);
+      const wk = new Set(); on.forEach(g => g.wk.forEach(d => wk.add(d)));
+      Object.assign(r, { lastD: latest.lastD, lastAt: latest.lastAt, readyAt: bind.readyAt, H: bind.H, pct: bind.pct, week: wk.size,
+        sets: on.reduce((a, g) => a + g.sets, 0), by: on.map(g => g.id) });
+    }
+    r.state = bmState(r, today, now);
+    muscles[mu.k] = r;
+  });
+  return { now, today, muscles, groups, any: groups.some(g => g.n) };
+}
+/* Recovering runs red → amber → yellow-green; ready is green; 14+ days grey; never = the figure's own tone. */
+function bmMix(a, b, t) {
+  const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), A = p(a), B = p(b);
+  return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * Math.max(0, Math.min(1, t))).toString(16).padStart(2, '0')).join('');
+}
+function bmColor(r) {
+  if (!r || r.state === 'never' || r.state === 'other') return null;
+  if (r.state === 'rest') return '#94a3b8';
+  if (r.state === 'ready') return '#34d399';
+  return r.pct < 0.5 ? bmMix('#f87171', '#fbbf24', r.pct / 0.5) : bmMix('#fbbf24', '#b5d96a', (r.pct - 0.5) / 0.5);
+}
+const bmAgo = (d, today) => { const n = bmDays(d, today); return n <= 0 ? 'today' : n === 1 ? 'yesterday' : n + ' days ago'; };
+const bmHours = h => { if (h < 1) return 'under an hour'; if (h < 48) return 'about ' + Math.round(h) + ' h'; const d = Math.round(h / 12) / 2; return 'about ' + Math.floor(d) + (d % 1 ? '½' : '') + ' days'; };
+function bmReadyText(r, now) {
+  if (r.state === 'never') return 'Not trained yet';
+  if (r.state === 'rest') return 'Rested: not trained for ' + bmDays(r.lastD, todayStr(new Date(now))) + ' days';
+  if (r.state === 'ready') return 'Ready';
+  if (r.state === 'other') return '';
+  return 'Ready in ' + bmHours((r.readyAt - now) / 3.6e6);
+}
+function bmLoadLine(r, m) {
+  if (!r.lastD) return '';
+  const wk = r.week != null ? r.week : r.wk.length, bits = ['Last trained ' + bmAgo(r.lastD, m.today)];
+  bits.push(wk ? wk + (wk === 1 ? ' session' : ' sessions') + ' this week' : 'none this week');
+  if (r.sets) bits.push(r.sets + ' sets logged');
+  return bits.join(' · ');
+}
+function bmSummaryHTML(m) {
+  if (!m.any) return 'Tick exercises in a workout and each muscle fills in: red while it recovers, green once it is ready.';
+  const gs = m.groups.filter(g => g.muscles.length), out = [];
+  const rec = gs.filter(g => g.state === 'recovering').sort((a, b) => a.readyAt - b.readyAt), ready = gs.filter(g => g.state === 'ready');
+  const list = (a, f) => a.slice(0, 3).map(f).join(', ') + (a.length > 3 ? ' +' + (a.length - 3) + ' more' : '');
+  if (rec.length) out.push('<b>Recovering:</b> ' + list(rec, g => escapeHtml(g.name) + ' (' + bmHours((g.readyAt - m.now) / 3.6e6) + ')'));
+  if (ready.length) out.push('<b>Ready:</b> ' + list(ready, g => escapeHtml(g.name)));
+  if (!out.length) out.push('Nothing trained in the last 14 days.');
+  return out.join('<br>');
+}
+let _bmModel = null, _bmSel = null, _bmFace = '', _bm = null, _bmLib = null;   // _bmSel: { t: 'm' | 'g', k }
+function bmInfoHTML(m) {
+  const s = _bmSel, r = s && (s.t === 'm' ? m.muscles[s.k] : m.groups.find(g => g.id === s.k));
+  if (!r) return `<div class="bm-in-l">${bmSummaryHTML(m)}</div>${m.any ? '<div class="bm-in-tip">Tap a muscle, or a group below.</div>' : ''}`;
+  const by = s.t === 'm' ? (r.groups || []).map(id => (m.groups.find(g => g.id === id) || {}).name).filter(Boolean).join(', ')
+    : r.muscles.length ? r.muscles.map(k => m.muscles[k].name).join(', ') : 'not drawn';
+  const ready = bmReadyText(r, m.now), col = bmColor(r);
+  let howTo = r.state === 'never' ? (s.t === 'm' ? (by ? 'Tick a ' + escapeHtml(by.replace(/, ([^,]*)$/, ' or $1')) + ' exercise and it fills in.' : 'No group of yours trains it yet.') : 'Tick one of its exercises and it fills in.') : escapeHtml(bmLoadLine(r, m));
+  if (s.t === 'g' && !r.muscles.length) howTo += '<br>' + (r.id === 'cardio' ? 'Cardio is not drawn on the figure.' : 'Not drawn: its name does not say which muscle.');
+  return `<div class="bm-in-h"><b>${escapeHtml(s.t === 'g' && r.emoji ? r.emoji + ' ' + r.name : r.name)}</b><span class="hint">${escapeHtml(by)}</span>
+      <button class="bm-x" data-bm-clear aria-label="Back to the summary">✕</button></div>
+    <div class="bm-in-l">${howTo}</div>
+    ${ready ? `<div class="bm-bar"><span style="width:${r.state === 'never' ? 0 : r.state === 'recovering' ? Math.round(r.pct * 100) : 100}%;background:${col || 'var(--text-faint)'}"></span></div>
+    <div class="bm-in-r">${escapeHtml(ready)}</div>` : ''}`;
+}
+function bmRowHTML(g, m) {
+  const on = _bmSel && _bmSel.t === 'g' && _bmSel.k === g.id, col = bmColor(g);
+  const sub = g.lastD ? bmAgo(g.lastD, m.today) + ' · ' + (g.wk.length ? g.wk.length + '× this week' : 'none this week') : 'not trained yet';
+  const right = g.state === 'recovering' ? bmHours((g.readyAt - m.now) / 3.6e6).replace('about ', '~') : g.state === 'ready' ? 'Ready' : g.state === 'rest' ? 'Rested' : '–';
+  return `<button class="bm-row${on ? ' on' : ''}" data-bm-group="${escapeHtml(g.id)}">
+    <span class="bm-dot${col ? '' : ' none'}"${col ? ` style="background:${col}"` : ''}></span>
+    <span class="bm-rn"><span>${escapeHtml((g.emoji ? g.emoji + ' ' : '') + g.name)}</span><span class="bm-rs">${escapeHtml(sub)}${g.muscles.length ? '' : ' · not drawn'}</span></span>
+    <span class="bm-rr">${right}</span></button>`;
+}
+function bodyMapCardHTML() {
+  const m = _bmModel = bodyMapModel();
+  const face = f => `<button class="seg-btn${_bmFace === f ? ' on' : ''}" data-bm-view="${f}" aria-pressed="${_bmFace === f}">${f === 'front' ? 'Front' : 'Back'}</button>`;
+  return `<div class="card bm-card" id="bm-card">
+    <h2>💪 Muscle map <span class="hint">recovery · an estimate</span></h2>
+    <div class="bm-stage" id="bm-stage" role="img" aria-label="A 3D figure coloured by how recovered each muscle is. The list below has the same details."></div>
+    <div class="seg-row bm-seg">${face('front')}${face('back')}</div>
+    <div class="bm-info" id="bm-info" aria-live="polite">${bmInfoHTML(m)}</div>
+    <div class="bm-legend"><span><i class="grad"></i>Recovering → ready</span><span><i style="background:#94a3b8"></i>14+ days</span><span><i class="faint"></i>Not trained</span></div>
+    <details class="bm-list" id="bm-list"><summary>Every group <span class="hint">${m.groups.filter(g => g.n).length} trained</span></summary>
+      ${m.groups.map(g => bmRowHTML(g, m)).join('')}</details>
+    <div class="hint bm-note">Counted from when you ticked each exercise (a day filled in later counts from midday): about 72 h for legs, back and chest, 48 h for arms and shoulders, 24–36 h for abs, sides and core. Your own body may differ.</div>
+  </div>`;
+}
+/* body3d.js loads on first use, like the QR library. It is precached in sw.js, so it works offline. */
+function body3dLib() {
+  if (window.Body3D) return Promise.resolve(window.Body3D);
+  if (!_bmLib) _bmLib = new Promise(res => {
+    const s = document.createElement('script'); s.src = 'body3d.js';
+    s.onload = () => res(window.Body3D || null);
+    s.onerror = () => { _bmLib = null; res(null); };
+    document.head.appendChild(s);
+  });
+  return _bmLib;
+}
+const bmReduced = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
+function bmSelMuscles() {
+  if (!_bmSel || !_bmModel) return [];
+  if (_bmSel.t === 'm') return [_bmSel.k];
+  const g = _bmModel.groups.find(x => x.id === _bmSel.k); return g ? g.muscles : [];
+}
+function bmFaceSet(f) {
+  _bmFace = f || '';
+  document.querySelectorAll('[data-bm-view]').forEach(b => { const on = b.dataset.bmView === _bmFace; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+}
+/* Put the figure into the card the Gym screen just rendered. The canvas (and its WebGL context)
+   is made once and moved into each new render, so re-renders never pile up contexts. Without
+   WebGL the same figure is drawn flat, front and back; without the script at all, the list opens. */
+function bodyMapMount() {
+  const stage = document.getElementById('bm-stage'); if (!stage) return;
+  body3dLib().then(lib => {
+    if (!stage.isConnected) return;   // re-rendered meanwhile: the newer mount does it
+    const card = stage.closest('.bm-card');
+    if (!lib) { card.classList.add('nofig'); const l = document.getElementById('bm-list'); if (l) l.open = true; return; }
+    if (!_bm) {
+      let cv = document.createElement('canvas'); cv.className = 'bm-cv'; stage.appendChild(cv);
+      const view = lib.create(cv, { reduced: bmReduced() });
+      if (!view) { cv.remove(); cv = document.createElement('canvas'); cv.className = 'bm-cv'; stage.appendChild(cv); }
+      _bm = { lib, cv, view };
+      if (view) { view.onPick(k => bmSelect(k ? { t: 'm', k } : null)); view.onSettle(bmFaceSet); }
+      else cv.addEventListener('click', ev => { const r = cv.getBoundingClientRect(); const k = lib.pick2D(cv, ev.clientX - r.left, ev.clientY - r.top); bmSelect(k ? { t: 'm', k } : null); });
+    } else stage.appendChild(_bm.cv);
+    card.classList.toggle('flat', !_bm.view);
+    bmPaint();
+  });
+}
+function bmPaint() {
+  if (!_bm || !_bmModel || !_bm.cv.isConnected) return;
+  const cols = {}; Object.keys(_bmModel.muscles).forEach(k => { cols[k] = bmColor(_bmModel.muscles[k]); });
+  if (_bm.view) { _bm.view.setTheme(); _bm.view.setColors(cols); _bm.view.setSelected(bmSelMuscles()); }
+  else _bm.lib.draw2D(_bm.cv, cols, bmSelMuscles());
+}
+const bmTopGap = () => { const t = document.querySelector('.topbar'); return (t ? Math.max(0, t.getBoundingClientRect().bottom) : 0) + 8; };   // below the sticky top bar
+function bmScrollTo(el) { if (el) window.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + window.scrollY - bmTopGap()), behavior: 'instant' }); }
+function bmSelect(sel) {
+  _bmSel = sel && !(_bmSel && _bmSel.t === sel.t && _bmSel.k === sel.k) ? sel : null;   // the same one again clears it
+  const info = document.getElementById('bm-info'); if (info && _bmModel) info.innerHTML = bmInfoHTML(_bmModel);
+  document.querySelectorAll('[data-bm-group]').forEach(b => b.classList.toggle('on', !!_bmSel && _bmSel.t === 'g' && _bmSel.k === b.dataset.bmGroup));
+  bmPaint();
+}
+/* Stats ▸ Time, next to the Gym breakdown: one line and the way in. */
+function bodyMapStatsHTML() {
+  const m = bodyMapModel(); if (!m.any) return '';
+  return `<div class="card bm-mini"><h2>💪 Muscle map <span class="hint">recovery · an estimate</span></h2>
+    <div class="bm-in-l">${bmSummaryHTML(m)}</div>
+    <button class="btn btn-ghost btn-sm" data-bm-open>Open the 3D muscle map ›</button></div>`;
+}
+document.addEventListener('click', (ev) => {
+  const v = ev.target.closest('[data-bm-view]');
+  if (v) { bmFaceSet(v.dataset.bmView); if (_bm && _bm.view) _bm.view.view(v.dataset.bmView); return; }
+  const g = ev.target.closest('[data-bm-group]');
+  if (g) {
+    bmSelect({ t: 'g', k: g.dataset.bmGroup });
+    const ms = bmSelMuscles().map(k => _bmModel.muscles[k]);
+    if (ms.length && _bm && _bm.view) { const back = ms.filter(x => x.side === 'back').length > ms.length / 2 ? 'back' : 'front'; bmFaceSet(back); _bm.view.view(back);
+      const st = document.getElementById('bm-stage'); if (st && st.getBoundingClientRect().top < bmTopGap()) bmScrollTo(st); }   // the list sits below the figure: bring the figure back into view
+    return;
+  }
+  if (ev.target.closest('[data-bm-clear]')) { bmSelect(null); return; }
+  if (ev.target.closest('[data-bm-open]')) {
+    navigateTo('gym');
+    bmScrollTo(document.getElementById('bm-card'));
+  }
+});
 
 /* ============================================================
    SCREEN: TIME  (24h activity stopwatch + visual timeline)
@@ -6996,7 +7264,8 @@ function renderDash() {
     <div class="card"><h2>🏋️ Workout volume <span class="hint">exercises/day · ${perLab}</span></h2>${barChart(woSeries, '#34d399')}</div>
 
     <div class="card"><h2>💪 Gym breakdown <span class="hint">sessions per group · all time · ${totalWorkouts} total</span></h2>
-      ${gymBars || '<div class="empty">No workouts logged yet.</div>'}</div>`;
+      ${gymBars || '<div class="empty">No workouts logged yet.</div>'}</div>
+    ${bodyMapStatsHTML()}`;
 
   const checkHTML = `
     <div class="card"><h2>✅ Tasks <span class="hint">${tRate}% completed</span></h2>
