@@ -1,3 +1,14 @@
+## 2026-12-08 — Trips (GPS walks, runs, rides) built on a branch + native build 125 (NOT deployed, NOT uploaded)
+
+- Kishore chose "record trips with phone GPS" and "route shape only". Web: app.js `TRIPS` block (drawer row,
+  live view, list, detail page with canvas route + stats + height chart, day page section, Stats ▸ Health card),
+  `dp.trips` in the backup but not in the Sheet sync, browser fallback with watchPosition. Native 125 = 124 +
+  `TripPlugin`/`TripService` (location foreground service, GPS only, file-backed, 12 h cap). Details:
+  features.md ▸ Trips, architecture.md ▸ Native shell. privacy.html gains a Location bullet (effective 8 Dec).
+  Play needs the FGS form to list Location before 125 uploads: store/play-fgs-location-125.md.
+- Branch `worktree-agent-a149624aaa040e6b7`; merge + deploy need Kishore's word. Build 125 replaces 123/124 for
+  upload (it contains both).
+
 ## 2026-12-08 — v286 LIVE: no white screen on open (sw.js waited forever on a silent network)
 
 - Kishore: the Play app often opens fully white and stays white, even after closing and reopening. Cause found

@@ -253,6 +253,49 @@ Contract with the Android side: `RECORDER-SPEC.md`. Code: app.js `SCREEN: RECORD
   3 h (`cap`) and on low storage (`storage`).
 - **Open:** run in the Play app with build 123; History's day page could list that day's recordings.
 
+## Trips — GPS walks, runs and rides (built 2026-12-08, NOT deployed; native build 125)
+
+Kishore, 2026-12-08: "record trips with phone GPS", "route shape only" (no map tiles, nothing leaves the phone).
+Code: app.js `TRIPS` block (between Recordings-era code and CUSTOM GOALS); native `TripPlugin.java` + `TripService.java`.
+
+- **Where:** ☰ Menu ▸ Trips (drawer row like Recordings/Letters, not a navcfg tab: the fresh-menu test caps tabs at 9);
+  a **Trips** section on History's day page; a Trips card in Stats ▸ Health (this range's trips, distance and moving time).
+- **Kinds:** Walk 🚶 / Run 🏃 / Cycle 🚴 / Scooter 🛵 / Drive 🚗. Each has a speed cap (12/12/30/45/75 m/s) used to drop
+  impossible jumps; walk and run show pace (min/km).
+- **Engines (`tripMode()`):** `native` = `Capacitor.Plugins.DaylogTrip` (build 125+): records with the screen off, in a
+  foreground service with a notification (time, distance, Stop); stops itself after 12 h. `web` = watchPosition in a
+  browser, labelled "Keeps recording only while this page is open", wake lock on, accepted fixes saved to
+  `dp.tripLive` every 5 s so a closed tab is saved at the next start (heartbeat older than 15 s). `update` = Play build
+  ≤124 (native shell, no plugin): the screen says "Trips need the next Daylog update", no Start button, and the
+  drawer row is hidden unless trips already exist. `none` = no geolocation.
+- **Live view:** elapsed time, distance, speed now (the receiver's own speed, else the last step; 0 after 8 s without a fix), average speed, GPS state, and the route drawn as it grows.
+  Native fixes are pulled every 2 s while the screen is open (`points({id, from, limit:1000})`).
+- **Stop → saved to the day it started.** Under 10 m or no usable fix → nothing saved ("Nothing to save: the trip had
+  no GPS route yet"). A trip ended while Daylog was closed (notification Stop, 12 h cap, process killed) is in
+  `status().pending` and saved at the next start or return; the native file is deleted (`discard`) only after the
+  trip is in `dp.trips`, so a full phone or a kill in between loses nothing.
+- **Detail page:** canvas route on a plain background (north up, green start, red end (on a loop the start becomes a ring around the end), round scale bar), stat tiles
+  (distance, duration, moving time, average and top speed, pace for walk/run or time stopped for rides and drives, climb/descent), an SVG height chart when
+  the fixes had altitude, "Open the day", "Delete trip" (Undo toast).
+- **Maths (pure, tested):** haversine; fixes worse than ±30 m dropped; a step must beat `max(3, min(20, 0.8 × mean
+  accuracy))` m (3 m when the receiver says ≥1 m/s, doubled when it says <0.3 m/s), so standing still adds nothing;
+  a jump faster than the kind's cap is dropped unless it is the 6th in a row (a real relocation); moving time = steps
+  at ≥0.5 m/s; max speed over windows of ≥10 s; climb and descent counted top to bottom once a swing is 5 m tall (smaller GPS height wobble adds nothing; a hill is not cut short at its top); Douglas–Peucker ranked down to ≤800 points.
+- **Storage:** `dp.trips` = [{id, kind, start, end, day, dist, moving, maxSpd, gain, loss, alt, n, pts, src}], newest
+  first; `pts` is a polyline-style string of lat/lon ×1e5, seconds since start and metres of height (~4–8 KB for 800
+  points). The raw track is not kept, so stats are computed once at save. In BACKUP_KEYS; `dp.tripLive` in
+  BACKUP_EXCLUDED. **Not synced to the Sheet** (pushState does not send it). Delete everything also stops a native
+  trip and discards its files (`tripWipe`).
+- **Permissions (native):** fine + coarse location (while in use only, no background location); approximate-only is
+  refused with "needs precise location" and a button to Android settings; location off → "Turn on location" button.
+- **Tests:** unit.js (distance, filter, jitter, jumps, stats, simplify, encode/decode, record building, storage, backup
+  round trip, not in sync, screens at 360 px) and unit-async.js (native engine with a fake plugin: start, pulls,
+  stop, pending after a kill, notification stop, permission paths, busy; web engine with a fake watchPosition,
+  heartbeat recovery, denial).
+- **Open:** deploy (Kishore's "deploy") + Play build 125 (FGS Location form first: store/play-fgs-location-125.md).
+  Android Auto Backup copies WebView storage, so `dp.trips` is in Google's device backup like the rest of the journal
+  (the native trip files are excluded).
+
 ## Sealed letters (v270, live since 2026-11-26)
 
 Kishore picked it from the "be different" list (2026-11-26: "yes build sealed letters").

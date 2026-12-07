@@ -111,6 +111,11 @@ The exceptions are deliberate and each has a reason:
 leave the device, and the Play Data Safety answer depends on that staying true. There is a
 test that fails if any health reading appears in a push.
 
+`dp.trips` (GPS trips, built 2026-12-08, native build 125) is **also absent from the sync payload** on
+purpose: where you went does not belong in a Sheet cell. It is in `BACKUP_KEYS` (the backup file has it);
+`dp.tripLive` (a browser trip still recording) is `BACKUP_EXCLUDED`. Tests in unit.js check both. If a
+future version syncs trips, the Play Data safety answers for Location must change first.
+
 ### Backup / export format
 
 `exportData()` walks `BACKUP_KEYS` and produces one flat JSON object — key without the `dp.`
@@ -213,6 +218,19 @@ The Google Sheet **link is the login**. `google-apps-script/Code.gs` is a Web Ap
 Two wrappers exist; **Capacitor is current**:
 - `daily-pulse-native/` (Capacitor) — loads the live site remotely (`server.url`), so web pushes update the app instantly. Adds native plugins: `@capacitor/local-notifications`, `@capacitor-community/speech-recognition`, and custom Java plugins `FullScreenAlarmPlugin` (lock-screen alarms), `SharePlugin`, `BillingPlugin`, `TimerNotifPlugin`, `HealthConnectPlugin` (+ `BootReceiver`, re-arms alarms after reboot). This builds the `.aab` for the Play Store.
 - `daily-pulse-android/` (older TWA/Bubblewrap) — superseded; keep only for `android.keystore` + `keystore-password.txt` (the shared signing identity — back these up, never lose them).
+
+**GPS trips (build 125, 2026-12-08):** `TripPlugin` (JS `Capacitor.Plugins.DaylogTrip`) + `TripService`, a
+foreground service of type `location` (permissions `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`,
+`FOREGROUND_SERVICE_LOCATION`; deliberately **no** `ACCESS_BACKGROUND_LOCATION`: it is started only from a tap
+while Daylog is on screen, which keeps while-in-use access for the whole trip). `LocationManager.GPS_PROVIDER`
+at 1 s / 0 m (no Play services; no distance threshold, because one would make "standing still" look like "no
+signal"); every fix appended to `<filesDir>/trips/<id>.csv` (`t,lat,lon,acc,alt,spd`) with `<id>.json` meta
+(written .tmp + rename); fsync every 30 fixes. Notification 914 on channel `dp_trip` (chronometer, distance,
+Stop; re-posted if swiped on Android 14), notice 915 when it stops by itself (12 h cap, Android, write error).
+START_NOT_STICKY; a trip whose process died is closed as `killed` at the next `status()` and saved by the web
+side then. All engine work runs on one HandlerThread. `files/trips/` is excluded from Auto Backup and device
+transfer. The web side deletes a file (`discard`) only after the trip is in `dp.trips`. API list: top of
+TripPlugin.java; web side: app.js `TRIPS` block; Play form: `store/play-fgs-location-125.md`.
 
 Because the shell loads the remote URL, **web-only features need no rebuild** (they reach the installed app on next open). Only native-code changes (new plugin, permission, icon) need a Gradle rebuild with JDK 21 (Android Studio's JBR).
 

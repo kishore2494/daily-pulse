@@ -7587,6 +7587,245 @@
     }
   })();
 
+
+  // ---- Trips (GPS walks, runs and rides; 2026-12-08) ----
+  (function () {
+    const KEYS = ['dp.trips', 'dp.tripLive', 'dp.navcfg'];
+    const snap = {}; KEYS.forEach(k => { snap[k] = localStorage.getItem(k); });
+    const capSnap = window.Capacitor, geoDesc = Object.getOwnPropertyDescriptor(navigator, 'geolocation');
+    const setGeo = v => { try { Object.defineProperty(navigator, 'geolocation', { value: v, configurable: true }); } catch (e) {} };
+    const lat0 = 13.0827, lon0 = 80.2707, M = 6371008.8 * Math.PI / 180;
+    // a fix `dx` m east and `dy` m north of the start, `s` seconds in
+    const at = (dx, dy, s, o) => Object.assign({ t: 1765180800000 + s * 1000, lat: lat0 + dy / M, lon: lon0 + dx / (M * Math.cos(lat0 * Math.PI / 180)), acc: 5, alt: null, spd: null }, o || {});
+    let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    try {
+      // -- distance --
+      ok('trips: haversine, 1° of latitude ≈ 111.2 km', Math.abs(tripHav(0, 0, 1, 0) - 111195) < 2, tripHav(0, 0, 1, 0));
+      ok('trips: haversine is symmetric and 0 for the same point', tripHav(lat0, lon0, 12.97, 77.59) === tripHav(12.97, 77.59, lat0, lon0) && tripHav(lat0, lon0, lat0, lon0) === 0);
+      ok('trips: Chennai → Bengaluru ≈ 290 km as the crow flies', Math.abs(tripHav(lat0, lon0, 12.9716, 77.5946) - 290000) < 5000, tripHav(lat0, lon0, 12.9716, 77.5946));
+      ok('trips: 100 m east at 13° N measures 100 m', Math.abs(tripHav(lat0, lon0, at(100, 0, 0).lat, at(100, 0, 0).lon) - 100) < 0.05);
+      // -- fixes from either engine --
+      const fn = tripFix([1000, 13.1, 80.2, -1, 12.5, -1]);
+      ok('trips: a native row reads; -1 accuracy and speed mean unknown', fn.t === 1000 && fn.lat === 13.1 && fn.acc === null && fn.alt === 12.5 && fn.spd === null, fn);
+      const fw = tripFix({ timestamp: 2000, coords: { latitude: 1, longitude: 2, accuracy: 7, altitude: null, speed: NaN } });
+      ok('trips: a browser position reads; NaN speed is unknown', fw.t === 2000 && fw.lon === 2 && fw.acc === 7 && fw.alt === null && fw.spd === null, fw);
+      ok('trips: junk is no fix', tripFix(null) === null && tripFix({}) === null);
+
+      // -- the jitter filter --
+      ok('trips: a fix worse than ±30 m is dropped', tripFilter([at(0, 0, 0, { acc: 31 }), at(50, 0, 30, { acc: 45 })]).length === 0);
+      ok('trips: ±30 m exactly still counts', tripFilter([at(0, 0, 0, { acc: 30 })]).length === 1);
+      ok('trips: (0,0), a fix going back in time and NaN are dropped',
+        tripFilter([at(0, 0, 10), { t: 1765180811000, lat: 0, lon: 0, acc: 3 }, at(50, 0, 5), at(NaN, 0, 20)]).length === 1);
+      const still = []; for (let i = 0; i < 120; i++) still.push(at((rnd() - 0.5) * 5, (rnd() - 0.5) * 5, i, { acc: 10 }));
+      const sk = tripFilter(still, 'walk');
+      ok('trips: two minutes standing still (±2.5 m wander, ±10 m fixes) adds no distance', sk.length === 1 && tripStats(sk).dist === 0, sk.length);
+      const still2 = []; for (let i = 0; i < 120; i++) still2.push(at((rnd() - 0.5) * 10, (rnd() - 0.5) * 10, i, { acc: 10, spd: 0.1 }));
+      ok('trips: …and when the receiver says "standing still", ±5 m wander adds none either', tripFilter(still2, 'walk').length === 1);
+      const walk = []; for (let i = 0; i <= 200; i++) walk.push(at(i * 1.2, 0, i, { acc: 10 }));
+      const wk = tripFilter(walk, 'walk'), wd = tripStats(wk).dist;
+      ok('trips: a slow walk (1.2 m/s, ±10 m fixes) still adds up: 240 m within 4%', Math.abs(wd - 240) < 9.6 && wk.length < walk.length, [wd, wk.length]);
+      const walk2 = []; for (let i = 0; i <= 100; i++) walk2.push(at(i * 1.4, 0, i, { acc: 12, spd: 1.4 }));
+      const wk2 = tripFilter(walk2, 'walk');
+      ok('trips: when the receiver measures you moving, 3 m steps count', wk2.length >= 30 && Math.abs(tripStats(wk2).dist - 140) < 5, [wk2.length, tripStats(wk2).dist]);
+      const spike = walk2.slice(); spike.splice(50, 0, at(2000, 0, 49.5, { acc: 8 }));
+      const sp1 = tripFilter(spike, 'walk');
+      ok('trips: a fix 2 km off for half a second is dropped', !sp1.some(p => p.lon === spike[50].lon) && Math.abs(tripStats(sp1).dist - 140) < 5, tripStats(sp1).dist);
+      const jump = [at(0, 0, 0)]; for (let i = 1; i <= 8; i++) jump.push(at(5000 + i * 10, 0, i));
+      const jk = tripFilter(jump, 'run');
+      ok('trips: six fixes in a row somewhere new are believed (a bad first fix, a cold start)', jk.length === 4 && jk[1].t === jump[6].t, jk.map(p => p.t - jump[0].t));
+      ok('trips: a car may go 70 km/h where a walker may not', tripFilter([at(0, 0, 0), at(20, 0, 1)], 'drive').length === 2 && tripFilter([at(0, 0, 0), at(20, 0, 1)], 'walk').length === 1);
+
+      // -- stats --
+      const st = []; let s = 0;
+      for (let i = 0; i <= 10; i++) st.push(at(i * 10, 0, s + i * 7));            // 100 m in 70 s
+      s = 70 + 300;                                                                   // five minutes stopped
+      for (let i = 1; i <= 10; i++) st.push(at(100 + i * 10, 0, s + i * 7));          // 100 m more in 70 s
+      const S = tripStats(st, st[0].t, st[st.length - 1].t + 5000);
+      ok('trips: distance 200 m', Math.abs(S.dist - 200) < 0.5, S.dist);
+      ok('trips: moving time leaves out the five-minute stop', Math.abs(S.moving - 133000) < 1, S.moving);
+      ok('trips: duration runs from Start to Stop', S.dur === 445000, S.dur);
+      const drv = []; for (let i = 0; i <= 120; i++) drv.push(at(i * 10, 0, i));
+      const drv0 = drv.slice();
+      drv[60] = at(615, 0, 60);   // one jumpy fix: 25 m/s for a second, then back
+      const D = tripStats(drv);
+      ok('trips: top speed is over 10 s or more, so one jumpy fix is not a record', D.maxSpd > 9.9 && D.maxSpd < 11.5, D.maxSpd);
+      ok('trips: a trip too short for a 10 s window still has a top speed', Math.abs(tripStats([at(0, 0, 0), at(20, 0, 4)]).maxSpd - 5) < 0.01);
+      const flat = []; for (let i = 0; i < 200; i++) flat.push(at(i * 5, 0, i * 4, { alt: 40 + (rnd() - 0.5) * 4 }));
+      const F = tripStats(flat);
+      ok('trips: GPS height wobbling ±2 m on the flat is no climb', F.gain === 0 && F.loss === 0 && F.hasAlt, [F.gain, F.loss]);
+      const hill = []; for (let i = 0; i <= 100; i++) hill.push(at(i * 5, 0, i * 4, { alt: 10 + i * 0.5 + (rnd() - 0.5) * 2 }));
+      for (let i = 1; i <= 50; i++) hill.push(at(500 + i * 5, 0, 400 + i * 4, { alt: 60 - i * 0.6 }));
+      const Hh = tripStats(hill);
+      ok('trips: a 50 m climb, then 30 m down', Hh.gain >= 44 && Hh.gain <= 52 && Hh.loss >= 25 && Hh.loss <= 31, [Hh.gain, Hh.loss]);
+      ok('trips: no height, no climb', tripStats(walk2).hasAlt === false && tripStats(walk2).gain === 0);
+      const wave = []; for (let i = 0; i <= 120; i++) wave.push(at(i * 5, 0, i * 4, { alt: 28 + 9 * Math.sin(i / 120 * Math.PI * 2) }));
+      const Wv = tripStats(wave);
+      ok('trips: a hill is counted top to bottom, not cut short by the 5 m band (9 up, 18 down, 9 up)', Math.abs(Wv.gain - 18) < 0.6 && Math.abs(Wv.loss - 18) < 0.6, [Wv.gain, Wv.loss]);
+      const bump = []; for (let i = 0; i <= 40; i++) bump.push(at(i * 5, 0, i * 4, { alt: 40 + (i < 20 ? i * 0.2 : (40 - i) * 0.2) }));
+      ok('trips: a 4 m bump stays under the band', tripStats(bump).gain === 0 && tripStats(bump).loss === 0, [tripStats(bump).gain, tripStats(bump).loss]);
+
+      // -- Douglas–Peucker --
+      const line = []; for (let i = 0; i < 1000; i++) line.push(at(i, i * 0.5, i));
+      const L = tripSimplify(line);
+      ok('trips: a straight line keeps only its two ends', L.length === 2 && L[0] === line[0] && L[1] === line[999], L.length);
+      const circ = []; for (let i = 0; i <= 5000; i++) { const a = i / 5000 * 2 * Math.PI; circ.push(at(500 * Math.cos(a), 500 * Math.sin(a), i)); }
+      const C = tripSimplify(circ);
+      const segD = (p, a, b) => { const k = M * Math.cos(lat0 * Math.PI / 180); const P = [p.lon * k, p.lat * M], A = [a.lon * k, a.lat * M], B = [b.lon * k, b.lat * M];
+        const dx = B[0] - A[0], dy = B[1] - A[1], L2 = dx * dx + dy * dy; let t = L2 ? ((P[0] - A[0]) * dx + (P[1] - A[1]) * dy) / L2 : 0; t = Math.max(0, Math.min(1, t));
+        return Math.hypot(P[0] - A[0] - t * dx, P[1] - A[1] - t * dy); };
+      let worst = 0, j = 0;
+      circ.forEach((p, i) => { while (j < C.length - 2 && circ.indexOf(C[j + 1]) < i) j++; worst = Math.max(worst, segD(p, C[j], C[j + 1])); });
+      ok('trips: a 500 m loop: far fewer points, none off the line by more than 1.5 m, both ends kept', C.length < 200 && C.length > 10 && worst <= 1.5 + 1e-6 && C[0] === circ[0] && C[C.length - 1] === circ[5000], [C.length, worst]);
+      ok('trips: what is kept is in the original order', C.every((p, i) => !i || p.t > C[i - 1].t));
+      const zig = []; for (let i = 0; i < 3000; i++) zig.push(at(i * 10, i % 2 ? 25 : 0, i));
+      const Z = tripSimplify(zig);
+      ok('trips: a route that needs more is cut to 800 points exactly, ends kept', Z.length === 800 && Z[0] === zig[0] && Z[799] === zig[2999], Z.length);
+      const big = []; let bx = 0, by = 0;
+      for (let i = 0; i < 30000; i++) { bx += (rnd() - 0.3) * 8; by += (rnd() - 0.4) * 8; big.push(at(bx, by, i)); }
+      const t0 = Date.now(), B = tripSimplify(big), ms = Date.now() - t0;
+      ok('trips: 30,000 fixes (8 hours at 1 s) simplify in well under 3 s', B.length <= 800 && ms < 3000, [B.length, ms]);
+
+      // -- the compact encoding --
+      const sample = [[lat0, lon0, 0, 12], [lat0 + 0.0001234, lon0 - 0.0004321, 7, 13.4], [-33.8688, 151.2093, 3600, -4], [51.5007, -0.1246, 43200, 2501], [-89.9, -179.99999, 43201, null]];
+      const pts = sample.map(([la, lo, s2, al]) => ({ lat: la, lon: lo, t: 1765180800000 + s2 * 1000 + 300, alt: al }));
+      const enc = tripEncode(pts, 1765180800000), dec = tripDecode(enc, 1765180800000);
+      ok('trips: encoded as plain printable ASCII', /^[\x3f-\x7e]+$/.test(enc), enc);
+      ok('trips: encode → decode keeps every point to 1e-5° (about a metre), the second and the metre',
+        dec.length === 5 && dec.every((p, i) => Math.abs(p.lat - pts[i].lat) <= 0.5e-5 + 1e-12 && Math.abs(p.lon - pts[i].lon) <= 0.5e-5 + 1e-12 && Math.abs(p.t - pts[i].t) <= 500), dec);
+      ok('trips: height to the metre; a point without one carries the last', dec[1].alt === 13 && dec[2].alt === -4 && dec[3].alt === 2501 && dec[4].alt === 2501, dec.map(p => p.alt));
+      ok('trips: a trip without height encodes 0 steps for it', tripDecode(tripEncode([at(0, 0, 0), at(10, 0, 5)], at(0, 0, 0).t), at(0, 0, 0).t).every(p => p.alt === 0));
+      ok('trips: empty and cut-off strings decode without throwing', tripDecode('', 0).length === 0 && tripDecode(enc.slice(0, 9), 0).length <= 1 && Array.isArray(tripDecode('~~~~~', 0)));
+      const zEnc = tripEncode(Z, zig[0].t);
+      ok('trips: 800 points take under 12 KB', zEnc.length < 12000, zEnc.length);
+
+      // -- a trip record --
+      ok('trips: under 10 m is not a trip', tripMake({ id: 'x', kind: 'walk', start: walk[0].t, end: walk[5].t, fixes: walk.slice(0, 5) }) === null);
+      ok('trips: one fix is not a trip', tripMake({ id: 'x', kind: 'walk', start: 1, fixes: [at(0, 0, 0)] }) === null);
+      const rec = tripMake({ id: 'trT1', kind: 'cycle', start: drv0[0].t - 3000, end: drv0[120].t + 2000, fixes: drv0, src: 'native' });
+      ok('trips: a record has its numbers, stored once', rec && rec.id === 'trT1' && rec.kind === 'cycle' && Math.abs(rec.dist - 1200) <= 2 && rec.end - rec.start === 125000 && rec.moving > 0 && rec.maxSpd > 9 && rec.src === 'native' && rec.n === 121, rec);
+      ok('trips: its day is the local day it started', rec.day === todayStr(new Date(rec.start)));
+      ok('trips: an unknown kind is a walk', tripMake({ id: 'y', kind: 'teleport', start: walk2[0].t, fixes: walk2 }).kind === 'walk');
+      const rp = tripDecode(rec.pts, rec.start);
+      ok('trips: the stored route decodes back, start and end in place', rp.length >= 2 && Math.abs(rp[0].lon - drv0[0].lon) < 1e-5 && Math.abs(rp[rp.length - 1].lon - drv0[120].lon) < 1e-5, rp.length);
+      ok('trips: formatting', tripDist(843.4) === '843 m' && tripDist(3214) === '3.21 km' && tripDist(123456) === '123.5 km' && tripSpd(10) === '36.0 km/h'
+        && tripPace(30 * 60000, 5000) === '6:00 /km' && tripPace(0, 100) === '–' && tripPace(1000, 0) === '–');
+      ok('trips: titles from the time of day', tripTitle({ start: new Date(2026, 0, 1, 7, 30).getTime(), kind: 'walk' }) === 'Morning walk'
+        && tripTitle({ start: new Date(2026, 0, 1, 18, 0).getTime(), kind: 'cycle' }) === 'Evening ride' && tripTitle({ start: new Date(2026, 0, 1, 23, 0).getTime(), kind: 'drive' }) === 'Night drive');
+
+      // -- the store --
+      localStorage.removeItem('dp.trips');
+      ok('trips: an empty store reads as no trips', tripsAll().length === 0);
+      const T = todayStr(), Y = addDays(T, -1);
+      const mkRec = (id, day, h, kind, dist) => { const st0 = new Date(day + 'T00:00:00'); st0.setHours(h); const r = tripMake({ id, kind, start: st0.getTime(), fixes: drv.map(p => Object.assign({}, p, { t: p.t - drv[0].t + st0.getTime() + 1000 })) }); r.dist = dist; return r; };
+      const r1 = mkRec('trA', Y, 8, 'walk', 3210), r2 = mkRec('trB', T, 7, 'run', 5000), r3 = mkRec('trC', T, 18, 'drive', 12000);
+      ok('trips: saved one by one', tripAdd(r1) && tripAdd(r3) && tripAdd(r2));
+      ok('trips: newest first', tripsAll().map(t => t.id).join() === 'trC,trB,trA', tripsAll().map(t => t.id));
+      ok('trips: by day, in the order they happened', tripsOn(T).map(t => t.id).join() === 'trB,trC' && tripsOn(Y).map(t => t.id).join() === 'trA');
+      tripAdd(Object.assign({}, r2, { dist: 5100 }));
+      ok('trips: saving the same id again replaces it', tripsAll().length === 3 && tripById('trB').dist === 5100);
+      localStorage.setItem('dp.trips', JSON.stringify(JSON.parse(localStorage.getItem('dp.trips')).concat([null, 7, { id: 'bad' }, { id: 'trZ', start: 1, pts: 5, day: T }])));
+      ok('trips: broken records are skipped, not shown', tripsAll().length === 3);
+      localStorage.setItem('dp.trips', '{oops');
+      ok('trips: a broken store reads as no trips', tripsAll().length === 0);
+      [r1, r2, r3].forEach(tripAdd);
+
+      // -- backup yes, Sheet no --
+      ok('trips: in BACKUP_KEYS; the live browser trip is excluded', BACKUP_KEYS.includes('trips') && !BACKUP_EXCLUDED.includes('trips') && BACKUP_EXCLUDED.includes('tripLive') && !BACKUP_KEYS.includes('tripLive'));
+      const bk = JSON.parse(JSON.stringify(backupBlob().data));
+      ok('trips: the backup file carries them', Array.isArray(bk.trips) && bk.trips.length === 3 && bk.trips[0].pts === tripById('trC').pts);
+      const vb = validateBackup(bk);
+      ok('trips: …a restore accepts them', vb.ok && vb.keys.includes('trips'));
+      localStorage.removeItem('dp.trips');
+      vb.keys.filter(k => k === 'trips').forEach(k => safeSet('dp.' + k, JSON.stringify(bk[k])));   // what importData does per section
+      ok('trips: …and gives back the same trips', canonJSON(tripsAll()) === canonJSON([r3, r2, r1]) && tripDecode(tripById('trA').pts, r1.start).length === tripDecode(r1.pts, r1.start).length);
+      ok('trips: not synced: no LIST_SYNC or CFG_SYNC entry, nothing in pushState', !LIST_SYNC.includes('trips') && !CFG_SYNC.some(x => x[1] === 'dp.trips') && !/trips|tripLive/.test(pushState.toString()));
+      let captured = null; const fSnap = window.fetch, setSnap = localStorage.getItem('dp.settings'), pfSnap = localStorage.getItem(PULL_FIRST);
+      window.fetch = (u, o) => { captured = o && o.body; return Promise.resolve({ ok: true }); };
+      try {
+        localStorage.removeItem(PULL_FIRST);
+        const s1 = DB.settings(); s1.syncUrl = 'https://example.invalid/exec'; DB.saveSettings(s1);
+        pushState(true);
+      } finally {
+        window.fetch = fSnap; clearTimeout(pushTimer); _pushPending = null;
+        if (setSnap != null) localStorage.setItem('dp.settings', setSnap); else localStorage.removeItem('dp.settings');
+        if (pfSnap != null) localStorage.setItem(PULL_FIRST, pfSnap);
+      }
+      ok('trips: a real push carries no trip and no coordinates', typeof captured === 'string' && !/"trips"|trA|trB|tripLive/.test(captured) && !captured.includes(r2.pts.slice(0, 12)), (captured || '').slice(0, 80));
+
+      // -- screens: a browser (geolocation, no plugin) --
+      delete window.Capacitor;
+      setGeo({ watchPosition() { return 1; }, clearWatch() {} });
+      ok('trips: a browser records on the web engine', tripMode() === 'web');
+      _trip = null; _tripOpen = null; _tripIssue = null; _tripKind = null;
+      show('trips');
+      const sc = () => document.getElementById('s-trips');
+      ok('trips: the screen opens, newest trip\'s kind picked', isOn('trips') && document.getElementById('screen-title').textContent === 'Trips' && !!sc().querySelector('[data-trip-start]') && sc().querySelector('.trip-kind.on').dataset.tripKind === 'drive');
+      ok('trips: five kinds to pick from', sc().querySelectorAll('[data-trip-kind]').length === 5);
+      ok('trips: the browser is honest about its limit', /only while this page is open/.test(sc().textContent));
+      ok('trips: and says nothing leaves the phone', /without maps\. Nothing is sent anywhere/.test(sc().textContent));
+      ok('trips: this month\'s total, and the list by day', /This month: (2|3) trips/.test(sc().textContent) && sc().querySelectorAll('[data-trip-open]').length === 3 && sc().querySelectorAll('.trip-th').length === 3);
+      sc().querySelector('[data-trip-kind="cycle"]').click();
+      ok('trips: picking a kind', _tripKind === 'cycle' && sc().querySelector('.trip-kind.on').dataset.tripKind === 'cycle' && /Start cycle/.test(sc().querySelector('[data-trip-start]').textContent));
+      sc().querySelector('[data-trip-open="trB"]').click();
+      ok('trips: a trip\'s page: route canvas, numbers, height only when there is height', _tripOpen === 'trB' && !!sc().querySelector('canvas[data-trip-cv="trB"]') && /distance/.test(sc().textContent) && /moving time/.test(sc().textContent) && /top speed/.test(sc().textContent) && !sc().querySelector('.trip-alt') && document.getElementById('screen-title').textContent === 'Morning run');
+      ok('trips: a run shows its pace', /avg pace/.test(sc().textContent) && /\/km/.test(sc().textContent));
+      handleBack();
+      ok('trips: Back from a trip goes to the list', _tripOpen === null && isOn('trips') && !!sc().querySelector('[data-trip-start]'));
+      const withAlt = tripMake({ id: 'trH', kind: 'walk', start: hill[0].t, fixes: hill.map(p => Object.assign({}, p, { acc: 5 })) });
+      tripAdd(withAlt); _tripOpen = 'trH'; renderTrips();
+      ok('trips: …a trip with height gets the height chart and climb', !!sc().querySelector('.trip-alt svg path.trip-alt-l') && /climb/.test(sc().textContent));
+      // the day page
+      _tripOpen = null; histDay = T; histTab = 'days'; show('history');
+      const hd = document.getElementById('s-history');
+      ok('trips: the day page lists that day\'s trips', /Trips/.test(hd.textContent) && hd.querySelectorAll('[data-trip-open]').length === tripsOn(T).length && !!hd.querySelector('[data-trip-from-day]'));
+      hd.querySelector('[data-trip-open="trC"]').click();
+      ok('trips: …a tap opens it', isOn('trips') && _tripOpen === 'trC' && _tripFromDay === T && /The day/.test(sc().querySelector('[data-trip-back]').textContent));
+      handleBack();
+      ok('trips: …and Back returns to the day', isOn('history') && histDay === T && _tripOpen === null);
+      // a day with nothing but a trip is not "Nothing was logged"
+      const lone = addDays(T, -400); const rl = mkRec('trL', lone, 9, 'walk', 900); tripAdd(rl);
+      histDay = lone; renderHistory();
+      ok('trips: a day with only a trip shows it, not "Nothing was logged"', !/Nothing was logged/.test(hd.textContent) && !!hd.querySelector('[data-trip-open="trL"]'));
+      // delete with Undo
+      _tripOpen = 'trL'; _tripFromDay = null; show('trips');
+      sc().querySelector('[data-trip-del="trL"]').click();
+      ok('trips: delete removes it', !tripById('trL') && _tripOpen === null);
+      document.querySelector('#toast .toast-undo').click();
+      ok('trips: …and Undo brings it back', !!tripById('trL') && tripById('trL').pts === rl.pts);
+      // the menu and Stats ▸ Health
+      renderDrawer();
+      ok('trips: the menu offers Trips', !!document.querySelector('#drawer-list [data-screen="trips"]') && /Walk, run or ride/.test(document.querySelector('#drawer-list [data-screen="trips"]').textContent));
+      ok('trips: Stats ▸ Health has the Trips card for the range', /Trips/.test(tripHealthCardHTML()) && /data-trip-go/.test(tripHealthCardHTML()));
+      ok('trips: a fresh install still shows nine or fewer tabs (Trips is a menu row, not a tab)', !NAV_DEF.some(n => n.k === 'trips'));
+
+      // -- an older Play build: no plugin, no Start --
+      window.Capacitor = { Plugins: { LocalNotifications: { schedule() {}, cancel() {} } } };
+      ok('trips: an older Play build is the "update" mode', tripMode() === 'update');
+      renderTrips();
+      ok('trips: …no Start button, a short note instead', !sc().querySelector('[data-trip-start]') && /next Daylog update/.test(sc().textContent));
+      localStorage.removeItem('dp.trips'); renderDrawer();
+      ok('trips: …and no menu row when there is nothing to show', !document.querySelector('#drawer-list [data-screen="trips"]'));
+      ok('trips: …nor a Health card', tripHealthCardHTML() === '');
+
+      // -- a browser trip whose page closed --
+      delete window.Capacitor;
+      const now = Date.now();
+      localStorage.setItem('dp.tripLive', JSON.stringify({ id: 'trW', kind: 'walk', start: now - 600000, n: 90, beat: now - 60000,
+        pts: walk2.map(p => [p.t - walk2[0].t + now - 590000, p.lat, p.lon, 12, null, 1.4]) }));
+      ok('trips: a closed tab\'s trip is saved at the next start', tripWebRecover(now) === true && !!tripById('trW') && localStorage.getItem('dp.tripLive') === null && tripById('trW').src === 'web' && Math.abs(tripById('trW').dist - 140) < 5);
+      localStorage.setItem('dp.tripLive', JSON.stringify({ id: 'trW2', kind: 'walk', start: now - 60000, n: 1, beat: now - 3000, pts: [] }));
+      ok('trips: …but not one still live in another tab (heartbeat under 15 s)', tripWebRecover(now) === false && localStorage.getItem('dp.tripLive') !== null);
+      ok('trips: …and an empty one is just cleared', tripWebRecover(now + 20000) === false && localStorage.getItem('dp.tripLive') === null && !tripById('trW2'));
+    } catch (e) { fail++; R.push('FAIL trips tests threw: ' + (e && e.stack || e)); }
+    finally {
+      _trip = null; _tripOpen = null; _tripFromDay = null; _tripIssue = null; _tripKind = null; tripTickStop();
+      window.Capacitor = capSnap; if (window.Capacitor === undefined) delete window.Capacitor;
+      if (geoDesc) Object.defineProperty(navigator, 'geolocation', geoDesc); else { try { delete navigator.geolocation; } catch (e) {} }
+      KEYS.forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); });
+      histDay = null; show('today');
+    }
+  })();
+
   if (snapshot != null) localStorage.setItem('dp.tasks', snapshot); else localStorage.removeItem('dp.tasks');
 
   const summary = { pass, fail, results: R };

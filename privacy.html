@@ -14,7 +14,7 @@
 </head>
 <body>
   <h1>🔒 Daylog — Privacy Policy</h1>
-  <p><i>Effective date: 2 December 2026</i></p>
+  <p><i>Effective date: 8 December 2026</i></p>
 
   <div class="card">
     <p><b>The short version: your data never leaves your device unless you explicitly turn on one of two things: your own Google-Sheet sync, or ntfy background reminders. We run no servers, collect nothing, and can't see your data even if we wanted to.</b></p>
@@ -31,7 +31,8 @@
     <li><b>Google Sheet sync (optional, off by default):</b> if you paste your own Google Apps Script link, the app sends your entries to <i>your own</i> Google Sheet in <i>your own</i> Google account. That data flow is between your device and your Google account — we are not involved. Governed by <a href="https://policies.google.com/privacy">Google's privacy policy</a>.
       <br><b>Health Connect readings are never included in this sync.</b> Steps, distance, heart rate,
       sleep sessions, calories and workouts are stored in a separate place on your phone that the sync
-      deliberately does not read, whether sync is on or off.</li>
+      deliberately does not read, whether sync is on or off.
+      <br><b>Trips (GPS routes) are never included in this sync either.</b></li>
     <li><b>Background reminders via ntfy (optional, off by default):</b> if you enable this, reminder titles/labels you write (e.g. "Log my day") are sent to the public push service <a href="https://ntfy.sh">ntfy.sh</a> on a random secret topic so your phone can ring. Only reminder labels are sent — never your journal or tracked data.</li>
     <li><b>Fonts:</b> none. The typefaces ship inside the app and are loaded from your own
       device. They used to come from Google Fonts on every launch, which told Google your IP
@@ -44,6 +45,7 @@
   <ul>
     <li><b>Usage access / screen time (<code>PACKAGE_USAGE_STATS</code>) — optional, off until you grant it:</b> used solely for the app's <b>digital-wellbeing feature</b>: it reads how long your phone was in use today so Daylog can show your daily screen time and chart it against your mood. The figure is stored locally on your device only. It is never transmitted, never sold, never shared, and is not used for advertising or analytics. You can switch it off any time in <i>Settings ▸ Auto-tracking ▸ Screen time</i>, or revoke Usage access in Android settings.</li>
     <li><b>Microphone (<code>RECORD_AUDIO</code>) — optional:</b> used only when you tap 🎤 <b>Speak</b>, or when you record a voice note or a recording. For Speak, your device's own Android speech service turns speech into text and Daylog keeps only the text. Voice notes and recordings are saved as audio files <b>on your phone only</b>: they are never sent to us, and recordings are not put in backup files. A recording keeps going with the screen off or in another app only after you start it, with a notification showing while it runs, until you stop it.</li>
+    <li><b>Location (<code>ACCESS_FINE_LOCATION</code>, <code>ACCESS_COARSE_LOCATION</code>, <code>FOREGROUND_SERVICE_LOCATION</code>) — optional:</b> used only for <b>Trips</b>, and only while a trip you started is being recorded: you tap Start on a walk, run or ride, and the phone's GPS records the route until you tap Stop (or after 12 hours). It keeps recording with the screen off or in another app, with a notification and a Stop button showing the whole time. Daylog never reads your location at any other time and does not ask for background location. The route is saved <b>on your phone only</b> and drawn there as a shape, without any map service: it is never sent to us or to anyone else, is not sent to your Google Sheet, and is part of the backup files you make yourself, like the rest of your journal. You can delete a trip at any time, or revoke Location in Android settings.</li>
     <li><b>Notifications, exact alarms, full-screen intent, vibrate, wake lock:</b> used to deliver the reminders and alarms you create, and the ongoing notification while a timer is running.</li>
     <li><b>Run at startup:</b> used to restore your scheduled reminders after a phone restart.</li>
     <li><b>Internet:</b> used to load the app's own files and fonts, and only for the optional features listed below. No personal data is sent.</li>
