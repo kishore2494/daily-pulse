@@ -2278,8 +2278,9 @@ function renderDeepSections() {
    Testers get silent web updates; this makes improvements visible so they keep
    giving feedback. Bump WHATS_NEW.v to re-show with new items. */
 const WHATS_NEW = {
-  v: 'w46',
+  v: 'w47',
   items: [
+    '💪 <b>Muscle map</b> — a 3D figure on the Gym screen shows which muscles are still recovering and which are ready, from the exercises you tick. Turn it, and tap a muscle to see when you last trained it and when it is ready again.',
     '🌌 <b>Focus opens on Focus space</b> — your scene, sounds and timer, with the tabs still below. Sounds start only when you start a focus or turn them on. Want the plain Pomodoro? Tap <b>Simple timer</b>. Timebox has its own tab.',
     '🌌 <b>Focus space</b> — on the Focus screen, open a calm full-screen scene: an old library, a rainy café, a snow cabin and more, or your own photo. Mix rain, waves, café and other sounds, each with its own volume. Your Pomodoro and today\'s tasks sit on top, and every session still logs as before.',
     '🌅 <b>Morning intention (optional)</b> — one line in the morning, "Today I want to…", and in the evening the Log asks if it happened: Yes, Partly or Not today. It never touches your streak. Switch it on in Settings ▸ Log screen.',
