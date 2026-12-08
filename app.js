@@ -923,7 +923,10 @@ function lockCardHTML() {
       <div class="btn-row"><button class="btn btn-ghost btn-sm lk-off" id="lock-off">Turn the lock off</button></div>
       ${note}</div>`;
 }
-/* ---------- build 124: fingerprint unlock, on top of the PIN ----------
+/* ---------- build 124: fingerprint unlock, on top of the PIN (build 126: face unlock too) ----------
+   Build 126 (Kishore, 2026-12-08): the native side accepts any Class 2 or Class 3 biometric, so most
+   Android face unlock works as well as a fingerprint; the words say "fingerprint or face". The store
+   key (dp.lockbio) and the function names (bio*) did not change.
    DaylogBiometric (BiometricPlugin.java) exists only in native builds 124+. Older builds
    (121–123) load this same site without it, and so does a browser: bioPlugin() is null there,
    the switch never shows, and the lock works exactly as before.
@@ -982,10 +985,10 @@ function bioWhy(reason, where) {
   const quiet = ['canceled', 'use-pin', 'timeout', 'busy', 'not-ready', 'missing'];
   if (quiet.includes(reason)) return '';
   const lock = where === 'lock';
-  if (reason === 'lockout') return lock ? 'Too many tries with the fingerprint. Use your PIN.' : 'too many tries, wait a little and try again';
-  if (reason === 'lockout-permanent') return lock ? 'Fingerprint is paused until you unlock the phone itself. Use your PIN.' : 'unlock the phone with its own PIN first';
-  if (reason === 'none-enrolled') return lock ? 'This phone has no fingerprint saved now. Use your PIN.' : 'add a fingerprint in Android Settings first';
-  return lock ? 'The fingerprint did not work this time. Use your PIN.' : 'the fingerprint sensor did not answer';
+  if (reason === 'lockout') return lock ? 'Too many tries with fingerprint or face. Use your PIN.' : 'too many tries, wait a little and try again';
+  if (reason === 'lockout-permanent') return lock ? 'Fingerprint and face are paused until you unlock the phone itself. Use your PIN.' : 'unlock the phone with its own PIN first';
+  if (reason === 'none-enrolled') return lock ? 'This phone has no fingerprint or face saved now. Use your PIN.' : 'add a fingerprint or face in Android Settings first';
+  return lock ? 'Fingerprint or face did not work this time. Use your PIN.' : 'the fingerprint or face check did not answer';
 }
 /* The lock screen: the fingerprint key opens the prompt, and on a return to a locked Daylog it
    opens by itself (bioAuto). A pass takes the lock down, like the right PIN does. */
@@ -1015,29 +1018,29 @@ function bioAuto() {
   }, BIO_DELAY_MS);
 }
 function bioKeyHTML() {
-  return `<button class="lk-key lk-fn lk-bio" id="lk-bio" aria-label="Unlock with fingerprint"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.81 4.47c-.08 0-.16-.02-.23-.06C15.66 3.42 14 3 12.01 3c-1.98 0-3.86.47-5.57 1.41-.24.13-.54.04-.68-.2-.13-.24-.04-.55.2-.68C7.82 2.52 9.86 2 12.01 2c2.13 0 3.99.47 6.03 1.52.25.13.34.43.21.67-.09.18-.26.28-.44.28zM3.5 9.72c-.1 0-.2-.03-.29-.09-.23-.16-.28-.47-.12-.7.99-1.4 2.25-2.5 3.75-3.27C9.98 4.04 14 4.03 17.15 5.65c1.5.77 2.76 1.86 3.75 3.25.16.22.11.54-.12.7-.23.16-.54.11-.7-.12-.9-1.26-2.04-2.25-3.39-2.94-2.87-1.47-6.54-1.47-9.4.01-1.36.7-2.5 1.7-3.4 2.96-.08.14-.23.21-.39.21zm6.25 12.07c-.13 0-.26-.05-.35-.15-.87-.87-1.34-1.43-2.01-2.64-.69-1.23-1.05-2.73-1.05-4.34 0-2.97 2.54-5.39 5.66-5.39s5.66 2.42 5.66 5.39c0 .28-.22.5-.5.5s-.5-.22-.5-.5c0-2.42-2.09-4.39-4.66-4.39-2.57 0-4.66 1.97-4.66 4.39 0 1.44.32 2.77.93 3.85.64 1.15 1.08 1.64 1.85 2.42.19.2.19.51 0 .71-.11.1-.24.15-.37.15zm7.17-1.85c-1.19 0-2.24-.3-3.1-.89-1.49-1.01-2.38-2.65-2.38-4.39 0-.28.22-.5.5-.5s.5.22.5.5c0 1.41.72 2.74 1.94 3.56.71.48 1.54.71 2.54.71.24 0 .64-.03 1.04-.1.27-.05.53.13.58.41.05.27-.13.53-.41.58-.57.11-1.07.12-1.21.12zM14.91 22c-.04 0-.09-.01-.13-.02-1.59-.44-2.63-1.03-3.72-2.1-1.4-1.39-2.17-3.24-2.17-5.22 0-1.62 1.38-2.94 3.08-2.94 1.7 0 3.08 1.32 3.08 2.94 0 1.07.93 1.94 2.08 1.94s2.08-.87 2.08-1.94c0-3.77-3.25-6.83-7.25-6.83-2.84 0-5.44 1.58-6.61 4.03-.39.81-.59 1.76-.59 2.8 0 .78.07 2.01.67 3.61.1.26-.03.55-.29.64-.26.1-.55-.04-.64-.29-.49-1.31-.73-2.61-.73-3.96 0-1.2.23-2.29.68-3.24 1.33-2.79 4.28-4.6 7.51-4.6 4.55 0 8.25 3.51 8.25 7.83 0 1.62-1.38 2.94-3.08 2.94s-3.08-1.32-3.08-2.94c0-1.07-.93-1.94-2.08-1.94s-2.08.87-2.08 1.94c0 1.71.66 3.31 1.87 4.51.95.94 1.86 1.46 3.27 1.85.27.07.42.35.35.61-.05.23-.26.38-.47.38z"/></svg></button>`;
+  return `<button class="lk-key lk-fn lk-bio" id="lk-bio" aria-label="Unlock with fingerprint or face"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M17.81 4.47c-.08 0-.16-.02-.23-.06C15.66 3.42 14 3 12.01 3c-1.98 0-3.86.47-5.57 1.41-.24.13-.54.04-.68-.2-.13-.24-.04-.55.2-.68C7.82 2.52 9.86 2 12.01 2c2.13 0 3.99.47 6.03 1.52.25.13.34.43.21.67-.09.18-.26.28-.44.28zM3.5 9.72c-.1 0-.2-.03-.29-.09-.23-.16-.28-.47-.12-.7.99-1.4 2.25-2.5 3.75-3.27C9.98 4.04 14 4.03 17.15 5.65c1.5.77 2.76 1.86 3.75 3.25.16.22.11.54-.12.7-.23.16-.54.11-.7-.12-.9-1.26-2.04-2.25-3.39-2.94-2.87-1.47-6.54-1.47-9.4.01-1.36.7-2.5 1.7-3.4 2.96-.08.14-.23.21-.39.21zm6.25 12.07c-.13 0-.26-.05-.35-.15-.87-.87-1.34-1.43-2.01-2.64-.69-1.23-1.05-2.73-1.05-4.34 0-2.97 2.54-5.39 5.66-5.39s5.66 2.42 5.66 5.39c0 .28-.22.5-.5.5s-.5-.22-.5-.5c0-2.42-2.09-4.39-4.66-4.39-2.57 0-4.66 1.97-4.66 4.39 0 1.44.32 2.77.93 3.85.64 1.15 1.08 1.64 1.85 2.42.19.2.19.51 0 .71-.11.1-.24.15-.37.15zm7.17-1.85c-1.19 0-2.24-.3-3.1-.89-1.49-1.01-2.38-2.65-2.38-4.39 0-.28.22-.5.5-.5s.5.22.5.5c0 1.41.72 2.74 1.94 3.56.71.48 1.54.71 2.54.71.24 0 .64-.03 1.04-.1.27-.05.53.13.58.41.05.27-.13.53-.41.58-.57.11-1.07.12-1.21.12zM14.91 22c-.04 0-.09-.01-.13-.02-1.59-.44-2.63-1.03-3.72-2.1-1.4-1.39-2.17-3.24-2.17-5.22 0-1.62 1.38-2.94 3.08-2.94 1.7 0 3.08 1.32 3.08 2.94 0 1.07.93 1.94 2.08 1.94s2.08-.87 2.08-1.94c0-3.77-3.25-6.83-7.25-6.83-2.84 0-5.44 1.58-6.61 4.03-.39.81-.59 1.76-.59 2.8 0 .78.07 2.01.67 3.61.1.26-.03.55-.29.64-.26.1-.55-.04-.64-.29-.49-1.31-.73-2.61-.73-3.96 0-1.2.23-2.29.68-3.24 1.33-2.79 4.28-4.6 7.51-4.6 4.55 0 8.25 3.51 8.25 7.83 0 1.62-1.38 2.94-3.08 2.94s-3.08-1.32-3.08-2.94c0-1.07-.93-1.94-2.08-1.94s-2.08.87-2.08 1.94c0 1.71.66 3.31 1.87 4.51.95.94 1.86 1.46 3.27 1.85.27.07.42.35.35.61-.05.23-.26.38-.47.38z"/></svg></button>`;
 }
-/* Settings ▸ App lock: the switch shows only on a phone that has a fingerprint saved. Turning it
+/* Settings ▸ App lock: the switch shows only on a phone that has a fingerprint or face saved. Turning it
    on asks for one successful touch first; turning it off needs nothing (it only takes a way in away). */
 function bioRowHTML() {
   if (!lockOn() || !bioPlugin()) return '';
   if (!_bio.avail) { bioCheck(); return ''; }
   if (!_bio.avail.available) return '';
-  if (!_bio.avail.enrolled) return `<p class="hint lk-bio-hint">Add a fingerprint in your phone's Settings to unlock Daylog with it.</p>`;
+  if (!_bio.avail.enrolled) return `<p class="hint lk-bio-hint">Add a fingerprint or face unlock in your phone's Settings to unlock Daylog with it.</p>`;
   const on = bioOn();
   return `<div class="at-row lk-bio-row">
-        <div class="at-txt"><div class="at-lbl">Unlock with fingerprint</div>
+        <div class="at-txt"><div class="at-lbl">Unlock with fingerprint or face</div>
           <div class="at-sub">${on ? 'On · your PIN still works, and is still needed to change or turn off the lock' : 'Your PIN stays as well'}</div></div>
-        <button class="at-tog ${on ? 'on' : ''}" ${togAria(on, 'Unlock with fingerprint')} data-lock-bio><span class="at-knob"></span></button>
+        <button class="at-tog ${on ? 'on' : ''}" ${togAria(on, 'Unlock with fingerprint or face')} data-lock-bio><span class="at-knob"></span></button>
       </div>`;
 }
 async function bioToggle() {
-  if (bioOn()) { bioOff(); lockSettingsRefresh(); toast('Fingerprint unlock is off. Your PIN opens Daylog.'); return; }
+  if (bioOn()) { bioOff(); lockSettingsRefresh(); toast('Fingerprint or face unlock is off. Your PIN opens Daylog.'); return; }
   if (!lockOn() || !bioPlugin() || bioBusy()) return;
-  const r = await bioAsk('Turn on fingerprint unlock', 'Touch the sensor to confirm');
-  if (!r.ok || !lockOn()) { const why = bioWhy(r.reason, 'settings'); lockSettingsRefresh(); toast('Fingerprint unlock stays off' + (why ? ': ' + why : '')); return; }
+  const r = await bioAsk('Turn on fingerprint or face unlock', 'Use your fingerprint or face to confirm');
+  if (!r.ok || !lockOn()) { const why = bioWhy(r.reason, 'settings'); lockSettingsRefresh(); toast('Fingerprint or face unlock stays off' + (why ? ': ' + why : '')); return; }
   if (!cfgSave('dp.lockbio', { on: true })) { toast('Could not save that', true); return; }
-  lockSettingsRefresh(); toast('Fingerprint unlock is on. Your PIN still works too.');
+  lockSettingsRefresh(); toast('Fingerprint or face unlock is on. Your PIN still works too.');
 }
 lockBoot();
 
@@ -7304,10 +7307,10 @@ function renderDash() {
   const at = autoTrackCfg();
   const hAvg = key => hAvgR(days, key);
   const hStat = (v, l) => v == null ? '' : `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`;
-  const hChart = (key, label, color, fmtAvg) => {
+  const hChart = (key, label, color, fmtAvg, extra) => {
     const s = hSeries(key); if (!s.some(p => p.y != null)) return '';
     const a = hAvg(key);
-    return `<div class="card"><h2>${label} <span class="hint">${perLab}${a != null ? ' · avg ' + fmtAvg(a) : ''}</span></h2>${barChart(s, color)}</div>`;
+    return `<div class="card"><h2>${label} <span class="hint">${perLab}${a != null ? ' · avg ' + fmtAvg(a) : ''}</span></h2>${barChart(s, color)}${extra || ''}</div>`;
   };
   // health ↔ mood/energy correlations across ALL days both exist
   const hPairs = (hkey, ekey) => Object.keys(hstore)
@@ -7350,7 +7353,7 @@ function renderDash() {
              overflowed its 60px column at 320px and got clipped */''}
       ${hStat(hAvg('hr') != null ? String(Math.round(hAvg('hr'))) : null, '❤️ avg bpm')}
     </div></div>
-    ${at.screentime ? hChart('screenMin', '📱 Screen time', '#fb923c', v => fmtMin(Math.round(v))) : ''}
+    ${at.screentime ? hChart('screenMin', '📱 Screen time', '#fb923c', v => fmtMin(Math.round(v)), stOpenBtnHTML('st-open-stats')) : ''}
     ${at.steps ? hChart('steps', '👟 Steps', '#34d399', v => Math.round(v).toLocaleString()) : ''}
     ${at.calories ? hChart('calories', '🔥 Calories', '#f87171', v => Math.round(v) + ' kcal') : ''}
     ${at.workouts ? hChart('exerciseMin', '🏃 Active minutes', '#4ad6c0', v => fmtMin(Math.round(v))) : ''}
@@ -7631,7 +7634,8 @@ function historyDayHTML(d) {
   if (en && HABITS.length) tile('star', hDone + '/' + HABITS.length, 'checklist');
   const hl = healthFor(d) || {};
   if (+hl.steps > 0) tile('trending', Math.round(hl.steps).toLocaleString(), 'steps', +hl.distanceKm > 0 ? (+hl.distanceKm).toFixed(1) + ' km' : '');
-  if (+hl.screenMin > 0) tile('phone', fmtHours(hl.screenMin / 60), 'screen time');
+  if (+hl.screenMin > 0) { tile('phone', fmtHours(hl.screenMin / 60), 'screen time', 'by app ›');   // opens Screen time on this day
+    tiles[tiles.length - 1] = tiles[tiles.length - 1].replace('<div class="hd-tile">', `<button type="button" class="hd-tile st-tile" data-st-open data-st-date="${d}" aria-label="Screen time by app on this day">`).replace(/<\/div>$/, '</button>'); }
   const gd = DB.gym()[d];
   const exDone = gd && gd.done ? Object.keys(gd.done).filter(k => gd.done[k]) : [];
   if (exDone.length) tile('dumbbell', exDone.length, exDone.length === 1 ? 'exercise' : 'exercises');
@@ -11245,7 +11249,7 @@ document.addEventListener('click', (ev) => {
    than pretend to match it. */
 const STORE_GROUPS = [
   { k: 'logs',   l: 'Daily logs',           c: '#fbbf24', keys: ['dp.entries'] },
-  { k: 'health', l: 'Health & screen time', c: '#f87171', keys: ['dp.health'] },
+  { k: 'health', l: 'Health & screen time', c: '#f87171', keys: ['dp.health', 'dp.apps', 'dp.appmeta', 'dp.appcat', 'dp.appicons'] },
   { k: 'time',   l: 'Time tracking',        c: '#a78bfa', keys: ['dp.timelog', 'dp.timeacts', 'dp.timebox', 'dp.pomo'] },
   { k: 'money',  l: 'Money',                c: '#34d399', pre: 'dp.fin' },
   { k: 'notes',  l: 'Notes, tasks & plans', c: '#f472b6', keys: ['dp.notes', 'dp.tasks', 'dp.plans', 'dp.projects', 'dp.docs', 'dp.events', 'dp.reminders'] },
@@ -11780,7 +11784,7 @@ function renderSettings() {
       ${row('calories', '🔥 Calories', '')}
       ${row('workouts', '🏃 Workouts / cardio', 'active minutes & sessions')}
       ${row('hr', '❤️ Heart rate', 'needs a watch/band')}
-      ${row('screentime', '📱 Screen time', 'daily phone usage')}
+      ${row('screentime', '📱 Screen time', stPlugin() ? 'which apps, how long, when' : 'daily phone usage')}
       <div class="hint" style="margin-top:8px">Everything stays on your phone. Sensor data needs the Play-update version of the app; these switches control what it's allowed to collect.</div>
     </div>`; })(),
     widgets: (() => {
@@ -14259,6 +14263,8 @@ const BACKUP_KEYS = ['entries', 'tasks', 'notes', 'plans', 'projects', 'pjnames'
   'focusspace',                     // Focus space: last scene, sound mixes, volume (Your photo rides the media section)
   'pomomin',                        // focus minutes per day, from each session's own length (pomohist keeps the counts)
   'trips',                          // GPS trips (Play build 125+ or a browser): in the backup file, never in the Sheet sync
+  'apps', 'appmeta', 'appcat',      // Screen time by app (Play build 126+): days, app names, your categories; never in the Sheet sync
+  'usageApps',                      // the yes to reading which apps (build 126), like usageDisclosure
   /* Added v231, and the v231 note about it was WRONG. dp.settings — name, reminder time, sync
      URL — was never actually being lost: backupBlob() special-cased it as `{ settings:
      DB.settings() }` and importData had a matching `d.settings` branch, both there since the
@@ -14268,7 +14274,7 @@ const BACKUP_KEYS = ['entries', 'tasks', 'notes', 'plans', 'projects', 'pjnames'
   'settings'];
 
 /* The on/off choices above, stored as the string '1' and so exported as the number 1. */
-const BACKUP_FLAG_KEYS = ['hapticsOff', 'ringOff', 'throwbackOff', 'moodMeterOff', 'nudgeOff', 'usageDisclosure', 'exactAsked'];
+const BACKUP_FLAG_KEYS = ['hapticsOff', 'ringOff', 'throwbackOff', 'moodMeterOff', 'nudgeOff', 'usageDisclosure', 'exactAsked', 'usageApps'];
 /* Keys the app writes that are DELIBERATELY not backed up, because they describe this install
    rather than the person using it: restoring them onto a fresh device would be wrong.
    This used to be prose in the comment above, which meant nothing could check it. It is a list
@@ -14305,6 +14311,7 @@ const BACKUP_EXCLUDED = [
   'lock', 'lockFail',                  // v273: this phone's PIN lock and its wrong-try count; a restore must not lock anyone out
   'lockbio',                           // build 124: fingerprint unlock; fingerprints are per phone, and turning it on needs a touch there
   'tripLive',                          // a browser trip still recording on this install (its fixes so far); saved as a trip at the next start
+  'appicons',                          // Screen time: app icons from this phone's own apps, fetched again when missing
 ];
 /* Sections of the backup FILE that are not localStorage keys, so the BACKUP_KEYS loop cannot
    carry them; each has its own export and restore code. `_media` is the photos and voice notes
@@ -14885,12 +14892,17 @@ function usageDisclosureAccepted() { return localStorage.getItem('dp.usageDisclo
 function showUsageDisclosure(onAccept) {
   let m = document.getElementById('usage-disc');
   if (!m) { m = document.createElement('div'); m.id = 'usage-disc'; m.className = 'copy-modal'; document.body.appendChild(m); }
+  const apps = !!stPlugin();   // build 126+ reads apps too, and says so; older builds read only the total
+  m._apps = apps;
   m.innerHTML = `<div class="copy-box">
     <h2 class="h2-icon">${hicon('phone')}<span>Enable screen-time tracking?</span></h2>
     <p class="hint" style="line-height:1.6">To show your daily screen time, Daylog needs Android's <b>Usage access</b> permission. Here's exactly what that means:</p>
-    <div class="wn-item">📱 It reads <b>how long your phone was in use today</b> — nothing else.</div>
+    ${apps ? `<div class="wn-item">📱 It reads <b>which apps you used, for how long and when</b>, and how often you unlocked the phone — never what you do inside an app.</div>
+    <div class="wn-item">🔒 It is stored <b>only on this phone</b> (and in backup files you make). It is never uploaded, shared or sold, and not sent to your Google Sheet.</div>
+    <div class="wn-item">📊 It's used solely to show your screen time by app and category, and compare it with your mood.</div>`
+    : `<div class="wn-item">📱 It reads <b>how long your phone was in use today</b> — nothing else.</div>
     <div class="wn-item">🔒 The number is stored <b>only on this phone</b>. It is never uploaded, shared or sold.</div>
-    <div class="wn-item">📊 It's used solely to show your screen time and compare it with your mood.</div>
+    <div class="wn-item">📊 It's used solely to show your screen time and compare it with your mood.</div>`}
     <div class="wn-item">↩️ You can turn it off any time in <b>Settings ▸ Auto-tracking</b>, or revoke it in Android settings.</div>
     <div class="copy-actions" style="justify-content:flex-end;margin-top:8px">
       <button class="btn btn-ghost btn-sm" id="usage-no">Not now</button>
@@ -14905,6 +14917,7 @@ document.addEventListener('click', (ev) => {
   if (ev.target.closest('#usage-no')) { if (m) m.remove(); toast('Screen-time tracking stays off'); return; }
   if (ev.target.closest('#usage-yes')) {
     safeSet('dp.usageDisclosure', '1');
+    if (m && m._apps) safeSet('dp.usageApps', '1');   // it said "which apps": that is the yes for app details too
     const cb = m && m._onAccept; if (m) m.remove();
     if (cb) cb();
     return;
@@ -15101,6 +15114,7 @@ async function syncHealth(opts) {
     const hasAny = ['steps', 'distanceKm', 'calories', 'sleepMin', 'exerciseMin', 'hr', 'screenMin'].some(k => store[key][k] != null);
     if (!hasAny) { if (!opts.silent) toast('No health data yet — grant Usage access first', true); return null; }
     saveHealthStore(store);
+    if (at.screentime && stPlugin()) stRefresh({ silent: true }).catch(() => {});   // build 126: which apps, quietly, after the totals
     // auto-fill sleep from Health Connect if the user hasn't entered it for today.
     // Only PERSIST when the day is already logged BY HAND — a health sync alone must not
     // make a logged day (streak/milestone credit never earned, the evening "Log my day" skipped).
@@ -15217,14 +15231,14 @@ function healthCardHTML() {
     at.calories ? cell(h.calories, 'kcal', 'calories') : '',
     at.sleep ? cell(fmtMin(h.sleepMin), '', h.sleepEst ? 'sleep · phone idle' : 'sleep') : '',
     at.workouts ? cell(fmtMin(h.exerciseMin), '', 'active') : '',
-    at.screentime ? cell(fmtMin(h.screenMin), '', 'screen time') : '',
+    at.screentime ? cell(fmtMin(h.screenMin), '', 'screen time').replace('<div class="ts-cell">', '<button type="button" class="ts-cell st-cell" data-st-open aria-label="Screen time by app">').replace(/<\/div>$/, '</button>') : '',
   ].join('') : '';
   const grid = h ? `<div class="health-grid">${cells}</div>`
     : `<div class="hint" style="padding:4px 0 8px">${hasPlugin ? 'Not synced yet today — tap Sync.' : 'Auto sleep, steps, calories &amp; screen time from your phone — <b>coming in a Play update</b>. Choose what to track in <b>Settings ▸ Auto-tracking</b>.'}</div>`;
   return `<div class="card">
     <h2 class="h2-icon">${hicon('heart')}<span>Health</span> <span class="hint">${h && at.hr && h.hr ? '❤ ' + h.hr + ' bpm' : (hasPlugin ? 'auto from your phone' : 'coming soon')}</span></h2>
     ${grid}
-    ${hasPlugin ? '<button class="btn btn-primary btn-sm" id="health-sync">↻ Sync health now</button>' : ''}
+    ${hasPlugin ? `<div class="st-hc-row"><button class="btn btn-primary btn-sm" id="health-sync">↻ Sync health now</button>${at.screentime ? stOpenBtnHTML() : ''}</div>` : ''}
   </div>`;
 }
 function fullScreenPlugin() { return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.FullScreenAlarm) || null; }
@@ -17340,6 +17354,728 @@ document.addEventListener('click', (ev) => {
   if ('tripGo' in ds) { _tripOpen = null; navigateTo('trips'); }
 });
 /* ===================== end TRIPS ===================== */
+
+/* ============================================================
+   SCREEN TIME — which apps, how long, how often, and when (2026-12-08, native build 126)
+   Kishore: "record exactly which apps people use, categorize them (social, productive, …), we need
+   the exact app AND its category; screen time must be far more analyzable and visual".
+
+   Where: ☰ Menu ▸ Screen time (a drawer row, like Trips); "Screen time by app" on the Log's Health
+   card and under Stats ▸ Health ▸ Screen time; the screen-time tile on a day's page opens that day.
+   The page: Day / Week / Month with ‹ ›, the total against your 7-day average, unlocks, first and
+   last use, late night (23:00–04:00 of that date), a category bar, the 24 hours, the trend stacked by
+   category, the top apps (tap one for its 30 days and its hours; tap its chip to change its
+   category), and a few insights with the same honesty floor as Patterns.
+
+   Source: HealthConnect.screenTimeApps({date}) in Play build 126+ (HealthConnectPlugin.java +
+   ScreenTimeCore.java): the same count as screenTimeForDay, per app, so the apps add up to the
+   day total. Android keeps the events about a week, so today and any of the last 7 days not yet
+   read in full are fetched after each health sync (stRefresh, never awaited by anything). Builds
+   ≤125 have no screenTimeApps: the page says the next update brings it and shows the daily totals
+   already in dp.health.
+
+   Stores (none of them in the Sheet sync; pushState names what it sends and these are not in it):
+   - dp.apps    = { 'YYYY-MM-DD': { t: total s, a: { pkg: [s, opens, hours?] }, o: [s, opens, apps]
+                  (the apps past the top ST_MAX_APPS), h: hours, u: unlocks, us: 'k'|'s', f: first use
+                  (min after midnight), l: last use (min, may pass 1440), at: when read (ms) } }
+                  hours = 24 characters, one per local hour, minutes 0–60 in ST_HC; per app only when
+                  it had ≥ ST_APP_HOURS_MIN minutes that day. In BACKUP_KEYS.
+   - dp.appmeta = { pkg: { l: name, c: Android's category } }  — names survive an uninstall. BACKUP_KEYS.
+   - dp.appcat  = { pkg: category key } — the person's own choice; wins over everything. BACKUP_KEYS.
+   - dp.appicons = { pkg: data URL } — 48 px WebP from the phone, re-fetchable: BACKUP_EXCLUDED, ≤ ST_ICON_MAX.
+   `var` for what the drawer, show() and Back read, as in the Trips block.
+   ============================================================ */
+var ST_CATS = [
+  { k: 'social', l: 'Social', e: '👥' },
+  { k: 'msg', l: 'Messaging', e: '💬' },
+  { k: 'video', l: 'Video & music', e: '🎬' },
+  { k: 'games', l: 'Games', e: '🎮' },
+  { k: 'prod', l: 'Productive', e: '💼' },
+  { k: 'learn', l: 'Learning & news', e: '📚' },
+  { k: 'shop', l: 'Shopping & money', e: '🛒' },
+  { k: 'health', l: 'Health', e: '🏃' },
+  { k: 'util', l: 'Utilities', e: '🧰' },
+  { k: 'other', l: 'Other', e: '📱' },
+];
+/* Chart order. Neighbouring colours in stacks were checked with the dataviz palette validator
+   (colour-blind and normal-vision separation, light and dark); the colours are in styles.css. */
+var ST_STACK = ['video', 'games', 'social', 'shop', 'learn', 'msg', 'prod', 'health', 'util', 'other'];
+/* Android's own category (ApplicationInfo.category, set by the app's maker) → ours. */
+var ST_ANDROID = { game: 'games', audio: 'video', video: 'video', image: 'util', social: 'social', news: 'learn', maps: 'util', productivity: 'prod', accessibility: 'util' };
+/* Popular apps (India first), so the categories are right before anyone touches them. */
+var ST_PKGS = {
+  social: 'com.instagram.android com.instagram.lite com.instagram.barcelona com.facebook.katana com.facebook.lite com.twitter.android com.snapchat.android ' +
+    'com.reddit.frontpage com.zhiliaoapp.musically com.ss.android.ugc.trill com.linkedin.android com.pinterest com.tumblr in.mohalla.sharechat in.mohalla.video ' +
+    'com.eterno.shortvideos com.roposo.android com.bereal.ft org.joinmastodon.android xyz.blueskyweb.app com.vkontakte.android com.tinder com.bumble.app co.hinge.app ' +
+    'com.quora.android com.ss.android.ugc.aweme com.kwai.video',
+  msg: 'com.whatsapp com.whatsapp.w4b org.telegram.messenger org.thoughtcrime.securesms com.google.android.apps.messaging com.samsung.android.messaging com.android.mms ' +
+    'com.facebook.orca com.facebook.mlite com.discord com.viber.voip jp.naver.line.android com.tencent.mm com.skype.raider com.truecaller com.aratai.chat ' +
+    'com.google.android.apps.tachyon com.google.android.dialer com.samsung.android.dialer com.android.dialer com.google.android.apps.googlevoice com.kakao.talk',
+  video: 'com.google.android.youtube com.google.android.apps.youtube.music com.google.android.apps.youtube.kids app.revanced.android.youtube com.netflix.mediaclient ' +
+    'com.amazon.avod.thirdpartyclient in.startv.hotstar com.jio.media.ondemand com.jio.jioplay.tv com.jio.media.jiobeats com.spotify.music com.gaana com.bsbportal.music ' +
+    'com.graymatrix.did com.sonyliv com.mxtech.videoplayer.ad com.mxtech.videoplayer.pro org.videolan.vlc tv.twitch.android.app com.amazon.mp3 com.apple.android.music ' +
+    'com.soundcloud.android com.radio.pocketfm tv.accedo.airtel.wynk com.ryzmedia.tatasky com.google.android.videos com.miui.videoplayer com.miui.player ' +
+    'com.sec.android.app.music com.shazam.android com.google.android.apps.podcasts com.zee5.android com.disney.disneyplus com.hbo.hbonow',
+  games: 'com.supercell.clashofclans com.supercell.clashroyale com.supercell.brawlstars com.pubg.imobile com.tencent.ig com.dts.freefireth com.dts.freefiremax ' +
+    'com.king.candycrushsaga com.king.candycrushsodasaga com.activision.callofduty.shooter com.mojang.minecraftpe com.roblox.client com.miniclip.eightballpool ' +
+    'com.kiloo.subwaysurf com.ludo.king com.chess org.lichess.mobileapp com.mpl.androidapp com.nianticlabs.pokemongo com.innersloth.spacemafia ' +
+    'com.ea.gp.fifamobile com.imangi.templerun2 com.outfit7.mytalkingtomfree com.playrix.township com.playrix.homescapes com.garena.game.codm',
+  prod: 'com.google.android.gm com.google.android.apps.docs com.google.android.apps.docs.editors.docs com.google.android.apps.docs.editors.sheets ' +
+    'com.google.android.apps.docs.editors.slides com.google.android.keep com.google.android.calendar com.google.android.apps.tasks com.google.android.apps.dynamite ' +
+    'com.google.android.apps.meetings com.microsoft.office.outlook com.microsoft.teams com.microsoft.office.word com.microsoft.office.excel com.microsoft.office.powerpoint ' +
+    'com.microsoft.office.officehubrow com.microsoft.office.onenote com.microsoft.skydrive com.Slack com.zoho.chat com.zoho.mail com.zoho.crm com.zoho.projects ' +
+    'com.zoho.notebook com.zoho.people com.zoho.writer us.zoom.videomeetings com.notion.id com.todoist com.ticktick.task com.evernote com.trello com.asana.app ' +
+    'com.atlassian.android.jira.core com.github.android com.dropbox.android com.adobe.reader com.canva.editor com.figma.mirror com.anthropic.claude ' +
+    'com.openai.chatgpt com.google.android.apps.bard com.microsoft.copilot com.termux com.miui.notes com.samsung.android.app.notes io.github.kishore2494.dailypulse',
+  learn: 'com.duolingo org.khanacademy.android com.byjus.thelearningapp com.unacademyapp org.coursera.android com.udemy.android xyz.penpencil.physicswala ' +
+    'com.google.android.apps.magazines com.nis.app com.eterno com.toi.reader.activities com.medium.reader com.amazon.kindle com.google.android.apps.books ' +
+    'org.wikipedia com.flipboard.app com.audible.application ai.perplexity.app.android com.ted.android com.google.android.apps.education.bloom ' +
+    'com.htmedia.mint com.ndtv.india com.application.indianexpress com.hindustantimes.circulation',
+  shop: 'com.amazon.mShop.android.shopping in.amazon.mShop.android.shopping com.flipkart.android com.myntra.android com.meesho.supply com.application.zomato ' +
+    'in.swiggy.android com.grofers.customerapp com.zeptoconsumerapp com.bigbasket.mobileapp com.jpl.jiomart com.ril.ajio com.fsn.nykaa com.dreamplug.androidapp ' +
+    'com.google.android.apps.nbu.paisa.user com.phonepe.app net.one97.paytm in.org.npci.upiapp com.csam.icici.bank.imobile com.sbi.lotusintouch com.snapwork.hdfc ' +
+    'com.axis.mobile com.msf.kbank.mobile com.zerodha.kite3 com.nextbillion.groww com.paypal.android.p2pmobile com.ebay.mobile com.alibaba.aliexpresshd ' +
+    'com.einnovation.temu com.zzkko com.tatadigital.tcp com.mobikwik_new com.olx.southasia',
+  health: 'com.google.android.apps.fitness com.sec.android.app.shealth com.strava com.myfitnesspal.android com.healthifyme.basic com.calm.android ' +
+    'com.getsomeheadspace.android com.xiaomi.hm.health com.huami.watch.hmwatchmanager com.fitbit.FitbitMobile com.google.android.apps.healthdata com.noisefit ' +
+    'com.practo.fabric com.spotlightsix.zentimerlite2 org.iggymedia.periodtracker com.nike.plusgps com.samsung.android.wear.shealth',
+  util: 'com.android.chrome org.mozilla.firefox com.brave.browser com.microsoft.emmx com.opera.browser com.opera.mini.native com.sec.android.app.sbrowser ' +
+    'com.duckduckgo.mobile.android com.google.android.googlequicksearchbox com.google.android.apps.maps com.google.android.apps.photos com.android.camera ' +
+    'com.android.camera2 com.google.android.GoogleCamera com.sec.android.app.camera com.miui.gallery com.sec.android.gallery3d com.android.settings ' +
+    'com.google.android.deskclock com.android.deskclock com.sec.android.app.clockpackage com.google.android.calculator com.miui.calculator com.android.vending ' +
+    'com.google.android.apps.nbu.files com.mi.android.globalFileexplorer com.miui.securitycenter com.google.android.contacts com.android.contacts ' +
+    'com.google.android.apps.translate com.google.android.apps.authenticator2 com.ubercab com.olacabs.customer com.rapido.passenger in.redbus.android ' +
+    'com.makemytrip cris.org.in.prs.ima com.digilocker.android com.google.android.apps.wellbeing com.android.documentsui com.google.android.apps.recorder ' +
+    'com.lemon.lvoverseas com.adobe.lrmobile com.google.android.apps.walletnfcrel com.google.android.apps.chromecast.app com.google.android.apps.youtube.creator',
+};
+var ST_MAX_APPS = 60;          // apps kept per day; the rest are summed into `o`
+var ST_APP_HOURS_MIN = 5;      // an app's hours are kept for a day only from this many minutes
+var ST_HOURS_KEEP_DAYS = 120;  // …and only this long (the app page looks back 30 days)
+var ST_ICON_MAX = 64;          // icons kept on this phone
+var ST_BACK_DAYS = 7;          // Android keeps usage events about a week
+var ST_HC = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';   // 0–61 in one character
+var ST_LATE_HOURS = [23, 0, 1, 2, 3];   // "late night": 23:00–04:00 of the same date
+var _stView = 'day', _stAnchor = null, _stApp = null, _stPick = null, _stCat = null, _stAll = false, _stFrom = null;
+var _stBusy = false, _stTodayAt = 0, _stErr = null, _stEmpty = {}, _stIconsBusy = false, _stHr = null, _stPkgMap = null;
+
+/* ---------- pure parts (tests/unit.js) ---------- */
+function stCatDef(k) { return ST_CATS.find(c => c.k === k) || ST_CATS[ST_CATS.length - 1]; }
+function stPkgMap() {
+  if (_stPkgMap) return _stPkgMap;
+  const m = {};
+  Object.keys(ST_PKGS).forEach(c => ST_PKGS[c].split(/\s+/).forEach(p => { if (p) m[p] = c; }));
+  return (_stPkgMap = m);
+}
+/* The category of an app: your choice → the built-in list → what its maker told Android → a few
+   safe words in the package name → Other. */
+function stCatOf(pkg, meta, over) {
+  const o = over && over[pkg];
+  if (o && ST_CATS.some(c => c.k === o)) return o;
+  const b = stPkgMap()[pkg];
+  if (b) return b;
+  const a = meta && meta[pkg] && ST_ANDROID[meta[pkg].c];
+  if (a) return a;
+  const p = String(pkg || '').toLowerCase();
+  if (/(^|\.)(bank|banking|upi|pay|wallet|trading|stocks)(\.|$)/.test(p) || /bank|wallet/.test(p)) return 'shop';
+  if (/(^|\.)(game|games)(\.|$)|\.game\b|games?\./.test(p)) return 'games';
+  if (/browser/.test(p)) return 'util';
+  if (/(^|\.)(music|radio|podcast|video|tv)(\.|$)/.test(p)) return 'video';
+  return 'other';
+}
+/* Minutes per local hour as 24 characters; anything past 60 (two screens at once) is 60. */
+function stHourEnc(ms) {
+  let s = '';
+  for (let i = 0; i < 24; i++) { const m = Math.round((+(ms && ms[i]) || 0) / 60000); s += ST_HC[Math.max(0, Math.min(60, m))]; }
+  return s;
+}
+function stHourDec(s) {
+  const out = new Array(24).fill(0);
+  if (typeof s !== 'string') return out;
+  for (let i = 0; i < 24 && i < s.length; i++) { const v = ST_HC.indexOf(s[i]); out[i] = v > 0 ? Math.min(60, v) : 0; }
+  return out;
+}
+function stPkgOk(p) { return typeof p === 'string' && p.length <= 160 && /^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/.test(p); }
+/* The native answer → the day's record and the names it brought. null when it cannot be true. */
+function stIngest(raw, now) {
+  if (!raw || typeof raw !== 'object') return null;
+  const total = +raw.totalMs;
+  if (!(total >= 0) || total > 26 * 3600000) return null;   // two screens at once can pass 24 h a little, never this
+  const apps = (Array.isArray(raw.apps) ? raw.apps : []).filter(a => a && stPkgOk(a.pkg) && +a.ms >= 0 && +a.ms <= 26 * 3600000)
+    .map(a => ({ pkg: a.pkg, ms: +a.ms, opens: Math.max(0, Math.min(5000, Math.round(+a.opens || 0))), hours: Array.isArray(a.hours) ? a.hours : null,
+      label: typeof a.label === 'string' && a.label.trim() ? a.label.trim().slice(0, 80) : null, cat: typeof a.cat === 'string' ? a.cat : null }))
+    .sort((x, y) => y.ms - x.ms || y.opens - x.opens);
+  const rec = { t: Math.round(total / 1000), a: {}, h: stHourEnc(raw.hours), at: +now || Date.now() };
+  const meta = {};
+  let o = [0, 0, 0];
+  apps.forEach((a, i) => {
+    if (i < ST_MAX_APPS && (a.ms >= 1000 || a.opens > 0)) {
+      const v = [Math.round(a.ms / 1000), a.opens];
+      if (a.hours && a.ms >= ST_APP_HOURS_MIN * 60000) v.push(stHourEnc(a.hours));
+      rec.a[a.pkg] = v;
+      if (a.label || a.cat) meta[a.pkg] = { l: a.label, c: a.cat };
+    } else { o[0] += Math.round(a.ms / 1000); o[1] += a.opens; o[2]++; }
+  });
+  if (o[2]) rec.o = o;
+  const u = Math.round(+raw.unlocks);
+  if (u >= 0 && u < 5000) { rec.u = u; rec.us = raw.unlockSource === 'keyguard' ? 'k' : 's'; }
+  const f = Math.round(+raw.firstUseMin), l = Math.round(+raw.lastUseMin);
+  if (f >= 0 && f < 1440) rec.f = f;
+  if (l >= 0 && l <= 1680) rec.l = l;
+  return { rec, meta };
+}
+function stValidRec(r) { return !!(r && typeof r === 'object' && r.a && typeof r.a === 'object' && +r.t >= 0); }
+/* Seconds per category for one day's record (the summed-up rest goes to Other). */
+function stDayCats(r, meta, over) {
+  const out = {};
+  if (!stValidRec(r)) return out;
+  Object.keys(r.a).forEach(p => { const c = stCatOf(p, meta, over); out[c] = (out[c] || 0) + (+r.a[p][0] || 0); });
+  if (Array.isArray(r.o) && r.o[0] > 0) out.other = (out.other || 0) + r.o[0];
+  return out;
+}
+/* Minutes in 23:00–04:00 of the date (from the day's hour string). */
+function stLateMin(r) { if (!r || !r.h) return 0; const h = stHourDec(r.h); return ST_LATE_HOURS.reduce((s, i) => s + h[i], 0); }
+/* Everything a range shows, summed over its days that have a record. */
+function stAgg(store, dates, meta, over) {
+  const g = { n: 0, days: [], total: 0, apps: {}, cats: {}, hours: new Array(24).fill(0), unlocks: 0, uDays: 0, first: [], last: [], late: 0, lateDays: 0, opens: 0 };
+  (dates || []).forEach(d => {
+    const r = store && store[d]; if (!stValidRec(r)) return;
+    g.n++; g.days.push(d); g.total += +r.t || 0;
+    Object.keys(r.a).forEach(p => { const v = r.a[p], x = g.apps[p] || (g.apps[p] = { s: 0, o: 0, days: 0 }); x.s += +v[0] || 0; x.o += +v[1] || 0; if (+v[0] > 0 || +v[1] > 0) x.days++; g.opens += +v[1] || 0; });
+    if (Array.isArray(r.o)) g.opens += +r.o[1] || 0;
+    const dc = stDayCats(r, meta, over); Object.keys(dc).forEach(c => { g.cats[c] = (g.cats[c] || 0) + dc[c]; });
+    const h = stHourDec(r.h); for (let i = 0; i < 24; i++) g.hours[i] += h[i];
+    if (r.u != null) { g.unlocks += +r.u || 0; g.uDays++; }
+    if (r.f != null) g.first.push(+r.f);
+    if (r.l != null) g.last.push(+r.l);
+    const lt = stLateMin(r); g.late += lt; if (lt >= 1) g.lateDays++;
+  });
+  return g;
+}
+/* The range a view covers, never past today. */
+function stRange(view, anchor, today) {
+  today = today || todayStr(); anchor = anchor && anchor <= today ? anchor : today;
+  let from, to;
+  if (view === 'week') { from = weekStart(anchor); to = addDays(from, 6); }
+  else if (view === 'month') { from = anchor.slice(0, 8) + '01'; to = addDays(addDays(from, 32).slice(0, 8) + '01', -1); }
+  else { from = to = anchor; }
+  const days = []; for (let d = from; d <= to && d <= today; d = addDays(d, 1)) days.push(d);
+  return { from, to, days };
+}
+function stStep(view, anchor, dir) {
+  if (view === 'week') return addDays(anchor, 7 * dir);
+  if (view === 'month') { const [y, m] = anchor.split('-').map(Number), t = new Date(y, m - 1 + dir, 1); return todayStr(t); }
+  return addDays(anchor, dir);
+}
+/* Most-used hours from a 24-slot list: the best one- or two-hour window, as [start, end, minutes]. */
+function stPeakHours(h) {
+  let best = null;
+  for (let i = 0; i < 24; i++) {
+    const one = h[i], nx = h[(i + 1) % 24], two = one + nx;
+    if (!best || one > best[2]) best = [i, (i + 1) % 24, one];
+    // two hours only when both are busy (neither under 60 % of the other)
+    if (Math.min(one, nx) >= 0.6 * Math.max(one, nx) && two > 1.35 * best[2]) best = [i, (i + 2) % 24, two];
+  }
+  return best && best[2] > 0 ? best : null;
+}
+/* Insights, newest week against the one before, plus category ↔ mood. Each says how many days it
+   rests on, and none speaks from thin data:
+   - week vs week: ≥ 4 days with app data in both weeks, a change of ≥ 15 min a day and ≥ 25 %;
+   - most opened / social share / late nights: ≥ 3 days in the last 7;
+   - a category against mood: ≥ 14 days with both, ≥ 5 in each third, |difference| ≥ 0.7 and
+     not low confidence (the Patterns screen-time rule). Below 14 it says how many days it has. */
+var ST_MOOD_MIN_DAYS = 14;
+function stInsights(store, today, meta, over, ents) {
+  const out = [];
+  const st = store || {}, e = ents || {};
+  const lastWk = [], prevWk = [];
+  for (let i = 1; i <= 7; i++) lastWk.push(addDays(today, -i));
+  for (let i = 8; i <= 14; i++) prevWk.push(addDays(today, -i));
+  const A = stAgg(st, lastWk, meta, over), B = stAgg(st, prevWk, meta, over);
+  if (A.n >= 4 && B.n >= 4) {
+    let best = null;
+    ST_CATS.forEach(c => {
+      const a = (A.cats[c.k] || 0) / A.n / 60, b = (B.cats[c.k] || 0) / B.n / 60, d = a - b;
+      if (Math.abs(d) >= 15 && Math.abs(d) >= 0.25 * Math.max(b, 1) && (!best || Math.abs(d) > Math.abs(best.d))) best = { c, a, b, d };
+    });
+    if (best) out.push({ k: 'week', ico: 'trending', head: `${best.c.l} is ${best.d > 0 ? 'up' : 'down'} ${fmtMin(Math.round(Math.abs(best.d)))} a day`,
+      sub: `${fmtMin(Math.round(best.a))} a day in the last 7 days against ${fmtMin(Math.round(best.b))} the week before (${A.n} and ${B.n} days with app data).` });
+  }
+  if (A.n >= 3) {
+    const top = Object.keys(A.apps).sort((x, y) => A.apps[y].o - A.apps[x].o)[0];
+    if (top && A.apps[top].o >= 10) {
+      const x = A.apps[top], visit = x.o ? x.s / x.o : 0;
+      out.push({ k: 'opens', ico: 'phone', head: `${stName(top, meta)}: ${x.o} opens in a week`,
+        sub: `About ${Math.round(x.o / A.n)} a day over ${A.n} days, ${visit >= 60 ? fmtMin(Math.round(visit / 60)) : Math.round(visit) + ' s'} a visit on average.` });
+    }
+    const soc = (A.cats.social || 0) + (A.cats.video || 0);
+    if (A.total > 0 && soc > 0) {
+      const pct = Math.round(soc / A.total * 100);
+      out.push({ k: 'share', ico: 'chart', head: `Social and video: ${pct}% of your screen time`,
+        sub: `${fmtMin(Math.round(soc / A.n / 60))} a day of ${fmtMin(Math.round(A.total / A.n / 60))} in the last ${plural(A.n, 'day')}.` });
+    }
+    if (A.lateDays >= 3) out.push({ k: 'late', ico: 'moon', head: `On your phone late on ${A.lateDays} of ${A.n} nights`,
+      sub: `${fmtMin(A.late)} between 23:00 and 04:00 in the last ${plural(A.n, 'day')}, ${fmtMin(Math.round(A.late / A.lateDays))} on those nights.` });
+  }
+  // a category against mood, over every finished day that has both (today is only part of a day)
+  const paired = Object.keys(st).filter(d => d < today && stValidRec(st[d]) && e[d] && e[d].mood != null && e[d].mood !== '' && !isNaN(+e[d].mood));
+  if (paired.length < ST_MOOD_MIN_DAYS) {
+    out.push({ k: 'mood-wait', ico: 'smile', wait: true, head: 'Apps and mood: not enough days yet',
+      sub: `This needs ${ST_MOOD_MIN_DAYS} days with both app data and a mood. ${paired.length ? 'You have ' + plural(paired.length, 'day') + ' so far.' : 'None yet.'}` });
+  } else {
+    let best = null;
+    ST_CATS.forEach(c => {
+      const pairs = paired.map(d => [(stDayCats(st[d], meta, over)[c.k] || 0) / 60, +e[d].mood]);
+      if (pairs.filter(p => p[0] > 0).length < 5) return;
+      const s = pairs.slice().sort((x, y) => x[0] - y[0]), third = Math.floor(s.length / 3);
+      const lo = s.slice(0, third), hi = s.slice(-third);
+      if (lo.length < 5 || hi.length < 5 || dpMedian(hi.map(p => p[0])) - dpMedian(lo.map(p => p[0])) < 10) return;
+      const mLo = lo.reduce((a, p) => a + p[1], 0) / lo.length, mHi = hi.reduce((a, p) => a + p[1], 0) / hi.length, dlt = mLo - mHi;
+      const sd = dpStd(lo.concat(hi).map(p => p[1])) || 1, n = pairs.length;
+      const conf = (n >= 30 && Math.abs(dlt) / sd >= 0.5) ? 'high' : (Math.abs(dlt) / sd >= 0.3 ? 'medium' : 'low');
+      if (Math.abs(dlt) >= 0.7 && conf !== 'low' && (!best || Math.abs(dlt) > Math.abs(best.dlt))) best = { c, dlt, mLo, mHi, n, conf, hiMin: dpMedian(hi.map(p => p[0])), loMin: dpMedian(lo.map(p => p[0])) };
+    });
+    if (best) out.push({ k: 'mood', ico: 'smile',
+      head: best.dlt > 0 ? `More ${best.c.l.toLowerCase()}, lower mood` : `More ${best.c.l.toLowerCase()}, better mood`,
+      sub: `On your heaviest ${best.c.l.toLowerCase()} days (~${fmtMin(Math.round(best.hiMin))}) your mood averages <b>${best.mHi.toFixed(1)}</b>, against <b>${best.mLo.toFixed(1)}</b> on the lightest (~${fmtMin(Math.round(best.loMin))}) · ${best.n} days · ${best.conf} confidence. Days that go together, not proof that one causes the other.` });
+  }
+  return out;
+}
+
+/* ---------- names, clock ---------- */
+function stName(pkg, meta) {
+  const m = (meta || stMeta())[pkg];
+  if (m && m.l) return m.l;
+  // no name from the phone (uninstalled, hidden): the package's last meaningful word
+  const parts = String(pkg).split('.').filter(x => !/^(com|org|net|in|co|io|app|android|apps|mobile|client|lite)$/i.test(x));
+  const w = parts.length ? parts[parts.length - 1] : String(pkg);
+  return w.charAt(0).toUpperCase() + w.slice(1);
+}
+function stClock(min) {
+  if (min == null || !(min >= 0)) return '–';
+  const m = Math.round(min) % 1440, h = Math.floor(m / 60);
+  return ((h + 11) % 12 + 1) + ':' + String(m % 60).padStart(2, '0') + ' ' + (h >= 12 ? 'pm' : 'am');
+}
+/* The same, with am/pm small so "10:28 pm" fits a quarter of a phone's width. */
+function stClockHTML(min) { const s = stClock(min), m = /^(.*) (am|pm)$/.exec(s); return m ? `${m[1]}<small>${m[2]}</small>` : escapeHtml(s); }
+function stHourLbl(h) { h = ((h % 24) + 24) % 24; return h === 0 ? '12 am' : h < 12 ? h + ' am' : h === 12 ? '12 pm' : (h - 12) + ' pm'; }
+function stMins(sec) { return fmtMin(Math.round((+sec || 0) / 60)) || '0m'; }
+
+/* ---------- stores ---------- */
+function stStore() { const v = safeParse(localStorage.getItem('dp.apps'), {}); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
+function stSave(s) {
+  // the per-app hour strings of old days go (the app page looks back 30 days); the minutes stay
+  const cut = addDays(todayStr(), -ST_HOURS_KEEP_DAYS);
+  Object.keys(s).forEach(d => { if (d < cut && s[d] && s[d].a) Object.keys(s[d].a).forEach(p => { const v = s[d].a[p]; if (Array.isArray(v) && v.length > 2) s[d].a[p] = v.slice(0, 2); }); });
+  return safeSet('dp.apps', JSON.stringify(s));
+}
+function stMeta() { return objOf(safeParse(localStorage.getItem('dp.appmeta'), {})); }
+function stOver() { return objOf(safeParse(localStorage.getItem('dp.appcat'), {})); }
+function stIcons() { return objOf(safeParse(localStorage.getItem('dp.appicons'), {})); }
+function stSetCat(pkg, cat) {
+  const o = stOver();
+  if (cat && ST_CATS.some(c => c.k === cat)) o[pkg] = cat; else delete o[pkg];
+  return safeSet('dp.appcat', JSON.stringify(o));
+}
+/* The day's total: from the apps record, else the daily total health sync stored (older builds). */
+function stDayTotalMin(d, store) {
+  const r = (store || stStore())[d];
+  if (stValidRec(r)) return r.t / 60;
+  const h = healthFor(d); return h && h.screenMin != null ? +h.screenMin : null;
+}
+
+/* ---------- the phone ---------- */
+function stPlugin() { const p = hcPlugin(); return p && typeof p.screenTimeApps === 'function' ? p : null; }
+/* native | update (a Play build older than 126) | web */
+function stMode() { return stPlugin() ? 'native' : hcPlugin() || nativeShell() ? 'update' : 'web'; }
+/* Reading WHICH apps is more than the total the Usage-access notice first described ("how long your
+   phone was in use, nothing else"), so it starts only after a yes: the notice in build 126 says
+   "which apps" and its Continue counts; anyone who said yes to the old notice is asked on the page. */
+function stConsented() { return localStorage.getItem('dp.usageApps') === '1'; }
+function stHasData() { const s = stStore(); if (Object.keys(s).length) return true; const h = healthStore(); return Object.keys(h).some(d => h[d] && h[d].screenMin != null); }
+/* Read today and any of the last 7 days not yet read in full. Quiet: no toast, nothing waits on it.
+   force: read today even if it was read a moment ago (the page opening). */
+async function stRefresh(opts) {
+  opts = opts || {};
+  const P = stPlugin(); if (!P || _stBusy || !stConsented()) return false;
+  const at = autoTrackCfg(); if (!at.on || !at.screentime) return false;
+  const today = todayStr(), now = Date.now();
+  if (!opts.force && now - _stTodayAt < 90000) return false;
+  _stBusy = true; _stTodayAt = now;
+  let changed = false;
+  try {
+    const store = stStore(), meta = stMeta();
+    const want = [today];
+    for (let i = 1; i <= ST_BACK_DAYS; i++) {
+      const d = addDays(today, -i), r = store[d];
+      // read in full = read after the night that follows it (its last use is read on to 04:00)
+      if ((!stValidRec(r) || !(+r.at >= dayStartMs(addDays(d, 1)) + 4 * 3600000 + 5 * 60000)) && !_stEmpty[d]) want.push(d);
+    }
+    for (const d of want) {
+      let raw = null;
+      try { raw = await P.screenTimeApps({ date: d }); }
+      catch (e) { _stErr = /usage-access/.test(String(e && (e.message || e))) ? 'access' : 'failed'; break; }
+      _stErr = null;
+      const got = stIngest(raw, Date.now());
+      if (!got) continue;
+      if (d !== today && !got.rec.t && !Object.keys(got.rec.a).length) { _stEmpty[d] = true; continue; }   // Android has nothing left for that day
+      store[d] = got.rec; changed = true;
+      Object.keys(got.meta).forEach(p => { const m = got.meta[p], old = meta[p] || {}; meta[p] = { l: m.l || old.l || null, c: m.c || old.c || null }; });
+    }
+    if (changed) {
+      if (!stSave(store)) { _stErr = 'full'; return false; }
+      safeSet('dp.appmeta', JSON.stringify(meta));
+      if (isOn('screen')) renderScreen();
+      stIconFetch();
+    }
+    return changed;
+  } finally { _stBusy = false; }
+}
+/* Icons for the apps the page shows (the last 30 days' top apps), kept to ST_ICON_MAX. */
+async function stIconFetch() {
+  const P = stPlugin(); if (!P || typeof P.appIcons !== 'function' || _stIconsBusy) return;
+  const s = stStore(), days = []; for (let i = 0; i < 30; i++) days.push(addDays(todayStr(), -i));
+  const g = stAgg(s, days, stMeta(), stOver());
+  const top = Object.keys(g.apps).sort((a, b) => g.apps[b].s - g.apps[a].s).slice(0, ST_ICON_MAX);
+  const icons = stIcons(), miss = top.filter(p => !icons[p]);
+  const keep = {}; top.forEach(p => { if (icons[p]) keep[p] = icons[p]; });
+  if (!miss.length && Object.keys(keep).length === Object.keys(icons).length) return;
+  _stIconsBusy = true;
+  try {
+    if (miss.length) {
+      const r = await P.appIcons({ pkgs: miss.slice(0, 40), size: 48 });
+      const got = r && r.icons && typeof r.icons === 'object' ? r.icons : {};
+      Object.keys(got).forEach(p => { if (top.includes(p) && typeof got[p] === 'string' && /^data:image\/(webp|png);base64,/.test(got[p]) && got[p].length < 40000) keep[p] = got[p]; });
+    }
+    safeSet('dp.appicons', JSON.stringify(keep));
+    if (isOn('screen')) renderScreen();
+  } catch (e) {} finally { _stIconsBusy = false; }
+}
+
+/* ---------- drawing ---------- */
+function stIconHTML(pkg, cat, meta, icons, size) {
+  const src = (icons || stIcons())[pkg];
+  if (src) return `<img class="st-ico" src="${escapeHtml(src)}" alt="" width="${size || 36}" height="${size || 36}" loading="lazy" decoding="async">`;
+  const n = stName(pkg, meta);
+  return `<span class="st-ico st-ico-l st-c-${cat}" aria-hidden="true">${escapeHtml(Array.from(n)[0] || '?')}</span>`;
+}
+/* Stacked bars, one per day, by category in ST_STACK order; tap one to see that day. */
+function stTrendSVG(store, dates, meta, over, sel) {
+  const W = 320, H = 130, pad = 4, top = 6;
+  const cols = dates.map(d => ({ d, c: stValidRec(store[d]) ? stDayCats(store[d], meta, over) : null, h: stValidRec(store[d]) ? null : stDayTotalMin(d, store) }));
+  const tot = x => x.c ? Object.values(x.c).reduce((a, b) => a + b, 0) / 60 : (x.h || 0);
+  const max = Math.max(30, ...cols.map(tot));
+  const slot = (W - pad * 2) / Math.max(1, cols.length), bw = Math.max(3, Math.min(30, slot - Math.max(2, slot * 0.28)));
+  let bars = '';
+  cols.forEach((x, i) => {
+    const cx = pad + i * slot + (slot - bw) / 2;
+    let y = H;
+    const segs = x.c ? ST_STACK.filter(k => x.c[k] > 0).map(k => [k, x.c[k] / 60]) : (x.h ? [['tot', x.h]] : []);
+    segs.forEach(([k, v], j) => {
+      const h = v / max * (H - top);
+      const gap = j ? Math.min(2, h / 3) : 0;   // a 2 px surface gap between segments
+      const hh = Math.max(0, h - gap);
+      if (hh > 0.2) bars += `<rect x="${cx.toFixed(1)}" y="${(y - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${hh.toFixed(1)}" rx="${j === segs.length - 1 ? 3 : 0}" class="st-f-${k}"/>`;
+      y -= h;
+    });
+    if (x.d === sel) bars += `<rect x="${(cx - 2).toFixed(1)}" y="0" width="${(bw + 4).toFixed(1)}" height="${H}" rx="4" class="st-selbar"/>`;
+    bars += `<rect x="${(pad + i * slot).toFixed(1)}" y="0" width="${slot.toFixed(1)}" height="${H}" fill="transparent" data-st-day="${x.d}"><title>${escapeHtml(prettyDate(x.d))}: ${escapeHtml(fmtMin(Math.round(tot(x))) || '0m')}</title></rect>`;
+  });
+  const n = dates.length, lab = i => { const d = dates[i]; return d ? escapeHtml(n <= 7 ? fmtDate(new Date(d + 'T12:00:00'), { weekday: 'short' }) : String(+d.slice(8))) : ''; };
+  const axis = n <= 7 ? dates.map((d, i) => `<span>${lab(i)}</span>`).join('') : `<span>${lab(0)}</span><span>${lab(Math.floor((n - 1) / 2))}</span><span>${lab(n - 1)}</span>`;
+  return `<svg class="st-trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Screen time per day, by category">
+    <line x1="0" x2="${W}" y1="${H - (60 / max) * (H - top)}" y2="${H - (60 / max) * (H - top)}" class="st-grid"/>${bars}</svg>
+    <div class="st-ax${n <= 7 ? ' st-ax-7' : ''}">${axis}</div><div class="st-ax-note">line = 1 hour · tap a bar to open that day</div>`;
+}
+/* 24 hour bars; tap one for its minutes. */
+function stHoursSVG(h, per, kind) {
+  const W = 320, H = 92, max = Math.max(5, ...h);
+  const slot = W / 24, bw = slot - 3;
+  let bars = '';
+  h.forEach((v, i) => {
+    const bh = v / max * (H - 4), late = ST_LATE_HOURS.includes(i);
+    if (bh > 0.3) bars += `<rect x="${(i * slot + 1.5).toFixed(1)}" y="${(H - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" class="${late ? 'st-hr-late' : 'st-hr'}${_stHr === i ? ' on' : ''}"/>`;
+    bars += `<rect x="${(i * slot).toFixed(1)}" y="0" width="${slot.toFixed(1)}" height="${H}" fill="transparent" data-st-hr="${i}"><title>${stHourLbl(i)}: ${Math.round(v)}m</title></rect>`;
+  });
+  const sel = _stHr != null && _stHr >= 0 && _stHr < 24 ? `${stHourLbl(_stHr)}–${stHourLbl(_stHr + 1)}: <b>${fmtMin(Math.round(h[_stHr])) || '0m'}</b>${per ? ' ' + per : ''}` : 'Tap an hour to see its minutes.';
+  return `<svg class="st-hours" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${escapeHtml(kind || 'Phone use')} by hour of the day">${bars}</svg>
+    <div class="st-ax st-ax-h"><span>12 am</span><span>6 am</span><span>12 pm</span><span>6 pm</span><span>12 am</span></div>
+    <div class="st-hr-read" aria-live="polite">${sel}</div>`;
+}
+function stCatChip(pkg, cat, open) {
+  const c = stCatDef(cat);
+  return `<button type="button" class="st-chip st-c-${c.k}" data-st-pick="${escapeHtml(pkg)}" aria-expanded="${open ? 'true' : 'false'}" aria-label="Category: ${escapeHtml(c.l)}. Change">${escapeHtml(c.l)}</button>`;
+}
+function stPickerHTML(pkg, cur, meta) {
+  const over = stOver(), mine = over[pkg];
+  const auto = stCatOf(pkg, meta, {});
+  return `<div class="st-pick" role="group" aria-label="Category for ${escapeHtml(stName(pkg, meta))}">
+    <div class="st-pick-h">Put <b>${escapeHtml(stName(pkg, meta))}</b> in…</div>
+    <div class="st-pick-g">${ST_CATS.map(c => `<button type="button" class="st-pick-b${c.k === cur ? ' on' : ''}" data-st-cat="${c.k}" data-st-for="${escapeHtml(pkg)}" aria-pressed="${c.k === cur}"><i class="st-dot st-c-${c.k}"></i>${escapeHtml(c.l)}</button>`).join('')}</div>
+    ${mine ? `<button type="button" class="btn btn-ghost btn-sm st-pick-reset" data-st-cat="" data-st-for="${escapeHtml(pkg)}">Back to the default (${escapeHtml(stCatDef(auto).l)})</button>` : ''}
+    <div class="st-pick-n">Applies to every day, past and future.</div></div>`;
+}
+
+/* ---------- the screen ---------- */
+function stLabel(view, rg) {
+  const today = todayStr();
+  if (view === 'day') return rg.from === today ? 'Today' : rg.from === addDays(today, -1) ? 'Yesterday' : prettyDate(rg.from);
+  if (view === 'week') return rg.from === weekStart(today) ? 'This week' : shortDate(rg.from) + ' – ' + shortDate(rg.to);
+  return fmtDate(new Date(rg.from + 'T12:00:00'), { month: 'long', year: rg.from.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric' });
+}
+function renderScreen() {
+  const sc = document.getElementById('s-screen'); if (!sc) return;
+  const today = todayStr();
+  if (!_stAnchor || _stAnchor > today) _stAnchor = today;
+  const store = stStore(), meta = stMeta(), over = stOver(), icons = stIcons();
+  const rg = stRange(_stView, _stAnchor, today);
+  document.getElementById('screen-title').textContent = _stApp ? stName(_stApp, meta) : 'Screen time';
+  document.getElementById('screen-sub').textContent = _stApp ? 'Last 30 days' : stLabel(_stView, rg);
+  sc.innerHTML = _stApp ? stAppHTML(_stApp, store, meta, over, icons) : stPageHTML(store, meta, over, icons, rg);
+}
+function stSegHTML() {
+  return `<div class="seg-row st-seg" role="tablist">${[['day', 'Day'], ['week', 'Week'], ['month', 'Month']].map(([k, l]) => `<button class="seg-btn${_stView === k ? ' on' : ''}" data-st-view="${k}" role="tab" aria-selected="${_stView === k}">${l}</button>`).join('')}</div>`;
+}
+function stStepHTML(rg) {
+  const today = todayStr(), canNext = rg.to < today;
+  return `<div class="st-step"><button class="st-arrow" data-st-step="-1" aria-label="Earlier">${icon('chevL', 20)}</button>
+    <span class="st-step-l">${escapeHtml(stLabel(_stView, rg))}</span>
+    <button class="st-arrow" data-st-step="1" aria-label="Later" ${canNext ? '' : 'disabled'}>${icon('chevR', 20)}</button></div>`;
+}
+/* What stands between this phone and app data, if anything. */
+function stGateHTML(mode) {
+  const at = autoTrackCfg();
+  if (mode === 'update') return `<div class="st-note"><b>Apps and categories need the next Daylog update.</b><span>Update Daylog from Google Play to see which apps you use, for how long and when. Until then this page shows your daily totals.</span></div>`;
+  if (mode === 'web') return `<div class="st-note"><b>Screen time comes from the Daylog Android app.</b><span>A browser cannot see your phone's apps. Install Daylog from Google Play to see which apps you use, for how long and when.</span></div>`;
+  if (!stConsented()) return `<div class="st-note st-consent"><b>See which apps you use</b><span>Daylog can read, from Android on this phone, <b>which apps you used, for how long and when</b>, and how often you unlocked it. Never what you do inside an app. It stays on this phone (and in backup files you make): nothing is uploaded, and it is not sent to your Google Sheet. You can stop it at the bottom of this page.</span><button class="btn btn-primary btn-sm" data-st-consent>Count my apps</button></div>`;
+  if (!at.on || !at.screentime) return `<div class="st-note"><b>Screen time is switched off.</b><span>Turn it on to count which apps you use. It is read from Android on this phone and never leaves it.</span><button class="btn btn-primary btn-sm" data-st-turnon>Turn screen time on</button></div>`;
+  if (_stErr === 'access') return `<div class="st-note"><b>Daylog needs Usage access to count your apps.</b><span>One switch in Android settings. It is used only for this page and your screen time, and stays on your phone.</span><button class="btn btn-primary btn-sm" data-st-access>Allow Usage access</button></div>`;
+  if (_stErr === 'full') return `<div class="st-note"><b>Phone storage is full.</b><span>The latest app data could not be saved.</span></div>`;
+  return '';
+}
+function stPageHTML(store, meta, over, icons, rg) {
+  const mode = stMode(), today = todayStr();
+  // a week or month averages its finished days: today is only part of a day (unless it is all there is)
+  const done = rg.days.filter(d => d < today);
+  const avgDays = _stView !== 'day' && done.length < rg.days.length && done.some(d => stDayTotalMin(d, store) != null) ? done : rg.days;
+  const g = stAgg(store, avgDays, meta, over);
+  const hasApps = g.n > 0;
+  // totals: the apps record where there is one, else the daily totals of the health sync
+  const dayTot = avgDays.map(d => stDayTotalMin(d, store)).filter(v => v != null);
+  const totMin = dayTot.reduce((a, b) => a + b, 0), nTot = dayTot.length;
+  const head = stSegHTML() + stStepHTML(rg);
+  const gate = stGateHTML(mode);
+  if (!nTot) {
+    const empty = mode === 'native' && !gate ? `<div class="st-empty"><b>Nothing counted for ${_stView === 'day' ? 'this day' : 'these days'}</b><span>${rg.to < addDays(today, -ST_BACK_DAYS) ? 'Android keeps app use for about a week, so days before Daylog started counting stay empty.' : 'Use your phone a little and come back: it is read when you open Daylog.'}</span></div>` : '';
+    return head + (gate ? `<div class="card">${gate}</div>` : '') + empty + stFootHTML();
+  }
+  // ---- hero: the total against your usual ----
+  const avg7 = (() => {
+    const v = [];
+    for (let i = 1; i <= 7; i++) { const m = stDayTotalMin(addDays(rg.from, -i), store); if (m != null) v.push(m); }
+    return v.length >= 3 ? v.reduce((a, b) => a + b, 0) / v.length : null;
+  })();
+  const perDay = totMin / nTot;
+  let cmp = '';
+  if (_stView === 'day' && avg7 != null) {
+    const d = perDay - avg7;
+    cmp = Math.abs(d) < 5 ? 'about the same as your 7-day average' : `${fmtMin(Math.round(Math.abs(d)))} ${d > 0 ? 'more' : 'less'} than your 7-day average (${fmtMin(Math.round(avg7))})`;
+    if (rg.from === today) cmp += ' · so far today';
+  } else if (_stView !== 'day') {
+    const prev = stRange(_stView, stStep(_stView, rg.from, -1), today);
+    const pv = prev.days.map(d => stDayTotalMin(d, store)).filter(v => v != null);
+    if (pv.length >= 3) { const pa = pv.reduce((a, b) => a + b, 0) / pv.length, d = perDay - pa;
+      cmp = Math.abs(d) < 5 ? `about the same as the ${_stView} before` : `${fmtMin(Math.round(Math.abs(d)))} a day ${d > 0 ? 'more' : 'less'} than the ${_stView} before (${fmtMin(Math.round(pa))})`; }
+  }
+  const tile = (v, l) => `<div class="st-t"><b>${v}</b><span>${l}</span></div>`;
+  const avgOf = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  const tiles = hasApps ? [
+    tile(g.uDays ? (_stView === 'day' ? String(g.unlocks) : String(Math.round(g.unlocks / g.uDays))) : '–', _stView === 'day' ? 'unlocks' : 'unlocks a day'),
+    tile(stClockHTML(_stView === 'day' ? g.first[0] : avgOf(g.first)), _stView === 'day' ? 'first use' : 'first use, avg'),
+    tile(stClockHTML(_stView === 'day' ? g.last[0] : avgOf(g.last)), _stView === 'day' ? 'last use' : 'last use, avg'),
+    tile(fmtMin(Math.round(_stView === 'day' ? g.late : g.late / g.n)) || '0m', _stView === 'day' ? 'late night' : 'late night, avg'),
+  ].join('') : '';
+  const hero = `<div class="card st-hero">
+    <div class="st-big">${escapeHtml(fmtMin(Math.round(_stView === 'day' ? totMin : perDay)) || '0m')}${_stView === 'day' ? '' : '<small> a day</small>'}</div>
+    <div class="st-cmp">${escapeHtml(cmp || (_stView === 'day' ? 'Your 7-day average shows after a few more days.' : `${fmtMin(Math.round(totMin))} in all, ${plural(nTot, 'day')} counted`))}</div>
+    ${tiles ? `<div class="st-tiles">${tiles}</div>` : ''}
+    ${hasApps && g.uDays && g.days.some(d => store[d].us === 's') ? '<div class="st-fine">Unlocks count the screen turning on where the phone has no lock screen.</div>' : ''}
+    ${avgDays !== rg.days ? '<div class="st-fine">Today joins these averages when it is over.</div>' : ''}
+  </div>`;
+  if (!hasApps) {
+    return head + hero + `<div class="card">${gate || `<div class="st-note"><b>No app details for ${_stView === 'day' ? 'this day' : 'these days'}.</b><span>Only the daily total was recorded then. Android keeps app use for about a week.</span></div>`}</div>`
+      + (_stView !== 'day' ? `<div class="card"><h2 class="h2-icon">${hicon('chart')}<span>Each day</span></h2>${stTrendSVG(store, rg.days, meta, over, null)}</div>` : '') + stFootHTML();
+  }
+  // ---- categories ----
+  const cats = ST_STACK.filter(k => g.cats[k] > 0), catTot = cats.reduce((a, k) => a + g.cats[k], 0) || 1;
+  const bar = `<div class="st-cbar" role="img" aria-label="${escapeHtml(cats.map(k => stCatDef(k).l + ' ' + Math.round(g.cats[k] / catTot * 100) + '%').join(', '))}">${cats.map(k => `<i class="st-c-${k}" style="flex-grow:${(g.cats[k] / catTot).toFixed(4)}"></i>`).join('')}</div>`;
+  const legend = cats.slice().sort((a, b) => g.cats[b] - g.cats[a]).map(k => {
+    const c = stCatDef(k), pct = Math.round(g.cats[k] / catTot * 100);
+    return `<button type="button" class="st-crow${_stCat === k ? ' on' : ''}" data-st-catf="${k}" aria-pressed="${_stCat === k}"><i class="st-dot st-c-${k}"></i><span class="st-cn">${escapeHtml(c.l)}</span><span class="st-cp">${pct}%</span><b>${escapeHtml(stMins(_stView === 'day' ? g.cats[k] : g.cats[k] / g.n))}</b></button>`;
+  }).join('');
+  const catCard = `<div class="card st-cats"><h2 class="h2-icon">${hicon('layers')}<span>By category</span> <span class="hint">${_stView === 'day' ? '' : 'a day, avg · '}tap one to filter</span></h2>${bar}<div class="st-legend">${legend}</div></div>`;
+  // ---- apps ----
+  let list = Object.keys(g.apps).map(p => ({ p, s: g.apps[p].s, o: g.apps[p].o, c: stCatOf(p, meta, over) })).filter(x => x.s > 0 || x.o > 0);
+  if (_stCat) list = list.filter(x => x.c === _stCat);
+  list.sort((a, b) => b.s - a.s || b.o - a.o);
+  const shown = _stAll ? list : list.slice(0, 10), maxS = Math.max(1, ...list.map(x => x.s));
+  const div = _stView === 'day' ? 1 : g.n;
+  const rows = shown.map(x => `<div class="st-app${_stPick === x.p ? ' picking' : ''}">
+      <button type="button" class="st-app-main" data-st-app="${escapeHtml(x.p)}">${stIconHTML(x.p, x.c, meta, icons)}
+        <span class="st-app-t"><b>${escapeHtml(stName(x.p, meta))}</b><span class="st-app-bar"><i class="st-c-${x.c}" style="width:${Math.max(2, x.s / maxS * 100).toFixed(1)}%"></i></span>
+        <span class="st-app-s">${escapeHtml(stMins(x.s / div))} · ${plural(Math.round(x.o / div), 'open')}</span></span></button>
+      ${stCatChip(x.p, x.c, _stPick === x.p)}
+    </div>${_stPick === x.p ? stPickerHTML(x.p, x.c, meta) : ''}`).join('');
+  const other = g.days.length && !_stCat ? g.days.reduce((a, d) => a + (Array.isArray(store[d].o) ? store[d].o[0] : 0), 0) : 0;
+  const appsCard = `<div class="card st-apps"><h2 class="h2-icon">${hicon('phone')}<span>${_stCat ? escapeHtml(stCatDef(_stCat).l) + ' apps' : 'Apps'}</span> <span class="hint">${plural(list.length, 'app')}${_stView === 'day' ? '' : ' · a day, avg'}</span></h2>
+    ${_stCat ? `<button type="button" class="st-clear" data-st-catf="">${icon('x', 14)} Show every category</button>` : ''}
+    ${rows || '<div class="st-empty-s">None in this category.</div>'}
+    ${list.length > 10 ? `<button type="button" class="btn btn-ghost btn-sm st-more" data-st-all>${_stAll ? 'Show the top 10' : 'Show all ' + list.length}</button>` : ''}
+    ${other > 60 ? `<div class="st-fine">Plus ${stMins(other / div)}${_stView === 'day' ? '' : ' a day'} in apps past the top ${ST_MAX_APPS}.</div>` : ''}
+    <div class="st-fine">Tap an app for its last 30 days. Tap its category to change it.</div></div>`;
+  // ---- hours, trend ----
+  const hrs = g.hours.map(v => _stView === 'day' ? v : v / g.n);
+  const pk = stPeakHours(hrs);
+  const hoursCard = `<div class="card"><h2 class="h2-icon">${hicon('clock')}<span>When you use it</span> <span class="hint">${_stView === 'day' ? 'minutes each hour' : 'avg minutes each hour'}</span></h2>
+    ${stHoursSVG(hrs, _stView === 'day' ? '' : 'a day, avg', 'Phone use')}${pk ? `<div class="st-fine">Busiest: ${stHourLbl(pk[0])}–${stHourLbl(pk[1])}. Late night (11 pm–4 am) is in purple.</div>` : ''}</div>`;
+  const trendDays = _stView === 'day' ? (() => { const l = []; for (let i = 6; i >= 0; i--) l.push(addDays(rg.from, -i)); return l; })() : rg.days;
+  const trendCard = `<div class="card"><h2 class="h2-icon">${hicon('chart')}<span>${_stView === 'day' ? 'This day and the 6 before' : 'Each day'}</span></h2>${stTrendSVG(store, trendDays, meta, over, _stView === 'day' ? rg.from : null)}
+    <div class="st-keys">${ST_STACK.filter(k => trendDays.some(d => stValidRec(store[d]) && stDayCats(store[d], meta, over)[k] > 0)).map(k => `<span><i class="st-dot st-c-${k}"></i>${escapeHtml(stCatDef(k).l)}</span>`).join('')}</div></div>`;
+  // ---- insights (always about the last weeks, whatever range is on screen) ----
+  const ins = stInsights(store, today, meta, over, DB.entriesRO());
+  const insCard = ins.length ? `<div class="card st-ins"><h2 class="h2-icon">${hicon('sparkle')}<span>What stands out</span> <span class="hint">last 7 days</span></h2>
+    ${ins.map(i => `<div class="st-in${i.wait ? ' wait' : ''}"><span class="st-in-i">${icon(i.ico, 18)}</span><span><b>${escapeHtml(i.head)}</b><span>${i.sub}</span></span></div>`).join('')}</div>` : '';
+  // a browser or an older build showing days that came in a backup: the note goes to the end
+  const late = gate && (mode === 'web' || mode === 'update');
+  return head + (gate && !late ? `<div class="card">${gate}</div>` : '') + hero + catCard + appsCard + hoursCard + trendCard + insCard + (late ? `<div class="card">${gate}</div>` : '') + stFootHTML();
+}
+function stFootHTML() {
+  const on = stMode() === 'native' && stConsented(), has = Object.keys(stStore()).length > 0;
+  const btns = on || has ? `<div class="st-foot-b">${on ? '<button type="button" class="btn btn-ghost btn-sm" data-st-stop>Stop counting apps</button>' : ''}${has ? '<button type="button" class="btn btn-ghost btn-sm" data-st-wipe>Delete app data</button>' : ''}</div>` : '';
+  return `<div class="st-foot">Counted on this phone from Android's own usage records. The list of apps and their times stays on your phone: it is not sent to your Google Sheet or anywhere else, and is in the backup files you make.${btns}</div>`;
+}
+/* Delete every day's app data, names, categories and icons (the daily totals in Health stay). Undo for a few seconds. */
+function stWipe() {
+  const KEYS = ['dp.apps', 'dp.appmeta', 'dp.appcat', 'dp.appicons'], snap = {};
+  KEYS.forEach(k => { snap[k] = localStorage.getItem(k); localStorage.removeItem(k); });
+  _stApp = null; _stPick = null; _stCat = null; _stEmpty = {};
+  renderScreen();
+  undoToast('App data deleted', () => { KEYS.forEach(k => { if (snap[k] != null) safeSet(k, snap[k]); }); if (isOn('screen')) renderScreen(); });
+}
+/* One app: its last 30 days. */
+function stAppHTML(pkg, store, meta, over, icons) {
+  const today = todayStr(), days = []; for (let i = 29; i >= 0; i--) days.push(addDays(today, -i));
+  const cat = stCatOf(pkg, meta, over), c = stCatDef(cat);
+  const per = days.map(d => { const r = store[d]; return { d, v: stValidRec(r) && r.a[pkg] ? r.a[pkg] : null, rec: stValidRec(r) }; });
+  const counted = per.filter(x => x.rec), used = per.filter(x => x.v && (+x.v[0] > 0 || +x.v[1] > 0));
+  const secs = used.reduce((a, x) => a + (+x.v[0] || 0), 0), opens = used.reduce((a, x) => a + (+x.v[1] || 0), 0);
+  const all = counted.reduce((a, x) => a + (+store[x.d].t || 0), 0);
+  const hrs = new Array(24).fill(0); let hrDays = 0;
+  used.forEach(x => { if (typeof x.v[2] === 'string') { hrDays++; stHourDec(x.v[2]).forEach((m, i) => { hrs[i] += m; }); } });
+  const pk = stPeakHours(hrs);
+  const tile = (v, l) => `<div class="st-t"><b>${escapeHtml(v)}</b><span>${escapeHtml(l)}</span></div>`;
+  const avgUsed = used.length ? secs / used.length : 0;
+  const and = meta[pkg] && meta[pkg].c && meta[pkg].c !== 'undefined' ? meta[pkg].c : null;
+  // 30 bars, this app's minutes per day
+  const W = 320, H = 110, max = Math.max(10, ...per.map(x => x.v ? x.v[0] / 60 : 0)), slot = W / 30, bw = slot - 3;
+  const avgLine = counted.length ? secs / counted.length / 60 : 0;
+  let bars = '';
+  per.forEach((x, i) => {
+    const m = x.v ? x.v[0] / 60 : 0, bh = m / max * (H - 6);
+    if (bh > 0.3) bars += `<rect x="${(i * slot + 1.5).toFixed(1)}" y="${(H - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" class="st-f-${cat}"/>`;
+    else if (!x.rec) bars += `<rect x="${(i * slot + 1.5).toFixed(1)}" y="${H - 2}" width="${bw.toFixed(1)}" height="2" class="st-nodata"/>`;
+    bars += `<rect x="${(i * slot).toFixed(1)}" y="0" width="${slot.toFixed(1)}" height="${H}" fill="transparent" data-st-day="${x.d}"><title>${escapeHtml(prettyDate(x.d))}: ${x.rec ? escapeHtml(fmtMin(Math.round(m)) || '0m') : 'not counted'}</title></rect>`;
+  });
+  const ay = H - avgLine / max * (H - 6);
+  const trend = `<svg class="st-trend" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${escapeHtml(stName(pkg, meta))}: minutes per day, last 30 days">${bars}${avgLine > 0 ? `<line x1="0" x2="${W}" y1="${ay.toFixed(1)}" y2="${ay.toFixed(1)}" class="st-avg"/>` : ''}</svg>
+    <div class="st-ax"><span>${escapeHtml(shortDate(days[0]))}</span><span>${escapeHtml(shortDate(days[15]))}</span><span>Today</span></div>
+    <div class="st-ax-note">dashed line = your average over the ${plural(counted.length, 'counted day')}</div>`;
+  return `<div class="trip-nav"><button class="back-btn" data-st-appback>← Screen time</button></div>
+    <div class="card st-ahead">
+      ${stIconHTML(pkg, cat, meta, icons, 52)}
+      <div class="st-ahead-t"><b>${escapeHtml(stName(pkg, meta))}</b><span class="st-pkg">${escapeHtml(pkg)}</span></div>
+      ${stCatChip(pkg, cat, _stPick === pkg)}
+    </div>
+    ${_stPick === pkg ? stPickerHTML(pkg, cat, meta) : ''}
+    ${and && ST_ANDROID[and] ? `<div class="st-fine st-and">Its maker files it under “${escapeHtml(and)}” on Android.</div>` : ''}
+    <div class="card"><div class="st-tiles st-tiles-3">
+      ${tile(fmtMin(Math.round(avgUsed / 60)) || '0m', 'a day when used')}
+      ${tile(String(used.length) + '/' + counted.length, 'days used')}
+      ${tile(used.length ? String(Math.round(opens / used.length)) : '0', 'opens a day')}
+      ${tile(opens ? (secs / opens >= 60 ? fmtMin(Math.round(secs / opens / 60)) : Math.round(secs / opens) + ' s') : '–', 'a visit, avg')}
+      ${tile(all ? Math.round(secs / all * 100) + '%' : '–', 'of your screen time')}
+      ${tile(fmtMin(Math.round(secs / 60)) || '0m', 'in 30 days')}
+    </div></div>
+    <div class="card"><h2 class="h2-icon">${hicon('chart')}<span>Last 30 days</span> <span class="hint">minutes a day</span></h2>${trend}</div>
+    <div class="card"><h2 class="h2-icon">${hicon('clock')}<span>Most-used hours</span></h2>
+      ${hrDays ? stHoursSVG(hrs.map(v => v / hrDays), 'a day, avg', stName(pkg, meta)) + (pk ? `<div class="st-fine">Mostly ${stHourLbl(pk[0])}–${stHourLbl(pk[1])}, from ${plural(hrDays, 'day')} with ${ST_APP_HOURS_MIN} minutes or more.</div>` : '')
+        : `<div class="st-fine">Hours are kept for days with ${ST_APP_HOURS_MIN} minutes or more in this app.</div>`}</div>
+    ${stFootHTML()}`;
+}
+/* Ways in: the drawer, the Log's Health card, Stats ▸ Health, a day's page. */
+function stDrawerHTML(cur) {
+  if (stMode() === 'web' && !stHasData()) return '';
+  return `<button class="drawer-row${cur === 'screen' ? ' on' : ''}" data-screen="screen">
+      <span class="drawer-ico">${icon('phone', 21)}</span>
+      <span class="drawer-lbl"><span>Screen time</span><span class="drawer-peek">${escapeHtml(stPeek())}</span></span></button>`;
+}
+function stPeek() { const m = stDayTotalMin(todayStr()); return m != null ? fmtMin(Math.round(m)) + ' today' : 'Apps, categories, hours'; }
+function stOpenBtnHTML(cls) { return `<button type="button" class="btn btn-ghost btn-sm st-open ${cls || ''}" data-st-open>${icon('phone', 15)} Screen time by app</button>`; }
+/* Open the page. `date`: that day; `from`: { screen, day } that Back returns to. */
+function stOpen(date, from) {
+  _stApp = null; _stPick = null; _stCat = null; _stAll = false; _stHr = null;
+  if (date) { _stAnchor = date; _stView = 'day'; } else _stAnchor = todayStr();
+  _stFrom = from || null;
+  show('screen');
+  if (stPlugin()) stRefresh({ force: true });
+}
+/* Back inside the page: the category picker, then the app, then where it was opened from. */
+function stBack() {
+  if (_stPick) { _stPick = null; renderScreen(); return true; }
+  if (_stApp) { _stApp = null; _stHr = null; renderScreen(); window.scrollTo(0, 0); return true; }
+  const f = _stFrom; _stFrom = null;
+  if (f && f.screen === 'history' && f.day) { histDay = f.day; histTab = 'days'; show('history'); return true; }
+  if (f && f.screen && f.screen !== 'screen') { show(f.screen); return true; }
+  return false;
+}
+document.addEventListener('click', (ev) => {
+  if (!ev.target.closest) return;
+  const el = ev.target.closest('[data-st-open],[data-st-view],[data-st-step],[data-st-app],[data-st-appback],[data-st-pick],[data-st-cat],[data-st-catf],[data-st-all],[data-st-day],[data-st-hr],[data-st-turnon],[data-st-access],[data-st-consent],[data-st-stop],[data-st-wipe]');
+  if (!el) return;
+  const ds = el.dataset;
+  if ('stOpen' in ds) {
+    const cur = ((document.querySelector('.screen.on') || {}).id || '').replace('s-', '');
+    stOpen(ds.stDate || null, cur === 'history' && histDay ? { screen: 'history', day: histDay } : cur && cur !== 'screen' ? { screen: cur } : null);
+    return;
+  }
+  if (!isOn('screen')) return;
+  if (ds.stView) { _stView = ds.stView; _stPick = null; _stHr = null; renderScreen(); return; }
+  if (ds.stStep) { const n = stStep(_stView, _stAnchor || todayStr(), +ds.stStep); _stAnchor = n > todayStr() ? todayStr() : n; _stPick = null; _stHr = null; renderScreen(); return; }
+  if (ds.stPick) { _stPick = _stPick === ds.stPick ? null : ds.stPick; renderScreen(); return; }
+  if ('stCat' in ds && ds.stFor) {
+    if (!stSetCat(ds.stFor, ds.stCat || null)) { toast('Could not save: phone storage is full', true); return; }
+    const nm = stName(ds.stFor); _stPick = null; renderScreen();
+    toast(ds.stCat ? `${nm} is in ${stCatDef(ds.stCat).l} now, on every day` : `${nm} is back in ${stCatDef(stCatOf(ds.stFor, stMeta(), {})).l}`);
+    return;
+  }
+  if (ds.stApp) { _stApp = ds.stApp; _stPick = null; _stHr = null; renderScreen(); window.scrollTo(0, 0); return; }
+  if ('stAppback' in ds) { stBack(); return; }
+  if ('stCatf' in ds) { _stCat = ds.stCatf && _stCat !== ds.stCatf ? ds.stCatf : null; _stAll = false; renderScreen(); return; }
+  if ('stAll' in ds) { _stAll = !_stAll; renderScreen(); return; }
+  if (ds.stHr != null && ds.stHr !== '') { _stHr = _stHr === +ds.stHr ? null : +ds.stHr; renderScreen(); return; }
+  if (ds.stDay) { _stView = 'day'; _stAnchor = ds.stDay; _stApp = null; _stPick = null; _stHr = null; renderScreen(); window.scrollTo(0, 0); return; }
+  if ('stTurnon' in ds) { saveAutoTrack({ on: true, screentime: true }); syncHealth({}).then(() => stRefresh({ force: true })).then(() => { if (isOn('screen')) renderScreen(); }); renderScreen(); return; }
+  if ('stConsent' in ds) {
+    if (!safeSet('dp.usageApps', '1')) { toast('Could not save: phone storage is full', true); return; }
+    renderScreen(); stRefresh({ force: true }).then(() => { if (isOn('screen')) renderScreen(); });
+    return;
+  }
+  if ('stStop' in ds) { localStorage.removeItem('dp.usageApps'); renderScreen(); toast('Daylog no longer reads which apps you use. What it counted stays until you delete it.'); return; }
+  if ('stWipe' in ds) { stWipe(); return; }
+  if ('stAccess' in ds) { syncHealth({}).then(() => stRefresh({ force: true })).then(() => { if (isOn('screen')) renderScreen(); }); return; }
+});
+/* Back from Usage access in Android settings: try again. */
+document.addEventListener('visibilitychange', () => { if (!document.hidden && isOn('screen') && _stErr === 'access') stRefresh({ force: true }).then(() => { if (isOn('screen')) renderScreen(); }); });
+/* ===================== end SCREEN TIME ===================== */
 
 /* ============================================================
    CUSTOM GOALS — free, because Strava charges for them.
@@ -23861,7 +24597,7 @@ function renderDrawer() {
       }).join('')}</div>` : ''}
     </div>` : '';
   document.getElementById('drawer-list').innerHTML =
-    `<h3 class="drawer-sec">Your tabs</h3>${items.map(row).join('')}${recDrawerHTML(cur)}${letterDrawerHTML(cur)}${tripDrawerHTML(cur)}` + liftDrawerHTML(cur) + more;
+    `<h3 class="drawer-sec">Your tabs</h3>${items.map(row).join('')}${recDrawerHTML(cur)}${letterDrawerHTML(cur)}${tripDrawerHTML(cur)}${stDrawerHTML(cur)}` + liftDrawerHTML(cur) + more;
   const st = navCfg().find(n => n.k === 'settings');
   document.getElementById('drawer-foot').innerHTML =
     `<button class="drawer-row ${cur === 'settings' || cur === 'custom' ? 'on' : ''}" data-screen="settings">
@@ -24000,6 +24736,7 @@ function handleBack() {
   if (cur === 'history' && histDay) { histDayClose(); return; }
   if (cur === 'recordings' && _recEdit) { _recEdit = null; recRefresh(); return; }
   if (cur === 'trips' && _tripOpen) { tripBack(); return; }   // a trip's page → the list (or the day it came from)
+  if (cur === 'screen' && stBack()) return;   // the category picker, an app's page, then the screen Screen time was opened from
   if (cur === 'letters' && (_lt || _ltDelArm)) { letterLeave(); renderLetters(); window.scrollTo(0, 0); return; }   // a name or transcript being typed closes first
   if (cur === 'today' && _editFromHist) { histReturnFromEdit(); return; }   // came from History ▸ Edit
   // 3) not on the home tab → go back to it
@@ -24206,6 +24943,7 @@ function renderMore() {
 const RENDER = { awards: renderAwards, projects: renderProjects, money: renderMoney, ask: renderAsk, today: openToday, time: openTime, tasks: renderTasks, notes: renderNotes, plans: renderPlans, focus: renderFocus, waves: renderWaves, gym: openGym, habits: renderHabits, dash: renderDash, cal: renderCal, write: renderWrite, memories: renderMemories, lift: renderLift, recordings: renderRecordings, letters: renderLetters, history: renderHistory, settings: renderSettings, custom: renderCustom, more: renderMore, search: renderSearch };
 RENDER.meals = renderMeals;   // Meals (see the Meals block)
 RENDER.trips = renderTrips;   // Trips (see the Trips block)
+RENDER.screen = renderScreen; // Screen time by app (see the Screen time block)
 /* The entrance: the screen's top-level blocks rise in, staggered. Marked per element and only
    once, after the render: an element a later re-render creates just appears, and nothing is
    ever replayed. (v259 toggled an `enter` class on the screen instead; removing it 900ms later
@@ -24282,6 +25020,7 @@ function navigateTo(name) {
   if (name === 'projects') pjOpen = null;                   // Projects opens the list
   if (name === 'meals') mealsReset();                       // Meals opens this week, today
   if (name === 'trips') { _tripOpen = null; _tripFromDay = null; }   // Trips opens the list
+  if (name === 'screen') { _stApp = null; _stPick = null; _stCat = null; _stAll = false; _stHr = null; _stFrom = null; _stAnchor = todayStr(); if (stPlugin()) stRefresh({ force: true }); }   // Screen time opens today
   _customFrom = null;
   _editFromHist = null; _dayFrom = null;
   /* Picking Settings — from the menu, a pinned tab or More — opens its HOME, not whichever

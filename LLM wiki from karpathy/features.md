@@ -296,6 +296,58 @@ Code: app.js `TRIPS` block (between Recordings-era code and CUSTOM GOALS); nativ
   Android Auto Backup copies WebView storage, so `dp.trips` is in Google's device backup like the rest of the journal
   (the native trip files are excluded).
 
+## Screen time by app (built 2026-12-08, NOT deployed; native build 126)
+
+Kishore, 2026-12-08: "record exactly which apps people use, categorize them (social, productive, …), we need the exact
+app AND its category; screen time must be far more analyzable and visual". Code: app.js `SCREEN TIME` block (right
+after `end TRIPS`), styles.css "Screen time" block, native `ScreenTimeCore.java` + `HealthConnectPlugin.screenTimeApps`.
+
+- **Where:** ☰ Menu ▸ **Screen time** (drawer row, peek "1h42m today"; hidden in a browser with no screen-time data);
+  "Screen time by app" button on the Log's Health card (and its screen-time cell is a button); the same button
+  under Stats ▸ Health ▸ Screen time; a day page's screen-time tile ("by app ›") opens that day, Back returns to it.
+- **Page** (`s-screen`, `renderScreen`): Day / Week / Month + ‹ › (never past today). Hero = total (a day: against
+  the 7-day average, "· so far today"; week/month: a-day average against the period before) + tiles unlocks · first
+  use · last use · late night (23:00–04:00 of that date). Week/month averages leave today out while it is running
+  ("Today joins these averages when it is over"). Cards: **By category** (stacked bar + rows with % and minutes, tap
+  one to filter the apps), **Apps** (top 10 / Show all: letter or real icon, name, bar, minutes · opens, category
+  chip), **When you use it** (24 bars, late hours violet, tap an hour for its minutes, "Busiest: …"), **trend**
+  stacked by category (a day: that day and the 6 before; week/month: each day; tap a bar → that day),
+  **What stands out** (insights). Footer: privacy line + Stop counting apps + Delete app data (undo toast).
+- **App page** (tap an app): 30 days — a day when used, days used, opens a day, a visit avg, share of screen time,
+  total; 30 bars with a dashed average line; most-used hours; "its maker files it under …" when Android has a category.
+- **Categories (10):** Social, Messaging, Video & music, Games, Productive, Learning & news, Shopping & money, Health,
+  Utilities, Other. Order: **your choice** (`dp.appcat`) → built-in list `ST_PKGS` (~200 packages, Indian apps
+  included: PhonePe, Paytm, Swiggy, Zepto, Hotstar, JioCinema, Inshorts, PW…) → Android's `ApplicationInfo.category`
+  (`ST_ANDROID`) → safe words in the package name (bank/upi/pay/wallet → shopping & money; game; browser; music/video)
+  → Other. Tap a chip → 10-button picker → one tap re-files the app on every day; "Back to the default (…)" undoes it.
+- **Insights** (`stInsights`, honesty floor like Patterns): week vs week by category (≥ 4 days with app data in each
+  week, ≥ 15 min a day and ≥ 25 % change); most opened (≥ 10 opens in the last 7 days); social + video share; late
+  nights (≥ 3 of the last 7); category ↔ mood only with **≥ 14 finished days** that have both (thirds ≥ 5, |Δ| ≥ 0.7,
+  not low confidence, "not proof" line). Below 14 it says how many days it has. Today never counts for mood.
+- **Consent:** the old Usage-access notice said "how long your phone was in use — nothing else", so reading WHICH apps
+  needs a new yes: `dp.usageApps = '1'`. Build 126's notice names the apps and its Continue counts; anyone who
+  accepted the old one sees a "See which apps you use · Count my apps" card on the page. Stop removes the flag; the
+  data stays until Delete.
+- **Without build 126:** older Play builds show "Apps and categories need the next Daylog update" + the daily totals
+  already in `dp.health`; a browser says screen time comes from the Android app (the note goes to the end of the page
+  when there is backed-up app data, so store screenshots look like the phone).
+- **Fetching:** `stRefresh` after each health sync and when the page opens (90 s throttle unless forced): today + any
+  of the last 7 days not yet read after the following 04:05 (Android keeps events about a week). Never awaited by
+  anything; errors become a page note (Usage access missing → "Allow Usage access" button; retries on return).
+  Icons: `appIcons` for the last 30 days' top apps, ≤ 64 kept, each < 40 KB.
+- **Storage:** see architecture.md ▸ Screen time stores. In the backup file; **not** in the Sheet sync; icons excluded.
+- **Seed:** tools/seed-store-data.js writes 45 made-up days (productive time follows mood so the mood insight reads
+  "More productive, better mood"; only rest days reach 23:00, so no late-night line; today stops at the current hour).
+- **Tests:** unit.js "Screen time by app" (68 checks: category order, hour codec, ingest caps, aggregation, ranges,
+  peak hours, insight floors, backup yes / sync no, stores, the page in web/update/native, consent, picker, Back).
+  Native: `app/src/test/.../ScreenTimeCoreTest.java` (13 JUnit tests, incl. 300 random days proving the day total is
+  identical to the old screenTimeForDay algorithm and that apps and hours add up to it).
+- **Proposed What's new line (add only once 126 is on Play):** "Screen time by app: see which apps you use, how long
+  and when, sorted into categories you can change with one tap. It all stays on your phone."
+- **Open:** on-device check (labels/icons visibility, KEYGUARD_HIDDEN counts per OEM, opens heuristic); Play Data
+  safety: data handled only on the phone is not "collected" in Google's definition, so probably no change — Kishore
+  to confirm before 126 goes to production (App activity ▸ App interactions / Installed apps would be the rows).
+
 ## Sealed letters (v270, live since 2026-11-26)
 
 Kishore picked it from the "be different" list (2026-11-26: "yes build sealed letters").
@@ -457,7 +509,13 @@ Kishore 2026-11-26: "good about the video do it" (idea 3, "Your month as a film"
 - Tests: tests/unit-async.js "v273: App lock" (55 checks). The runner gives jsdom Node's real
   `crypto.subtle` (jsdom has none). Also fixed a pre-existing flake there: the recorder "reason cap" check read
   the on-screen toast, which a recovered recording's 1.8 s-delayed toast could overwrite.
-- Not done (would need native): biometric unlock, FLAG_SECURE (block screenshots).
+- **Fingerprint or face** (native 124 fingerprint; **126 adds face**, Kishore 2026-12-08): Settings ▸ App lock ▸
+  "Unlock with fingerprint or face" (setting key unchanged, `dp.lockbio`). `BiometricPlugin` asks Android for
+  `BIOMETRIC_STRONG | BIOMETRIC_WEAK` (most face unlock is Class 2) in both `isAvailable` and the prompt, never
+  `DEVICE_CREDENTIAL` (the phone's own PIN must not open Daylog); the prompt's button is "Use PIN". All lock-screen
+  and Settings wording says "fingerprint or face". Builds 124–125 asked for Class 3 first, so a phone with a
+  fingerprint never offered its face there.
+- Not done: FLAG_SECURE (block screenshots).
 
 ## Habit schedules (v272, live since 2026-11-28)
 

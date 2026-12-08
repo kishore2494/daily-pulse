@@ -1,3 +1,34 @@
+## 2026-12-08 — Screen time by app + face unlock; native build 126 built (NOT deployed, NOT uploaded)
+
+- Kishore: "record exactly which apps people use, categorize them … the exact app AND its category; far more
+  analyzable and visual; a small button on the front screen opens a detailed page". Built the Screen time page
+  (☰ ▸ Screen time; buttons on the Log's Health card and Stats ▸ Health; a day page's screen-time tile opens that
+  day): Day/Week/Month, total vs your usual, unlocks, first/last use, late night, 10 categories (one-tap change,
+  applies to every day), top apps, 24-hour chart, trend stacked by category, app pages (30 days, most-used hours),
+  insights with the Patterns honesty floor (apps ↔ mood only from 14 finished days). Details: features.md ▸ Screen
+  time by app; architecture.md ▸ Screen time stores + the build-126 paragraph; gotchas.md ▸ Screen time traps.
+- Native 126 (= 125 + this + face unlock), versionCode 126 / "86": `ScreenTimeCore` (pure Java, shared by
+  `screenTimeForDay` and the new `screenTimeApps`, so the old daily number is unchanged — JUnit 13/13, incl. 300
+  random days against the old algorithm), `appIcons`, `<queries>` MAIN+LAUNCHER / MAIN+HOME (no
+  QUERY_ALL_PACKAGES); same permissions as 125, so the Play FGS form needs nothing new. `builds/Daylog-126.aab`
+  (3.1 MB) / `.apk` (2.1 MB). `sync.sh` not run (the lead does it).
+- **Face unlock** (Kishore approved 8 Dec): `BiometricPlugin` allows `BIOMETRIC_STRONG | BIOMETRIC_WEAK` in both
+  the availability check and the prompt (still no DEVICE_CREDENTIAL); web wording "fingerprint or face" on the lock
+  screen, Settings ▸ App lock and its toasts; key `dp.lockbio` unchanged; unit-async bio checks updated.
+- Stores `dp.apps` / `dp.appmeta` / `dp.appcat` + flag `dp.usageApps` in the backup, `dp.appicons` excluded; none in the
+  Sheet sync. New consent flag because the first Usage-access notice said "nothing else". privacy.html: the Usage
+  access bullet now names the app list and says it stays on the phone and out of the Sheet.
+- Seed (tools/seed-store-data.js): 45 made-up days of apps. Verified: 4-timezone unit tests (68 new checks), every
+  tools/check-*.mjs, headless Chrome 360×800 (day, week, month, today, picker, hour tap, app page, dark, Paper/Clay/
+  Glass/Dot, browser, old build, consent, the three entry points, drawer): no console errors, no sideways scroll.
+- **Proposed What's new line (only once 126 is on Play):** "Screen time by app: see which apps you use, how long and
+  when, sorted into categories you can change with one tap. Fingerprint or face can now unlock Daylog. It all stays
+  on your phone."
+- Not verified on a phone: app labels/icons visibility, KEYGUARD_HIDDEN counts per maker, the opens rule, the face
+  prompt. Open: Play Data safety (on-device-only data is not "collected" by Google's definition, so probably no
+  change; Kishore to confirm), and whether users who said yes to the old notice should be asked in a popup rather
+  than on the page.
+
 ## 2026-12-08 — Play: 125 refused by the API (403 FGS); Kishore uploads it in Play Console
 
 - Kishore added Location to the FGS form and said "upload 125". `play.mjs upload ../builds/Daylog-125.aab

@@ -7922,6 +7922,195 @@
     }
   })();
 
+  // ---- Screen time by app (Play build 126; 2026-12-08) ----
+  (function () {
+    const KEYS = ['dp.apps', 'dp.appmeta', 'dp.appcat', 'dp.appicons', 'dp.usageApps', 'dp.health', 'dp.settings', 'dp.entries'];
+    const snap = {}; KEYS.forEach(k => { snap[k] = localStorage.getItem(k); });
+    const capSnap = window.Capacitor;
+    const MIN = 60000;
+    const hrs = o => { const a = new Array(24).fill(0); Object.keys(o).forEach(h => { a[h] = o[h] * MIN; }); return a; };
+    try {
+      // -- category: your choice → the built-in list → Android's category → the package name → Other --
+      ok('st: your own category wins over everything', stCatOf('com.whatsapp', { 'com.whatsapp': { c: 'game' } }, { 'com.whatsapp': 'prod' }) === 'prod');
+      ok('st: …but not a category that does not exist', stCatOf('com.whatsapp', {}, { 'com.whatsapp': 'bogus' }) === 'msg');
+      ok('st: the built-in list knows the big apps (India too)', stCatOf('com.instagram.android') === 'social' && stCatOf('in.swiggy.android') === 'shop'
+        && stCatOf('com.phonepe.app') === 'shop' && stCatOf('com.google.android.youtube') === 'video' && stCatOf('in.startv.hotstar') === 'video'
+        && stCatOf('com.duolingo') === 'learn' && stCatOf('com.Slack') === 'prod' && stCatOf('com.supercell.clashroyale') === 'games');
+      ok('st: the built-in list beats what the maker told Android', stCatOf('com.google.android.youtube', { 'com.google.android.youtube': { c: 'social' } }, {}) === 'video');
+      ok('st: Android\'s category for an app the list does not know', stCatOf('com.example.thing', { 'com.example.thing': { c: 'game' } }, {}) === 'games'
+        && stCatOf('com.example.thing', { 'com.example.thing': { c: 'productivity' } }, {}) === 'prod' && stCatOf('com.example.thing', { 'com.example.thing': { c: 'audio' } }, {}) === 'video');
+      ok('st: then a few safe words in the package name', stCatOf('com.kotak.bank') === 'shop' && stCatOf('com.fun.games.puzzle') === 'games'
+        && stCatOf('com.example.browser') === 'util' && stCatOf('com.foo.music') === 'video');
+      ok('st: …and Other for the rest', stCatOf('com.example.thing', { 'com.example.thing': { c: 'undefined' } }, {}) === 'other' && stCatOf('com.example.thing') === 'other');
+      ok('st: ten categories, each with a name and an emoji, and the chart order covers them all', ST_CATS.length === 10 && ST_CATS.every(c => c.l && c.e)
+        && ST_STACK.length === 10 && ST_CATS.every(c => ST_STACK.includes(c.k)));
+      const pm = stPkgMap(), dup = [];
+      Object.keys(ST_PKGS).forEach(c => ST_PKGS[c].split(/\s+/).forEach(p => { if (p && pm[p] !== c) dup.push(p); }));
+      ok('st: no app sits in two categories of the built-in list', dup.length === 0, dup);
+      ok('st: the built-in list has ~150+ apps, every one a valid package name', Object.keys(pm).length >= 150 && Object.keys(pm).every(stPkgOk), Object.keys(pm).length);
+
+      // -- hours: 24 characters of minutes --
+      const enc = stHourEnc(hrs({ 0: 0, 1: 5, 2: 59.6, 3: 60, 4: 90, 23: 12 }));
+      ok('st: 24 hours fit in 24 characters', enc.length === 24 && /^[0-9a-zA-Z]{24}$/.test(enc), enc);
+      const dec = stHourDec(enc);
+      ok('st: …and read back, rounded to the minute, never past 60', dec[0] === 0 && dec[1] === 5 && dec[2] === 60 && dec[3] === 60 && dec[4] === 60 && dec[23] === 12 && dec.length === 24, dec);
+      ok('st: a broken or missing hour string reads as zeros', stHourDec(undefined).every(v => v === 0) && stHourDec('zz').length === 24 && stHourDec('-?').every(v => v === 0)
+        && stHourEnc(null) === '0'.repeat(24) && stHourEnc([-5 * MIN]) === '0'.repeat(24));
+
+      // -- the phone's answer → a day's record --
+      const raw = { totalMs: 0, hours: hrs({ 9: 30, 22: 40 }), unlocks: 84, unlockSource: 'keyguard', firstUseMin: 431, lastUseMin: 1500, apps: [] };
+      // app i: (70 − i) quarter-minutes (17.5 min down to 15 s), i opens; 10.4 h in all
+      for (let i = 0; i < 70; i++) raw.apps.push({ pkg: 'com.test.app' + i, label: '  App ' + i + '  ', cat: i === 0 ? 'social' : null, ms: (70 - i) * MIN / 4, opens: i, hours: hrs({ 9: (70 - i) / 8, 22: (70 - i) / 8 }) });
+      raw.apps.push({ pkg: 'not a package', ms: 5 * MIN, opens: 1 }, { pkg: 'com.test.nul', ms: -5, opens: 1 });
+      raw.totalMs = raw.apps.slice(0, 70).reduce((s, a) => s + a.ms, 0);
+      const got = stIngest(raw, 1765180800000), rec = got.rec;
+      ok('st: a day keeps its top 60 apps, the rest summed into o', Object.keys(rec.a).length === 60 && rec.o && rec.o[2] === 10 && rec.o[0] === (10 * 11 / 2) * 15 && rec.o[1] === 60 + 61 + 62 + 63 + 64 + 65 + 66 + 67 + 68 + 69, rec.o);
+      ok('st: …so the apps and o add up to the day total', Object.values(rec.a).reduce((s, v) => s + v[0], 0) + rec.o[0] === rec.t && rec.t === Math.round(raw.totalMs / 1000));
+      ok('st: hours are kept per app only from 5 minutes', rec.a['com.test.app0'].length === 3 && rec.a['com.test.app0'][2].length === 24 && stHourDec(rec.a['com.test.app0'][2])[9] === 9
+        && rec.a['com.test.app50'].length === 3 && rec.a['com.test.app51'].length === 2 && rec.a['com.test.app65'] === undefined
+        && stIngest({ totalMs: 4 * MIN, apps: [{ pkg: 'com.a.b', ms: 4 * MIN, opens: 1, hours: hrs({ 9: 4 }) }] }).rec.a['com.a.b'].length === 2);
+      ok('st: a bad package name or time is dropped', !rec.a['not a package'] && !rec.a['com.test.nul']);
+      ok('st: names (trimmed) and Android\'s category come back as meta', got.meta['com.test.app0'].l === 'App 0' && got.meta['com.test.app0'].c === 'social' && got.meta['com.test.app3'].c === null);
+      ok('st: unlocks with their source, first and last use (past midnight kept)', rec.u === 84 && rec.us === 'k' && rec.f === 431 && rec.l === 1500 && rec.at === 1765180800000 && stHourDec(rec.h)[22] === 40);
+      ok('st: screen-on counts are marked as such', stIngest({ totalMs: 0, apps: [], unlocks: 12, unlockSource: 'screen' }).rec.us === 's');
+      ok('st: impossible days are refused', stIngest({ totalMs: 27 * 3600000, apps: [] }) === null && stIngest({ totalMs: -1, apps: [] }) === null && stIngest(null) === null && stIngest('x') === null);
+      ok('st: impossible first/last use is left out', (() => { const r = stIngest({ totalMs: 0, apps: [], firstUseMin: 1500, lastUseMin: 1700 }).rec; return r.f === undefined && r.l === undefined && r.u === undefined; })());
+
+      // -- a range: sums, categories, hours, late nights --
+      const st = {
+        '2026-03-02': { t: 3600 + 1800 + 600, a: { 'com.instagram.android': [3600, 20, stHourEnc(hrs({ 23: 30, 21: 30 }))], 'com.Slack': [1800, 5] }, o: [600, 3, 2], h: stHourEnc(hrs({ 0: 10, 21: 30, 23: 30, 10: 30 })), u: 70, us: 'k', f: 420, l: 1420 },
+        '2026-03-03': { t: 1200, a: { 'com.instagram.android': [1200, 6] }, h: stHourEnc(hrs({ 12: 20 })), u: 50, f: 480, l: 1300 },
+        '2026-03-04': { broken: true },
+      };
+      const g = stAgg(st, ['2026-03-01', '2026-03-02', '2026-03-03', '2026-03-04'], {}, {});
+      ok('st: a range sums only the days with a record', g.n === 2 && g.days.join() === '2026-03-02,2026-03-03' && g.total === 7200);
+      ok('st: …per app, with how many days it was used', g.apps['com.instagram.android'].s === 4800 && g.apps['com.instagram.android'].o === 26 && g.apps['com.instagram.android'].days === 2 && g.apps['com.Slack'].days === 1);
+      ok('st: …per category, the summed-up rest in Other', g.cats.social === 4800 && g.cats.prod === 1800 && g.cats.other === 600, g.cats);
+      ok('st: …per hour, unlocks, first and last use, opens', g.hours[21] === 30 && g.hours[12] === 20 && g.unlocks === 120 && g.uDays === 2 && g.first.join() === '420,480' && g.last.join() === '1420,1300' && g.opens === 34);
+      ok('st: late night = 23:00–04:00 of the date', stLateMin(st['2026-03-02']) === 40 && stLateMin(st['2026-03-03']) === 0 && g.late === 40 && g.lateDays === 1);
+      ok('st: your category moves an app on every day at once', stAgg(st, ['2026-03-02', '2026-03-03'], {}, { 'com.instagram.android': 'msg' }).cats.msg === 4800);
+
+      // -- ranges and stepping --
+      const T = '2026-03-18';
+      const wk = stRange('week', '2026-03-11', T);
+      ok('st: a week runs from your week start, 7 days', wk.from === weekStart('2026-03-11') && wk.days.length === 7 && wk.to === addDays(wk.from, 6));
+      const tw = stRange('week', T, T);
+      ok('st: this week stops at today', tw.days[tw.days.length - 1] === T && tw.days.length === wdIndex(T) + 1);
+      const mo = stRange('month', '2026-02-14', T);
+      ok('st: a month is the whole month', mo.from === '2026-02-01' && mo.to === '2026-02-28' && mo.days.length === 28);
+      ok('st: this month stops at today', stRange('month', T, T).days.length === 18);
+      ok('st: a day in the future is today', stRange('day', '2026-04-01', T).from === T && stRange('day', '2026-03-10', T).days.join() === '2026-03-10');
+      ok('st: stepping: a day, 7 days, a month (31 Jan → Feb)', stStep('day', T, -1) === '2026-03-17' && stStep('week', T, 1) === '2026-03-25' && stStep('month', '2026-01-31', 1) === '2026-02-01' && stStep('month', '2026-01-15', -1) === '2025-12-01');
+
+      // -- most-used hours --
+      const ph = new Array(24).fill(0); ph[21] = 30; ph[22] = 40; ph[9] = 25;
+      ok('st: most-used hours join two busy neighbours', JSON.stringify(stPeakHours(ph)) === JSON.stringify([21, 23, 70]), stPeakHours(ph));
+      const p1 = new Array(24).fill(0); p1[9] = 50; p1[10] = 5;
+      ok('st: …or name one hour when the next is quiet', JSON.stringify(stPeakHours(p1)) === JSON.stringify([9, 10, 50]), stPeakHours(p1));
+      ok('st: …and nothing for an empty day', stPeakHours(new Array(24).fill(0)) === null);
+
+      // -- insights and their floors --
+      const today = '2026-03-18';
+      const mk = (prod, soc) => ({ t: (prod + soc) * 60, a: { 'com.Slack': [prod * 60, 10], 'com.instagram.android': [soc * 60, 30] }, h: stHourEnc(hrs({ 10: Math.min(60, prod), 20: Math.min(60, soc) })), u: 80, f: 420, l: 1300 });
+      const S = {}, E = {};
+      for (let i = 1; i <= 13; i++) { const d = addDays(today, -i); S[d] = mk(60, 60); E[d] = { mood: 6 }; }
+      let ins = stInsights(S, today, {}, {}, E);
+      const wait = ins.find(x => x.k === 'mood-wait');
+      ok('st: apps and mood waits for 14 days, and says how many it has', !!wait && wait.wait && /14 days/.test(wait.sub) && /13 days so far/.test(wait.sub) && !ins.some(x => x.k === 'mood'), wait);
+      ok('st: …with no mood at all it says none yet', /None yet/.test(stInsights(S, today, {}, {}, {}).find(x => x.k === 'mood-wait').sub));
+      ok('st: an unchanged week says nothing about the week', !ins.some(x => x.k === 'week'));
+      ok('st: most opened (≥ 10 opens) and the social share', ins.some(x => x.k === 'opens' && /Instagram|instagram/.test(x.head)) && ins.some(x => x.k === 'share' && /50%/.test(x.head)), ins.map(x => x.head));
+      // the last 7 days much more social than the 7 before
+      for (let i = 1; i <= 7; i++) S[addDays(today, -i)] = mk(60, 150);
+      ins = stInsights(S, today, {}, {}, E);
+      const wkI = ins.find(x => x.k === 'week');
+      ok('st: a big change week on week is named, with its days', !!wkI && /Social is up 1h30m a day/.test(wkI.head) && /7 and 6 days/.test(wkI.sub), wkI && wkI.head);
+      // only 3 days in the week before: no comparison
+      for (let i = 8; i <= 14; i++) delete S[addDays(today, -i)];
+      for (let i = 8; i <= 10; i++) S[addDays(today, -i)] = mk(60, 60);
+      ok('st: …but only with ≥ 4 days in each week', !stInsights(S, today, {}, {}, E).some(x => x.k === 'week'));
+      // 30 days where productive time goes with mood
+      const S2 = {}, E2 = {};
+      for (let i = 1; i <= 30; i++) { const d = addDays(today, -i), hi = i % 2 === 0; S2[d] = mk(hi ? 150 : 20, 60); E2[d] = { mood: hi ? 8 : 5 }; }
+      const mI = stInsights(S2, today, {}, {}, E2).find(x => x.k === 'mood');
+      ok('st: with ≥ 14 days, a category that goes with mood is named, with days and confidence', !!mI && /More productive, better mood/.test(mI.head) && /30 days/.test(mI.sub) && /high confidence/.test(mI.sub) && /not proof/.test(mI.sub), mI);
+      const E3 = {}; Object.keys(E2).forEach((d, i) => { E3[d] = { mood: i % 3 === 0 ? 7 : 6 }; });
+      ok('st: …and nothing when mood does not move with it', !stInsights(S2, today, {}, {}, E3).some(x => x.k === 'mood'));
+      ok('st: late nights need ≥ 3 in the week', !stInsights(S, today, {}, {}, E).some(x => x.k === 'late')
+        && stInsights((() => { const L = {}; for (let i = 1; i <= 7; i++) L[addDays(today, -i)] = { t: 3600, a: { 'com.whatsapp': [3600, 9] }, h: stHourEnc(hrs({ 23: 30, 0: 30 })) }; return L; })(), today, {}, {}, {}).some(x => x.k === 'late' && /7 of 7 nights/.test(x.head)));
+
+      // -- names and clock --
+      ok('st: a name from the phone, else a word of the package', stName('com.test.x', { 'com.test.x': { l: 'Tester' } }) === 'Tester' && stName('com.example.thing', {}) === 'Thing' && stName('com.instagram.android', {}) === 'Instagram');
+      ok('st: clock times, past midnight too', stClock(431) === '7:11 am' && stClock(1500) === '1:00 am' && stClock(720) === '12:00 pm' && stClock(null) === '–'
+        && stClockHTML(1348) === '10:28<small>pm</small>' && stClockHTML(null) === '–');
+
+      // -- backup yes, Sheet sync no --
+      ok('st: days, names and your categories are in the backup; icons are not', ['apps', 'appmeta', 'appcat', 'usageApps'].every(k => BACKUP_KEYS.includes(k))
+        && BACKUP_FLAG_KEYS.includes('usageApps') && BACKUP_EXCLUDED.includes('appicons') && !BACKUP_KEYS.includes('appicons'));
+      ok('st: none of it goes to the Google Sheet', !LIST_SYNC.some(k => /^app/.test(k)) && !CFG_SYNC.some(x => /app/.test(x[1]))
+        && !/dp\.apps|appmeta|appcat|appicons|stStore|usageApps/.test(pushState.toString()));
+
+      // -- stores --
+      localStorage.removeItem('dp.appcat');
+      ok('st: one tap sets a category and Default takes it back', stSetCat('com.whatsapp', 'prod') && stOver()['com.whatsapp'] === 'prod' && stSetCat('com.whatsapp', null) && stOver()['com.whatsapp'] === undefined && stSetCat('com.whatsapp', 'nope') && !('com.whatsapp' in stOver()));
+      const old = addDays(todayStr(), -(ST_HOURS_KEEP_DAYS + 3)), recent = addDays(todayStr(), -2);
+      stSave({ [old]: { t: 600, a: { 'com.whatsapp': [600, 3, 'a'.repeat(24)] } }, [recent]: { t: 600, a: { 'com.whatsapp': [600, 3, 'a'.repeat(24)] } } });
+      ok('st: per-app hours of old days are dropped, their minutes kept', stStore()[old].a['com.whatsapp'].length === 2 && stStore()[old].a['com.whatsapp'][0] === 600 && stStore()[recent].a['com.whatsapp'].length === 3);
+      localStorage.removeItem('dp.apps');
+      const hsx = {}; hsx[todayStr()] = { screenMin: 125 }; localStorage.setItem('dp.health', JSON.stringify(hsx));
+      ok('st: the day total falls back to the daily total of the health sync', stDayTotalMin(todayStr()) === 125 && stDayTotalMin('2001-01-01') === null);
+
+      // -- the page --
+      delete window.Capacitor;
+      localStorage.removeItem('dp.health');
+      ok('st: a browser with no screen time shows no menu row', stMode() === 'web' && stDrawerHTML('today') === '');
+      localStorage.setItem('dp.health', JSON.stringify(hsx));
+      ok('st: …but one with backed-up days does', /data-screen="screen"/.test(stDrawerHTML('today')) && /2h05m today/.test(stDrawerHTML('today')), stDrawerHTML('today'));
+      navigateTo('screen');
+      let html = document.getElementById('s-screen').innerHTML;
+      ok('st: in a browser the page says where screen time comes from, and still shows the total', /comes from the Daylog Android app/.test(html) && /2h05m/.test(html), html.slice(0, 300));
+      window.Capacitor = { Plugins: { HealthConnect: { isAvailable: () => Promise.resolve({}) } } };
+      ok('st: a Play build without screenTimeApps is an update away', stMode() === 'update' && !stPlugin());
+      renderScreen(); html = document.getElementById('s-screen').innerHTML;
+      ok('st: …and the page says so', /need the next Daylog update/.test(html) && /2h05m/.test(html));
+      let calls = 0;
+      window.Capacitor = { Plugins: { HealthConnect: { screenTimeApps: () => { calls++; return new Promise(() => {}); }, appIcons: () => Promise.resolve({ icons: {} }) } } };
+      localStorage.removeItem('dp.usageApps');
+      ok('st: with build 126 the page is native', stMode() === 'native' && !!stPlugin());
+      renderScreen(); html = document.getElementById('s-screen').innerHTML;
+      ok('st: nothing is read before the yes; the page asks for it', /See which apps you use/.test(html) && /data-st-consent/.test(html));
+      _stBusy = false; _stTodayAt = 0;
+      stRefresh({ force: true });
+      ok('st: …and does not call the phone', calls === 0);
+      // the page with a day of apps, then an app, then Back
+      localStorage.setItem('dp.usageApps', '1');
+      const s = DB.settings(); s.autoTrack = Object.assign({}, s.autoTrack || {}, { on: true, screentime: true }); DB.saveSettings(s);
+      localStorage.setItem('dp.apps', JSON.stringify({ [todayStr()]: { t: 5400, a: { 'com.instagram.android': [3600, 20, stHourEnc(hrs({ 21: 30, 22: 30 }))], 'com.Slack': [1800, 5] }, h: stHourEnc(hrs({ 10: 30, 21: 30, 22: 30 })), u: 61, us: 'k', f: 425, l: 1370 } }));
+      _stBusy = false; _stTodayAt = 0;
+      stOpen(null, { screen: 'today' });
+      ok('st: after the yes it reads today from the phone', calls === 1);
+      html = document.getElementById('s-screen').innerHTML;
+      ok('st: the day page: total, apps with category chips, unlocks, hours and trend', /1h30m/.test(html) && /data-st-app="com\.instagram\.android"/.test(html) && /class="st-chip st-c-social"/.test(html)
+        && /61/.test(html) && /st-hours/.test(html) && /data-st-view="week"/.test(html) && /Stop counting apps/.test(html), html.slice(0, 400));
+      document.querySelector('[data-st-pick="com.Slack"]').click();
+      ok('st: tapping a chip opens the category picker', !!document.querySelector('.st-pick [data-st-cat="games"][data-st-for="com.Slack"]'));
+      document.querySelector('.st-pick [data-st-cat="games"]').click();
+      ok('st: …one tap moves the app', stOver()['com.Slack'] === 'games' && /class="st-chip st-c-games"/.test(document.getElementById('s-screen').innerHTML));
+      stSetCat('com.Slack', null);
+      document.querySelector('[data-st-app="com.instagram.android"]').click();
+      ok('st: an app opens its 30 days', _stApp === 'com.instagram.android' && document.getElementById('screen-title').textContent === 'Instagram', document.getElementById('screen-title').textContent);
+      ok('st: Back closes the app first, then returns where the page was opened from', stBack() === true && _stApp === null && stBack() === true && isOn('today'));
+      _stFrom = null; show('screen');
+      ok('st: …and does nothing more when opened from the menu', stBack() === false);
+    } catch (e) { fail++; R.push('FAIL screen time tests threw: ' + (e && e.stack || e)); }
+    finally {
+      _stView = 'day'; _stAnchor = null; _stApp = null; _stPick = null; _stCat = null; _stAll = false; _stFrom = null; _stBusy = false; _stTodayAt = 0; _stErr = null; _stEmpty = {}; _stHr = null;
+      window.Capacitor = capSnap; if (window.Capacitor === undefined) delete window.Capacitor;
+      KEYS.forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); });
+      show('today');
+    }
+  })();
+
   if (snapshot != null) localStorage.setItem('dp.tasks', snapshot); else localStorage.removeItem('dp.tasks');
 
   const summary = { pass, fail, results: R };
