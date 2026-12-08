@@ -1,3 +1,16 @@
+## 2026-12-08 — Kishore's decisions: notification ask, face unlock, Focus photo, trader status
+
+- Notification permission: ask ONCE only (no weekly re-ask). Already how it works (`dp.notifAsk`, one answer
+  and the card is gone for good), so no code change.
+- Face unlock: yes. Goes into native 126 (BiometricPlugin BIOMETRIC_STRONG | BIOMETRIC_WEAK, wording
+  "fingerprint or face"), handed to the 126 screen-time agent.
+- Focus space Mountain hut photo: keep.
+- Trader status (Play, deadline 1 Feb 2027): Play Console ▸ Manage account ▸ Account details ▸ About you.
+  Daylog earns from in-app purchases, so Google's criteria point to TRADER; for a personal account that means
+  his phone number and address are shown on Play worldwide from 1 Mar 2027 (+ name as "Offered by" in EEA/UK).
+  Non-trader is only safe if Daylog is not distributed in the EEA/UK. Asked Kishore which.
+  Source: support.google.com/googleplay/android-developer/answer/17594752.
+
 ## 2026-12-08 — Play: 125 refused by the API (403 FGS); Kishore uploads it in Play Console
 
 - Kishore added Location to the FGS form and said "upload 125". `play.mjs upload ../builds/Daylog-125.aab
