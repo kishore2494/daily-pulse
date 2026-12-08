@@ -1,3 +1,15 @@
+## 2026-12-08 — v287 LIVE: Muscle map + Trips (web side)
+
+- Kishore said "deploy". Deployed v287 (tag web-v287 on both repos), all checks and 4-timezone tests passed.
+  Live smoke test at 360x800 with sample data: version v287, service worker in control, Gym ▸ Muscle map
+  draws the 3D figure, ☰ ▸ Trips opens (browser mode: records while the page is open), offline reload from
+  cache 0.9 s, no console errors.
+- The Play app (121/122) shows "needs the next update" instead of Start until native 125 is on Play. No Trips
+  What's-new line yet; add it when 125 is live: "Trips: record a walk, run or ride with your phone's GPS.
+  The route is drawn on your phone without maps, and nothing leaves it."
+- Still to do: emulator test of 125 on inbook (offline on 8 Dec), Kishore adds Location to the Play FGS form
+  (store/play-fgs-location-125.md) and OKs the upload of 125.
+
 ## 2026-12-08 — Trips (GPS walks, runs, rides) merged into main + native build 125 built (NOT deployed, NOT uploaded)
 
 - Kishore chose "record trips with phone GPS" and "route shape only". Web: app.js `TRIPS` block (drawer row,
