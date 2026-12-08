@@ -1,3 +1,20 @@
+## 2026-12-08 — Build 125 tested on an Android 14 emulator in GitHub Actions; Location demo video made
+
+- inbook offline all day, so the emulator ran in GitHub Actions instead: private repo `kishore2494/daylog-native`,
+  temporary branch `fgs-demo-ci` (workflow + `ci/demo.sh` + the 125 apk; reactivecircus/android-emulator-runner,
+  API 34 google_apis, Pixel 6, simulated GPS via `adb emu geo fix … <knots>` once a second).
+- Verified on Android: Start run → route draws live, distance/pace update; "Recording a run · 47 m" notification;
+  keeps recording with the app in the background (191 m after 59 s); Stop and save → "Morning run · 234 m" saved
+  and listed. Not verified: Stop from the notification (the script could not expand it), process-kill recovery,
+  permission denied.
+- GOTCHA: in the WebView, `uiautomator dump` sometimes misses overlays (the onboarding was on screen but not in the
+  tree), so web content is tapped by position measured in headless Chrome at 411×842 CSS px, DPR 2.625, WebView top
+  y=128 px. One run lost the app process to the overloaded emulator (system-wide bg ANRs), not a crash.
+- Video: `builds/Daylog-125-fgs-location-demo.mp4` (70 s, 1 MB, cut from the run). Uploaded to Google Drive
+  (the connector's account is Kishore's work Google account), shared "anyone with the link", checked it opens
+  signed out. Kishore pastes the link into the FGS form's Location video field, saves, then uploads 125 in the
+  Play Console website.
+
 ## 2026-12-08 — Kishore's decisions: notification ask, face unlock, Focus photo, trader status
 
 - Notification permission: ask ONCE only (no weekly re-ask). Already how it works (`dp.notifAsk`, one answer
