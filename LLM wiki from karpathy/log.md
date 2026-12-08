@@ -1,3 +1,22 @@
+## 2026-12-08 — Trips: share a trip as a picture (story / sticker), NOT deployed
+
+- Kishore: "Trips can't show maps, but the route can be made into an image people can post as a WhatsApp status /
+  Instagram story, with a Daylog watermark so others know which app it is." Built on a worktree branch, not merged
+  or deployed. Details: features.md ▸ Trips ▸ Share as a picture.
+- Trip page header: **Share** → sheet with a live preview, looks Dark / Light (1080×1920) / Sticker (see-through
+  1080×1350), **Hide start and end** (on each time; cuts the line 150–250 m from each end, per-trip amount, picture
+  only), Share (native `shareFile` → `deliverCard` ladder) and, in a browser, Save image (download).
+- Pure helpers + tests: `tripTrim`, `tripHideM`, `tripXY`, `tripFit`, `tripMix`, `tripClock`, `tripShareStats`,
+  `tripShareLayout` (unit.js), the sheet and every way out with fakes (unit-async.js). `tools/seed-store-data.js`
+  now seeds three made-up trips (synthetic shapes near a London park) for screenshots.
+- Checked in headless Chrome: PNGs of every look, hide on/off, a sticker laid over a made-up photo, the sheet at
+  360×800 in light/dark and all 7 UI styles, a fake Play shell (shareFile got image/png) and fake Web Share. Not
+  checkable here: Android's own share sheet, and how WhatsApp/Instagram crop the picture.
+- What's new: none yet (Trips waits for native 125 on Play). Proposed line for when it ships: "🗺️ **Share a trip as a
+  picture**: your route, distance and pace as a story or a see-through sticker, with your start and end hidden."
+- Open: a real "Save to gallery" in the Play app needs a native method (MediaStore image), e.g. in 126; until then
+  the Play app offers Share only.
+
 ## 2026-12-08 — Build 125 tested on an Android 14 emulator in GitHub Actions; Location demo video made
 
 - inbook offline all day, so the emulator ran in GitHub Actions instead: private repo `kishore2494/daylog-native`,

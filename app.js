@@ -17178,6 +17178,7 @@ function renderTrips() {
   const sc = document.getElementById('s-trips'); if (!sc) return;
   const t = _tripOpen ? tripById(_tripOpen) : null;
   if (_tripOpen && !t) { _tripOpen = null; _tripFromDay = null; }
+  if (_tsh && _tsh.id !== _tripOpen) tripShareClose();   // the share sheet belongs to the trip whose page is open
   document.getElementById('screen-title').textContent = t ? tripTitle(t) : 'Trips';
   document.getElementById('screen-sub').textContent = t ? prettyDate(t.day) : _trip ? 'Recording now' : 'Walks, runs and rides';
   sc.innerHTML = t ? tripDetailHTML(t) : tripTopHTML() + tripListHTML();
@@ -17260,7 +17261,7 @@ function tripDetailHTML(t) {
   if (t.alt) tiles.push(tile('+' + (t.gain || 0) + ' m', 'climb'), tile('−' + (t.loss || 0) + ' m', 'descent'));
   return `<div class="trip-nav"><button class="back-btn" data-trip-back>← ${_tripFromDay ? 'The day' : 'All trips'}</button></div>
     <div class="card trip-det">
-      <div class="trip-det-h"><span class="trip-det-e" aria-hidden="true">${k.e}</span><span><b>${escapeHtml(k.l)}</b><span>${escapeHtml(recClock(t.start))}–${escapeHtml(recClock(t.end))}</span></span></div>
+      <div class="trip-det-h"><span class="trip-det-e" aria-hidden="true">${k.e}</span><span><b>${escapeHtml(k.l)}</b><span>${escapeHtml(recClock(t.start))}–${escapeHtml(recClock(t.end))}</span></span><button type="button" class="trip-share" data-trip-share="${escapeHtml(t.id)}" aria-label="Share this trip as a picture">${icon('share', 17)}<span>Share</span></button></div>
       <canvas class="trip-cv" data-trip-cv="${escapeHtml(t.id)}" role="img" aria-label="Route of this trip, north up"></canvas>
       <div class="trip-legend"><span><i class="trip-ld s"></i>start</span><span><i class="trip-ld e"></i>end</span><span>north is up</span></div>
       <div class="stat-grid trip-grid">${tiles.join('')}</div>
@@ -17308,6 +17309,7 @@ async function tripWipe() {
 }
 /* Back from a trip's page: to the day it was opened from, else the list. True when it handled it. */
 function tripBack() {
+  if (tripShareIsOpen()) { tripShareClose(); return true; }   // the share sheet sits over the trip's page: it closes first
   if (!_tripOpen) return false;
   const d = _tripFromDay; _tripOpen = null; _tripFromDay = null;
   if (d) { histDay = d; histTab = 'days'; show('history'); return true; }
@@ -17338,6 +17340,399 @@ document.addEventListener('click', (ev) => {
   if ('tripSettings' in ds) { if (P && P.openSettings) P.openSettings().catch(() => {}); return; }
   if ('tripLocset' in ds) { if (P && P.openLocationSettings) P.openLocationSettings().catch(() => {}); return; }
   if ('tripGo' in ds) { _tripOpen = null; navigateTo('trips'); }
+});
+
+/* ---------- share a trip as a picture (2026-12-08) ----------
+   Kishore: "Trips can't show maps, but the route can be made into an image people can post as
+   a WhatsApp status / Instagram story, with a Daylog watermark so others know which app it is."
+   Drawn on the phone, like the share cards: the route (north up, shape kept, no map tiles), the
+   trip's name and date, three or four big numbers and the Daylog mark. Three looks: Dark and
+   Light are 1080×1920 stories; Sticker is a see-through 1080×1350 PNG of the route and numbers,
+   to lay over a photo in a story app (a tight sticker, so it is not a huge empty box to drag).
+   "Hide start and end" (on each time the sheet opens) cuts the line in the PICTURE only, so a
+   home is not marked on it; the saved trip is never touched, and the numbers are the whole
+   trip's. Nothing new is stored: the look picked is remembered until the app closes.
+   Out: native DaylogShare.shareFile (builds after 123), else deliverCard's ladder (shareImage,
+   Web Share with files, a download, the screenshot hint); Save image = a download, offered only
+   in a browser (Android's WebView has no download). */
+var TRIP_HIDE_M = 150;           // m: at least this much is cut from each end of the line when "Hide start and end" is on
+var TRIP_LOOKS = {
+  dark: { l: 'Dark', bg: ['#0f1433', '#1d1142'], halo: 'rgba(255,128,84,.16)', ink: '#ffffff', dim: 'rgba(255,255,255,.62)',
+    line: [[255, 214, 102], [255, 140, 74], [255, 77, 125], [176, 108, 255]], ring: '#14183a', glow: 'rgba(255,96,110,.75)' },
+  light: { l: 'Light', bg: ['#fff7ec', '#efeafb'], halo: 'rgba(255,170,90,.20)', ink: '#18142e', dim: 'rgba(24,20,46,.58)',
+    line: [[245, 158, 11], [240, 94, 58], [222, 46, 110], [118, 60, 230]], ring: '#ffffff', glow: 'rgba(222,46,110,.35)' },
+  sticker: { l: 'Sticker', bg: null, ink: '#ffffff', dim: 'rgba(255,255,255,.94)',
+    line: [[255, 214, 102], [255, 140, 74], [255, 77, 125], [176, 108, 255]], ring: '#ffffff', shadow: 'rgba(0,0,0,.55)' },
+};
+var _tsh = null;                 // the open sheet: { id, look, hide, blob, url, busy, sending, hint, err }
+var _tshSeq = 0;                 // newest render wins; a closed sheet drops what is still drawing
+var _tshLook = 'dark';           // the look picked last, until the app closes
+var _tshIcon = null;             // the app icon, decoded once
+
+/* pure parts (tests/unit.js) */
+/* Local flat metres around the middle of the route, x east and y north: within a fraction of a
+   percent over a city, which is all a picture needs. */
+function tripXY(pts) {
+  pts = pts || []; if (!pts.length) return [];
+  let a0 = Infinity, a1 = -Infinity, o0 = Infinity, o1 = -Infinity;
+  pts.forEach(p => { if (p.lat < a0) a0 = p.lat; if (p.lat > a1) a1 = p.lat; if (p.lon < o0) o0 = p.lon; if (p.lon > o1) o1 = p.lon; });
+  const la = (a0 + a1) / 2, lo = (o0 + o1) / 2, k = 6371008.8 * Math.PI / 180, kx = k * Math.cos(la * Math.PI / 180);
+  return pts.map(p => [(p.lon - lo) * kx, (p.lat - la) * k]);
+}
+/* Fit metres into a box: one scale for both axes (the shape is kept), centred, north up.
+   `minSpan` m: a short walk is not blown up to fill the picture. */
+function tripFit(xy, box, minSpan) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  (xy || []).forEach(([x, y]) => { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; });
+  if (!(x1 >= x0)) { x0 = x1 = y0 = y1 = 0; }
+  const m = Math.max(1e-6, +minSpan || 0), s = Math.min(box.w / Math.max(m, x1 - x0), box.h / Math.max(m, y1 - y0));
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, mx = box.x + box.w / 2, my = box.y + box.h / 2;
+  return { s, X: x => mx + (x - cx) * s, Y: y => my - (y - cy) * s };
+}
+function tripLerp(p, q, f) {
+  const n = (a, b) => (a == null || b == null || !isFinite(a) || !isFinite(b)) ? (a != null ? a : b) : a + (b - a) * f;
+  return { lat: p.lat + (q.lat - p.lat) * f, lon: p.lon + (q.lon - p.lon) * f, t: n(p.t, q.t), alt: n(p.alt, q.alt) };
+}
+/* Where on p→q the distance from c crosses m (p and q on either side of it): halving, 30 steps. */
+function tripCross(c, p, q, m) {
+  const d = f => tripHav(c.lat, c.lon, p.lat + (q.lat - p.lat) * f, p.lon + (q.lon - p.lon) * f) - m;
+  const up = d(0) < 0;
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 30; i++) { const f = (lo + hi) / 2; if ((d(f) < 0) === up) lo = f; else hi = f; }
+  return (lo + hi) / 2;
+}
+/* The part of the route between d0 and d1 metres along it, cut exactly there. */
+function tripSlice(pts, cum, d0, d1) {
+  const at = d => { let i = 1; while (i < cum.length - 1 && cum[i] < d) i++; const L = cum[i] - cum[i - 1]; return tripLerp(pts[i - 1], pts[i], L > 0 ? Math.max(0, Math.min(1, (d - cum[i - 1]) / L)) : 0); };
+  const out = [at(d0)];
+  for (let i = 0; i < pts.length; i++) if (cum[i] > d0 && cum[i] < d1) out.push(pts[i]);
+  out.push(at(d1));
+  return out;
+}
+/* The route for the picture with its ends hidden: it starts where the route first got `m`
+   metres (as the crow flies) from where it began and ends where it was last `m2` (default `m`)
+   metres from where it ended, so neither end can be walked back to a door. A route that stays close to its
+   start (laps of a park, a short out-and-back) would lose most of itself that way; then it is
+   cut by distance along the way instead, `m` or at most 30% at each end. A new array; the
+   points given are not changed. */
+function tripTrim(pts, m, m2) {
+  pts = pts || [];
+  if (m2 == null) m2 = m;
+  if (pts.length < 2 || !(m > 0) || !(m2 > 0)) return pts.slice();
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + tripHav(pts[i - 1].lat, pts[i - 1].lon, pts[i].lat, pts[i].lon));
+  const tot = cum[cum.length - 1];
+  if (!(tot > 0)) return pts.slice();
+  const a = pts[0], z = pts[pts.length - 1], far = (c, p, r) => tripHav(c.lat, c.lon, p.lat, p.lon) >= r;
+  let i0 = -1, i1 = -1;
+  for (let i = 1; i < pts.length; i++) if (far(a, pts[i], m)) { i0 = i; break; }
+  for (let i = pts.length - 2; i >= 0; i--) if (far(z, pts[i], m2)) { i1 = i; break; }
+  if (i0 > 0 && i1 >= 0) {
+    const f0 = tripCross(a, pts[i0 - 1], pts[i0], m), f1 = tripCross(z, pts[i1], pts[i1 + 1], m2);
+    const d0 = cum[i0 - 1] + f0 * (cum[i0] - cum[i0 - 1]), d1 = cum[i1] + f1 * (cum[i1 + 1] - cum[i1]);
+    if (d1 - d0 >= 0.4 * tot) return tripSlice(pts, cum, d0, d1);
+  }
+  return tripSlice(pts, cum, Math.min(m, 0.3 * tot), tot - Math.min(m2, 0.3 * tot));
+}
+/* How far each end is cut: 150 m plus up to 100 m more, fixed per trip (the picture comes out
+   the same every time) but not a known number, so nobody can count 150 m on from where the
+   line stops and find the door. */
+function tripHideM(id) {
+  let h = 2166136261;
+  for (const ch of String(id)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+  h >>>= 0;
+  return [TRIP_HIDE_M + h % 101, TRIP_HIDE_M + (h >>> 8) % 101];
+}
+/* A colour `f` (0…1) of the way along a list of [r, g, b] stops. */
+function tripMix(stops, f) {
+  f = Math.max(0, Math.min(1, +f || 0));
+  const n = stops.length - 1; if (n < 1) return `rgb(${stops[0].join(',')})`;
+  const i = Math.min(n - 1, Math.floor(f * n)), u = f * n - i, a = stops[i], b = stops[i + 1];
+  return `rgb(${Math.round(a[0] + (b[0] - a[0]) * u)},${Math.round(a[1] + (b[1] - a[1]) * u)},${Math.round(a[2] + (b[2] - a[2]) * u)})`;
+}
+/* 28:14, or 1:02:33 */
+function tripClock(ms) {
+  const s = Math.max(0, Math.round((+ms || 0) / 1000)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = String(s % 60).padStart(2, '0');
+  return h ? h + ':' + String(m).padStart(2, '0') + ':' + x : m + ':' + x;
+}
+/* The numbers on the picture, the whole trip's, in km (the app has no miles setting): distance
+   first and big, then moving time, pace (walk, run) or average speed, and the climb if any. */
+function tripShareStats(t) {
+  const k = tripKind(t.kind), d = Math.max(0, +t.dist || 0), dur = Math.max(0, (+t.end || 0) - (+t.start || 0));
+  const mv = Math.max(0, +t.moving || 0) || dur;
+  const out = [d >= 1000 ? { v: (d / 1000).toFixed(d < 100000 ? 2 : 1), u: 'km', l: 'Distance' } : { v: String(Math.round(d)), u: 'm', l: 'Distance' },
+    { v: tripClock(mv), u: '', l: 'Time' }];
+  if (k.pace) { const p = tripPace(mv, d); out.push(p === '–' ? { v: '–', u: '', l: 'Pace' } : { v: p.replace(' /km', ''), u: '/km', l: 'Pace' }); }
+  else out.push({ v: (mv > 0 ? d / (mv / 1000) * 3.6 : 0).toFixed(1), u: 'km/h', l: 'Avg speed' });
+  if (t.alt && Math.round(+t.gain || 0) > 0) out.push({ v: '+' + Math.round(t.gain), u: 'm', l: 'Climb' });
+  return out;
+}
+/* Where everything goes. Stories: 1080×1920, and nothing that matters in the top 200 px or the
+   bottom 160 px (a story's name bar and its reply field sit there). Sticker: 1080×1350, no
+   background and no title. `n` = how many numbers. */
+function tripShareLayout(look, n) {
+  const st = look === 'sticker', W = 1080, H = st ? 1350 : 1920, x = st ? 60 : 96, w = W - 2 * x;
+  const L = { W, H, x, w, align: st ? 'center' : 'left', safe: st ? [0, H] : [200, H - 160] };
+  L.title = st ? null : { x, y: 210, w, h: 180 };
+  L.route = st ? { x, y: 24, w, h: 840 } : { x, y: 430, w, h: 770 };
+  L.hero = { x, y: L.route.y + L.route.h + (st ? 20 : 40), w, h: 160 };
+  L.row = { x, y: L.hero.y + L.hero.h + 20, w, h: 130, cols: Math.max(1, (n || 3) - 1) };
+  L.mark = { x, y: L.row.y + L.row.h + (st ? 26 : 50), w, h: st ? 64 : 96 };
+  return L;
+}
+function tripShareName(t, look) { return 'daylog-trip-' + t.day + (look === 'sticker' ? '-sticker' : '') + '.png'; }
+
+/* drawing */
+function tripShareFont(w, px, display) { return `${w} ${Math.round(px)}px ${display ? 'Sora, ' : ''}"DM Sans", "Twemoji Mozilla", system-ui, sans-serif`; }
+/* The biggest size from `max` down to `min` at which `text` fits `maxW`. */
+function tripShareFitPx(g, text, w, max, min, maxW, display) {
+  let px = max;
+  while (px > min) { g.font = tripShareFont(w, px, display); if (g.measureText(text).width <= maxW) break; px -= 2; }
+  g.font = tripShareFont(w, px, display);
+  return px;
+}
+async function tripShareReady() {
+  try {
+    if (document.fonts && document.fonts.load) {
+      await Promise.all([tripShareFont(800, 90, true), tripShareFont(700, 40), tripShareFont(600, 30), tripShareFont(500, 38)]
+        .map(f => document.fonts.load(f, 'Daylog 0123456789 🚶🏃🚴🛵🚗').catch(() => {})));
+      await document.fonts.ready;
+    }
+  } catch (e) {}
+  if (!_tshIcon) _tshIcon = new Promise(res => {
+    const im = new Image(), done = v => { clearTimeout(tm); res(v); };
+    const tm = setTimeout(() => done(null), 4000);
+    im.onload = () => done(im); im.onerror = () => { _tshIcon = null; done(null); };
+    im.src = 'icons/icon-192.png';
+  });
+  return await _tshIcon;
+}
+/* The route: a soft glow (or, on a sticker, a dark edge that reads over any photo), then the
+   line itself, smoothed through the midpoints and coloured along its length; the start and
+   end dots only when the ends are shown. */
+function tripShareRoute(g, pts, box, C, ends) {
+  if (!pts || pts.length < 2) return;
+  const xy = tripXY(pts), pad = 40, F = tripFit(xy, { x: box.x + pad, y: box.y + pad, w: box.w - 2 * pad, h: box.h - 2 * pad }, 250);
+  const Q = [];
+  xy.forEach(([x, y], i) => { const q = [F.X(x), F.Y(y)], l = Q[Q.length - 1]; if (!l || i === xy.length - 1 || Math.hypot(q[0] - l[0], q[1] - l[1]) >= 1.5) Q.push(q); });
+  if (Q.length < 2) return;
+  // A simplified route keeps few points on a straight street: cut long steps into short ones,
+  // or the colour would change in visible bands, one per step.
+  let len = 0; for (let i = 1; i < Q.length; i++) len += Math.hypot(Q[i][0] - Q[i - 1][0], Q[i][1] - Q[i - 1][1]);
+  const step = Math.max(6, len / 4000), P = [Q[0]];
+  for (let i = 1; i < Q.length; i++) {
+    const a = Q[i - 1], b = Q[i], m = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+    for (let j = 1; j <= m; j++) P.push([a[0] + (b[0] - a[0]) * j / m, a[1] + (b[1] - a[1]) * j / m]);
+  }
+  const n = P.length, cum = [0];
+  for (let i = 1; i < n; i++) cum.push(cum[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+  const tot = cum[n - 1] || 1, mid = i => [(P[i][0] + P[i + 1][0]) / 2, (P[i][1] + P[i + 1][1]) / 2];
+  const path = () => { g.beginPath(); g.moveTo(P[0][0], P[0][1]); for (let i = 1; i < n - 1; i++) { const b = mid(i); g.quadraticCurveTo(P[i][0], P[i][1], b[0], b[1]); } g.lineTo(P[n - 1][0], P[n - 1][1]); };
+  g.lineJoin = 'round'; g.lineCap = 'round';
+  g.save();
+  // the glow's own stroke is as wide as the line and hidden under it: only its soft blur shows
+  if (C.glow) { path(); g.shadowColor = C.glow; g.shadowBlur = 44; g.strokeStyle = tripMix(C.line, 0.5); g.lineWidth = 16; g.stroke(); }
+  if (C.shadow) { path(); g.shadowColor = C.shadow; g.shadowBlur = 16; g.strokeStyle = 'rgba(0,0,0,.3)'; g.lineWidth = 26; g.stroke(); }
+  g.restore();
+  g.lineWidth = 16;
+  if (n === 2) { g.beginPath(); g.moveTo(P[0][0], P[0][1]); g.lineTo(P[1][0], P[1][1]); g.strokeStyle = tripMix(C.line, 0.5); g.stroke(); }
+  for (let i = 1; i < n - 1; i++) {
+    const a = i === 1 ? P[0] : mid(i - 1), b = i === n - 2 ? P[n - 1] : mid(i);
+    g.beginPath(); g.moveTo(a[0], a[1]); g.quadraticCurveTo(P[i][0], P[i][1], b[0], b[1]);
+    g.strokeStyle = tripMix(C.line, cum[i] / tot); g.stroke();
+  }
+  if (!ends) return;
+  const s = P[0], e = P[n - 1], c0 = tripMix(C.line, 0), c1 = tripMix(C.line, 1);
+  const disc = (p, r, fill) => { g.beginPath(); g.arc(p[0], p[1], r, 0, 2 * Math.PI); g.fillStyle = fill; g.fill(); };
+  if (Math.hypot(s[0] - e[0], s[1] - e[1]) < 44) {
+    // a loop: the start is a ring around the end, so both stay visible
+    g.beginPath(); g.arc(s[0], s[1], 36, 0, 2 * Math.PI); g.lineWidth = 16; g.strokeStyle = C.ring; g.stroke();
+    g.lineWidth = 8; g.strokeStyle = c0; g.stroke();
+  } else { disc(s, 22, C.ring); disc(s, 14, c0); }
+  disc(e, 22, C.ring); disc(e, 15, c1); disc(e, 6, C.ring);
+}
+function tripSharePaint(g, t, look, hide, L, icon) {
+  const C = TRIP_LOOKS[look] || TRIP_LOOKS.dark, k = tripKind(t.kind), stats = tripShareStats(t), st = !C.bg;
+  g.clearRect(0, 0, L.W, L.H);
+  g.textBaseline = 'alphabetic';
+  if (C.bg) {
+    const gr = g.createLinearGradient(0, 0, L.W * 0.35, L.H);
+    gr.addColorStop(0, C.bg[0]); gr.addColorStop(1, C.bg[1]);
+    g.fillStyle = gr; g.fillRect(0, 0, L.W, L.H);
+    const r = L.route, cx = r.x + r.w / 2, cy = r.y + r.h / 2, hl = g.createRadialGradient(cx, cy, 0, cx, cy, r.w * 0.78);
+    hl.addColorStop(0, C.halo); hl.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = hl; g.fillRect(0, 0, L.W, L.H);
+  }
+  // on a sticker every word gets a soft shadow, or white text vanishes on a bright photo
+  const shade = on => { g.shadowColor = on && C.shadow ? C.shadow : 'rgba(0,0,0,0)'; g.shadowBlur = on && C.shadow ? 16 : 0; g.shadowOffsetY = on && C.shadow ? 2 : 0; };
+  const spaced = v => { try { g.letterSpacing = v; } catch (e) {} };
+  const ax = L.align === 'center' ? L.W / 2 : L.x;
+  g.textAlign = L.align;
+  if (L.title) {
+    const T = L.title;
+    g.fillStyle = C.ink; tripShareFitPx(g, k.e + ' ' + tripTitle(t), 800, 88, 54, T.w, true);
+    g.fillText(k.e + ' ' + tripTitle(t), ax, T.y + 92);
+    g.fillStyle = C.dim; g.font = tripShareFont(500, 38);
+    const when = fmtDate(new Date(+t.start), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) + ' · ' + recClock(t.start);
+    g.fillText(cardClip(g, when, T.w), ax, T.y + 156);
+  }
+  const pts = tripDecode(t.pts, t.start), hm = tripHideM(t.id);
+  tripShareRoute(g, hide ? tripTrim(pts, hm[0], hm[1]) : pts, L.route, C, !hide);
+  shade(true);
+  // the distance, big
+  const h0 = stats[0], H = L.hero, base = H.y + H.h - 26;
+  const vpx = tripShareFitPx(g, h0.v + ' ' + h0.u, 800, 170, 90, H.w, true);
+  const vw = g.measureText(h0.v).width;
+  g.font = tripShareFont(700, vpx * 0.38); const uw = g.measureText(' ' + h0.u).width;
+  const left = L.align === 'center' ? L.W / 2 - (vw + uw) / 2 : L.x;
+  g.textAlign = 'left';
+  g.fillStyle = C.ink; g.font = tripShareFont(800, vpx, true); g.fillText(h0.v, left, base);
+  g.fillStyle = C.dim; g.font = tripShareFont(700, vpx * 0.38); g.fillText(' ' + h0.u, left + vw, base);
+  // the rest, side by side: one size for all of them, the largest that fits every column
+  const R = L.row, rest = stats.slice(1), cw = R.w / Math.max(1, rest.length);
+  let px = 78;
+  rest.forEach(s => { g.font = tripShareFont(800, px, true); let w = g.measureText(s.v).width; g.font = tripShareFont(700, px * 0.42); w += s.u ? g.measureText(' ' + s.u).width : 0;
+    while (w > cw - 28 && px > 40) { px -= 2; g.font = tripShareFont(800, px, true); w = g.measureText(s.v).width; g.font = tripShareFont(700, px * 0.42); w += s.u ? g.measureText(' ' + s.u).width : 0; } });
+  rest.forEach((s, i) => {
+    g.font = tripShareFont(800, px, true); const w1 = g.measureText(s.v).width;
+    g.font = tripShareFont(700, px * 0.42); const w2 = s.u ? g.measureText(' ' + s.u).width : 0;
+    const x0 = L.align === 'center' ? R.x + cw * i + cw / 2 - (w1 + w2) / 2 : R.x + cw * i, y0 = R.y + 78;
+    g.textAlign = 'left';
+    g.fillStyle = C.ink; g.font = tripShareFont(800, px, true); g.fillText(s.v, x0, y0);
+    if (s.u) { g.fillStyle = C.dim; g.font = tripShareFont(700, px * 0.42); g.fillText(' ' + s.u, x0 + w1, y0); }
+    g.fillStyle = C.dim; g.font = tripShareFont(700, 28); spaced('3px');
+    g.textAlign = L.align === 'center' ? 'center' : 'left';
+    g.fillText(s.l.toUpperCase(), L.align === 'center' ? R.x + cw * i + cw / 2 : x0, y0 + 50);
+    spaced('0px');
+  });
+  // the mark: the app icon, "Daylog", and (on a story) a line saying what it is
+  const M = L.mark, is = M.h, word = 'Daylog';
+  g.font = tripShareFont(800, st ? 42 : 50, true); const ww = g.measureText(word).width;
+  const mx = L.align === 'center' ? L.W / 2 - (is + 20 + ww) / 2 : L.x;
+  if (icon) {
+    shade(false);
+    g.save(); roundRect(g, mx, M.y, is, is, is * 0.24); g.clip(); g.drawImage(icon, mx, M.y, is, is); g.restore();
+    shade(true);
+  }
+  const tx = icon ? mx + is + 20 : mx;
+  g.textAlign = 'left'; g.fillStyle = C.ink;
+  if (st) { g.fillText(word, tx, M.y + is / 2 + 15); }
+  else {
+    g.fillText(word, tx, M.y + 46);
+    g.fillStyle = C.dim; g.font = tripShareFont(500, 30);
+    g.fillText(cardClip(g, 'Tracked with Daylog · private life log', L.x + L.w - tx), tx, M.y + 86);
+  }
+  shade(false);
+}
+/* The picture as a PNG blob, or null when this browser cannot draw one. */
+async function tripShareBlob(t, look, hide) {
+  const L = tripShareLayout(look, tripShareStats(t).length);
+  const cv = document.createElement('canvas'); cv.width = L.W; cv.height = L.H;
+  const g = cv.getContext && cv.getContext('2d'); if (!g) return null;
+  const icon = await tripShareReady();
+  tripSharePaint(g, t, look, hide, L, icon);
+  return await new Promise(res => { try { if (cv.toBlob) cv.toBlob(b => res(b || null), 'image/png'); else res(null); } catch (e) { res(null); } });
+}
+
+/* the sheet */
+function tripShareIsOpen() { const el = document.getElementById('tripshare'); return !!(el && el.classList.contains('on')); }
+function tripShareOpen(id) {
+  if (!tripById(id)) return;
+  let el = document.getElementById('tripshare');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'tripshare'; el.className = 'sharesheet';
+    el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Share this trip');
+    document.body.appendChild(el);
+  }
+  if (_tsh && _tsh.url) { try { URL.revokeObjectURL(_tsh.url); } catch (e) {} }
+  _tsh = { id, look: TRIP_LOOKS[_tshLook] ? _tshLook : 'dark', hide: true, blob: null, url: null, busy: false, sending: false, hint: '', err: false };
+  el.classList.add('on');
+  tripSharePreview();
+}
+function tripShareClose() {
+  const el = document.getElementById('tripshare'); if (el) { el.classList.remove('on'); el.innerHTML = ''; }
+  _tshSeq++;
+  if (_tsh && _tsh.url) { try { URL.revokeObjectURL(_tsh.url); } catch (e) {} }
+  _tsh = null;
+}
+/* Can this browser hand a PNG to other apps (Web Share with files)? */
+function tripShareCanFiles() {
+  try { return !!(navigator.canShare && navigator.canShare({ files: [new File([new Uint8Array(1)], 'daylog.png', { type: 'image/png' })] })); } catch (e) { return false; }
+}
+function tripShareRender() {
+  const el = document.getElementById('tripshare'), S = _tsh; if (!el || !S) return;
+  const st = S.look === 'sticker', shell = nativeShell(), canSend = shell || tripShareCanFiles();
+  const stage = S.url ? `<img src="${S.url}" alt="${st ? 'The sticker: your route and numbers' : 'The picture of this trip'}">${S.busy ? '<div class="ss-veil"><span class="ss-spin"></span></div>' : ''}`
+    : `<div class="tsh-load">${S.err ? 'This browser cannot draw the picture.' : '<span class="ss-spin"></span><span>Drawing your picture…</span>'}</div>`;
+  const wait = S.busy || !S.blob;
+  el.innerHTML = `<div class="ss-inner tsh-inner">
+    <div class="ss-head"><span>Share this trip</span><button type="button" class="ss-x" data-tsh-close aria-label="Close">✕</button></div>
+    <div class="tsh-stage"><div class="tsh-frame${st ? ' st' : ''}${S.busy ? ' busy' : ''}">${stage}</div></div>
+    <div class="ss-pick tsh-looks" role="group" aria-label="Look">${Object.keys(TRIP_LOOKS).map(k => `<button type="button" class="ss-chip${S.look === k ? ' on' : ''}" data-tsh-look="${k}" aria-pressed="${S.look === k}">${TRIP_LOOKS[k].l}</button>`).join('')}</div>
+    <div class="tsh-hide"><div class="at-txt"><div class="at-lbl">Hide start and end</div><div class="at-sub">The line starts and ends ${TRIP_HIDE_M} m or more from where you did, so your home is not on the picture.</div></div>
+      <button type="button" class="at-tog${S.hide ? ' on' : ''}" ${togAria(S.hide, 'Hide start and end')} data-tsh-hide><span class="at-knob"></span></button></div>
+    <div class="tsh-acts">${canSend ? `<button type="button" class="btn btn-primary" data-tsh-send ${wait ? 'disabled' : ''}>${icon('share', 18)} Share</button>` : ''}${shell ? '' : `<button type="button" class="btn tsh-save" data-tsh-save ${wait ? 'disabled' : ''}>Save image</button>`}</div>
+    ${S.hint ? `<div class="ss-hint">${escapeHtml(S.hint)}</div>` : ''}
+    <div class="hint ss-note">${st ? 'See-through, to lay over a photo in your story. ' : ''}Only the picture leaves your phone: no map, no place names, no coordinates.</div>
+  </div>`;
+}
+/* Draw the picture for the sheet's look and switch. The old picture stays, dimmed, until the
+   new one is ready; Share is off meanwhile, so it can never send a picture you did not pick. */
+async function tripSharePreview() {
+  const S = _tsh; if (!S) return;
+  const my = ++_tshSeq;
+  S.busy = true; S.blob = null; S.err = false;
+  tripShareRender();
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  if (my !== _tshSeq || _tsh !== S) return;
+  const t = tripById(S.id);
+  let blob = null;
+  try { blob = t ? await tripShareBlob(t, S.look, S.hide) : null; } catch (e) { blob = null; }
+  if (my !== _tshSeq || _tsh !== S) return;          // a newer pick, or the sheet closed: drop this one
+  if (S.url) { try { URL.revokeObjectURL(S.url); } catch (e) {} }
+  S.blob = blob; S.url = blob ? URL.createObjectURL(blob) : null; S.busy = false; S.err = !blob;
+  tripShareRender();
+}
+/* Out, best first: the native share sheet (shareFile, builds after 123), then deliverCard's
+   ladder: shareImage (older builds), Web Share with files, a download, the screenshot hint. */
+async function tripShareDeliver(blob, name) {
+  const sp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.DaylogShare;
+  if (sp && typeof sp.shareFile === 'function') {
+    try { const r = await sp.shareFile({ base64: await blobToB64(blob), filename: name, mime: 'image/png' }); if (r && r.ok !== false) return 'native'; } catch (e) {}
+  }
+  return await deliverCard(blob, name);
+}
+function tripShareDownload(blob, name) {
+  const u = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 20000);
+}
+async function tripShareSend(save) {
+  const S = _tsh; if (!S || S.sending) return;
+  if (S.busy || !S.blob) { toast('Still drawing — one second', true); return; }
+  const t = tripById(S.id); if (!t) { tripShareClose(); return; }
+  S.sending = true;
+  const blob = S.blob, name = tripShareName(t, S.look);
+  try {
+    if (save && !nativeShell()) { tripShareDownload(blob, name); toast('Saved to your downloads'); tripShareClose(); return; }
+    const how = await tripShareDeliver(blob, name);
+    if (_tsh !== S) return;
+    if (how === 'viewer') { S.hint = 'Sharing needs the next Daylog update. For now, take a screenshot of this picture.'; tripShareRender(); }
+    else if (how !== 'cancel' && how !== 'fail') { buzz(14); tripShareClose(); }
+  } finally { S.sending = false; }
+}
+document.addEventListener('click', (ev) => {
+  if (!ev.target.closest) return;
+  const op = ev.target.closest('[data-trip-share]');
+  if (op) { tripShareOpen(op.dataset.tripShare); buzz(10); return; }
+  const el = document.getElementById('tripshare');
+  if (!el || !_tsh || !el.classList.contains('on') || !el.contains(ev.target)) return;
+  if (ev.target === el || ev.target.closest('[data-tsh-close]')) { tripShareClose(); return; }
+  const lk = ev.target.closest('[data-tsh-look]');
+  if (lk) { const k = lk.dataset.tshLook; if (TRIP_LOOKS[k] && k !== _tsh.look) { _tsh.look = _tshLook = k; _tsh.hint = ''; tripSharePreview(); } return; }
+  if (ev.target.closest('[data-tsh-hide]')) { _tsh.hide = !_tsh.hide; _tsh.hint = ''; tripSharePreview(); return; }
+  if (ev.target.closest('[data-tsh-send]')) { tripShareSend(false); return; }
+  if (ev.target.closest('[data-tsh-save]')) tripShareSend(true);
 });
 /* ===================== end TRIPS ===================== */
 

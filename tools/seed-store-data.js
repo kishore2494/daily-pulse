@@ -82,6 +82,45 @@
   for (let i = 30; i >= 0; i--) ph[addDays(t, -i)] = 2 + (i % 5);
   localStorage.setItem('dp.pomohist', JSON.stringify(ph));
 
+  // ---- trips: three MADE-UP routes (synthetic shapes near a London park, nobody's real track),
+  // so the Trips list, a trip's page and the share picture have something to draw ----
+  let trips = 0;
+  if (typeof tripMake === 'function') {
+    const R = 6371008.8, rad = Math.PI / 180, lat0 = 51.5076, lon0 = -0.1717;
+    let sd = 11; const rnd = () => ((sd = (sd * 16807) % 2147483647) / 2147483647) - 0.5;
+    const ll = (x, y) => [lat0 + y / R / rad, lon0 + x / (R * Math.cos(lat0 * rad)) / rad];
+    // one fix a second along waypoints (metres east, north) at about `v` m/s, with GPS wander
+    // that drifts slowly (a phone's fixes are filtered: they wander, they do not jitter)
+    const fixes = (wps, v, t0, alt) => {
+      const seg = []; for (let i = 1; i < wps.length; i++) seg.push(Math.hypot(wps[i][0] - wps[i - 1][0], wps[i][1] - wps[i - 1][1]));
+      const tot = seg.reduce((a, b) => a + b, 0), out = [];
+      let k = 0, along = 0, t = t0, ex = 0, ey = 0;
+      for (let d = 0; d <= tot; d += v * (0.9 + 0.2 * (rnd() + 0.5))) {
+        while (k < seg.length - 1 && along + seg[k] < d) { along += seg[k]; k++; }
+        const f = seg[k] ? (d - along) / seg[k] : 0, a = wps[k], b = wps[k + 1];
+        ex = ex * 0.95 + rnd() * 0.5; ey = ey * 0.95 + rnd() * 0.5;
+        const p = ll(a[0] + (b[0] - a[0]) * f + ex, a[1] + (b[1] - a[1]) * f + ey);
+        out.push({ t, lat: p[0], lon: p[1], acc: 4 + Math.abs(rnd()) * 6, alt: alt ? alt(d / tot) + rnd() * 1.2 : null, spd: v });
+        t += 1000;
+      }
+      return out;
+    };
+    const at = (n, h, m) => { const d = new Date(addDays(t, -n) + 'T00:00:00'); d.setHours(h, m, 0, 0); return d.getTime(); };
+    const mk = (id, kind, wps, v, start, alt) => { const f = fixes(wps, v, start, alt); return tripMake({ id, kind, start, end: f[f.length - 1].t + 4000, fixes: f, src: 'native' }); };
+    // a run: down the street to the park, once round it, and back (a "lollipop")
+    const stem = [[0, 0], [0, 170], [230, 170], [230, 400], [360, 520]];
+    const loop = []; for (let i = 0; i <= 120; i++) { const th = -Math.PI / 2 + i / 120 * 2 * Math.PI, u = th + Math.PI / 2, r = 400 * (1 + 0.15 * Math.sin(3 * u) + 0.07 * Math.sin(5 * u)); loop.push([360 + 1.3 * r * Math.cos(th), 920 + r * Math.sin(th)]); }
+    const run = stem.concat(loop.slice(1), stem.slice(0, -1).reverse());
+    // a ride along a winding river path, one way
+    const ride = []; for (let i = 0; i <= 90; i++) { const x = i * 100; ride.push([x - 3600, -1400 + 700 * Math.sin(x / 1400) + 220 * Math.sin(x / 470)]); }
+    // an evening walk round a few blocks
+    const walk = [[0, 0], [0, -250], [-320, -250], [-320, -520], [80, -520], [80, -250], [0, -250], [0, 0]];
+    const L = [mk('seedrun', 'run', run, 2.9, at(1, 6, 40), f => 24 + 16 * Math.sin(Math.PI * Math.min(1, Math.max(0, (f - 0.25) / 0.5)))),
+      mk('seedride', 'cycle', ride, 5.8, at(3, 17, 55), f => 18 + 9 * Math.sin(f * 7)),
+      mk('seedwalk', 'walk', walk, 1.35, at(2, 19, 10))].filter(Boolean);
+    tripsSave(L); trips = L.length;
+  }
+
   // quiet everything that would cover a screenshot
   localStorage.setItem('dp.onboarded', '1');
   localStorage.setItem('dp.tourDone', '1');
@@ -90,5 +129,5 @@
   localStorage.setItem('dp.backupNudge', String(Date.now()));
   localStorage.removeItem('dp.throwbackOff');
   localStorage.removeItem('dp.moodMeterOff');
-  return 'seeded ' + Object.keys(e).length + ' days · health ' + Object.keys(hs).length + ' · timelog ' + tl.length;
+  return 'seeded ' + Object.keys(e).length + ' days · health ' + Object.keys(hs).length + ' · timelog ' + tl.length + ' · trips ' + trips;
 })();

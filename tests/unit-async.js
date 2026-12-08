@@ -2180,5 +2180,97 @@
       show('today');
     }
   }
+
+  /* ---------- Trips: share a trip as a picture (2026-12-08) ----------
+     jsdom cannot draw, so after the first check tripShareBlob is swapped for one that returns a
+     tiny PNG-typed blob; everything after it is the real path: the sheet, the native shareFile,
+     deliverCard's ladder, Web Share, a download, the screenshot hint. */
+  {
+    const snTrips = localStorage.getItem('dp.trips');
+    const capSnap = window.Capacitor, tSnap = window.toast, blobSnap = window.tripShareBlob, urlC = URL.createObjectURL, urlR = URL.revokeObjectURL;
+    const csSnap = Object.getOwnPropertyDescriptor(navigator, 'canShare'), shSnap = Object.getOwnPropertyDescriptor(navigator, 'share');
+    const aClick = HTMLAnchorElement.prototype.click;
+    const LN = { checkPermissions: async () => ({ display: 'granted' }), requestPermissions: async () => ({ display: 'granted' }), schedule: async () => {}, cancel: async () => {}, getPending: async () => ({ notifications: [] }), addListener: () => {}, registerActionTypes: async () => {} };
+    const toasts = [], q = s => document.querySelector('#tripshare ' + s), sheetText = () => document.getElementById('tripshare').textContent;
+    try {
+      window.toast = m => { toasts.push(String(m)); };
+      URL.createObjectURL = () => 'blob:test'; URL.revokeObjectURL = () => {};
+      const lat0 = 13.0827, lon0 = 80.2707, M = 6371008.8 * Math.PI / 180, t0 = Date.now() - 3600000;
+      const fx = []; for (let i = 0; i <= 300; i++) fx.push({ t: t0 + i * 1000, lat: lat0 + (i * 3) / M, lon: lon0, acc: 5, alt: null, spd: 3 });
+      const rec = tripMake({ id: 'trS1', kind: 'run', start: t0, end: t0 + 301000, fixes: fx, src: 'native' });
+      localStorage.setItem('dp.trips', JSON.stringify([rec]));
+      const fname = 'daylog-trip-' + rec.day + '.png';
+      _tshLook = 'dark';
+      // 1) a browser that cannot draw (jsdom has no canvas)
+      delete window.Capacitor;
+      tripShareOpen('trS1');
+      await until(() => _tsh && !_tsh.busy);
+      ok('share: a browser that cannot draw: the sheet says so, nothing to send', _tsh && _tsh.err === true && /cannot draw the picture/.test(sheetText()) && !!q('[data-tsh-save][disabled]'));
+      tripShareClose();
+      // 2) the Play app: native shareFile gets the PNG, then the sheet closes
+      const png = new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3])], { type: 'image/png' });
+      const drawn = [], sent = [];
+      window.tripShareBlob = async (t, look, hide) => { drawn.push([t.id, look, hide]); return png; };
+      window.Capacitor = { Plugins: { LocalNotifications: LN, DaylogShare: {
+        shareFile: async o => { sent.push(o); return { ok: true }; }, shareImage: async o => { sent.push('image:' + o.filename); return { ok: true }; } } } };
+      tripShareOpen('trS1');
+      await until(() => _tsh && _tsh.blob);
+      ok('share: the picture is drawn for that trip, in Dark, with the ends hidden', drawn.length === 1 && drawn[0].join() === 'trS1,dark,true', drawn);
+      ok('share: the Play app offers Share only (its WebView has no downloads)', !!q('[data-tsh-send]:not([disabled])') && !q('[data-tsh-save]'));
+      q('[data-tsh-look="light"]').click();
+      await until(() => _tsh && _tsh.blob && drawn.length === 2);
+      ok('share: another look draws it again', drawn.length === 2 && drawn[1].join() === 'trS1,light,true');
+      q('[data-tsh-hide]').click();
+      await until(() => _tsh && _tsh.blob && drawn.length === 3);
+      ok('share: so does the switch', drawn.length === 3 && drawn[2].join() === 'trS1,light,false');
+      q('[data-tsh-send]').click();
+      await until(() => !tripShareIsOpen());
+      ok('share: Share hands the PNG to Android\'s share sheet (shareFile, image/png), then the sheet closes',
+        sent.length === 1 && sent[0].mime === 'image/png' && sent[0].filename === fname && sent[0].base64 === 'iVBORw0KGgoBAgM=' && !tripShareIsOpen(), sent);
+      // 3) shareFile failing: deliverCard's ladder takes over (shareImage)
+      window.Capacitor.Plugins.DaylogShare.shareFile = async () => { throw new Error('no'); };
+      sent.length = 0;
+      ok('share: shareFile failing falls back to shareImage', await tripShareDeliver(png, fname) === 'native' && sent[0] === 'image:' + fname, sent);
+      // 4) a browser with Web Share
+      delete window.Capacitor;
+      let webGot = null;
+      Object.defineProperty(navigator, 'canShare', { value: () => true, configurable: true });
+      Object.defineProperty(navigator, 'share', { value: async d => { webGot = d; }, configurable: true });
+      tripShareOpen('trS1'); await until(() => _tsh && _tsh.blob);
+      ok('share: a browser with Web Share offers Share and Save image; the look is remembered, hiding is on again', !!q('[data-tsh-send]') && !!q('[data-tsh-save]') && _tsh.look === 'light' && _tsh.hide === true);
+      q('[data-tsh-send]').click();
+      await until(() => !tripShareIsOpen());
+      ok('share: …Share passes the PNG as a file', !!(webGot && webGot.files && webGot.files[0].name === fname && webGot.files[0].type === 'image/png'));
+      Object.defineProperty(navigator, 'share', { value: async () => { const e = new Error('x'); e.name = 'AbortError'; throw e; }, configurable: true });
+      tripShareOpen('trS1'); await until(() => _tsh && _tsh.blob);
+      q('[data-tsh-send]').click();
+      await until(() => _tsh && !_tsh.sending);
+      ok('share: …cancelled there, the sheet stays open', tripShareIsOpen() && !_tsh.sending);
+      // 5) Save image: a download
+      let saved = null;
+      HTMLAnchorElement.prototype.click = function () { saved = this.download; };
+      q('[data-tsh-save]').click();
+      await until(() => !tripShareIsOpen());
+      ok('share: Save image downloads the PNG and says so', saved === fname && toasts.includes('Saved to your downloads') && !tripShareIsOpen(), [saved, toasts]);
+      // 6) an older Play build without the share plugin: the picture stays, with what to do
+      Object.defineProperty(navigator, 'canShare', { value: undefined, configurable: true });
+      window.Capacitor = { Plugins: { LocalNotifications: LN } };
+      HTMLAnchorElement.prototype.click = function () {};
+      tripShareOpen('trS1'); await until(() => _tsh && _tsh.blob);
+      q('[data-tsh-send]').click();
+      await until(() => _tsh && _tsh.hint);
+      ok('share: an older Play build with no way out: the picture stays, with how to keep it', tripShareIsOpen() && /screenshot/.test(sheetText()));
+    } catch (e) { fail++; R.push('FAIL the trip share async tests threw: ' + (e && e.stack || e)); }
+    finally {
+      try { tripShareClose(); } catch (e) {}
+      _tshLook = 'dark';
+      HTMLAnchorElement.prototype.click = aClick;
+      window.toast = tSnap; window.tripShareBlob = blobSnap; URL.createObjectURL = urlC; URL.revokeObjectURL = urlR;
+      if (csSnap) Object.defineProperty(navigator, 'canShare', csSnap); else { try { delete navigator.canShare; } catch (e) {} }
+      if (shSnap) Object.defineProperty(navigator, 'share', shSnap); else { try { delete navigator.share; } catch (e) {} }
+      window.Capacitor = capSnap; if (window.Capacitor === undefined) delete window.Capacitor;
+      if (snTrips != null) localStorage.setItem('dp.trips', snTrips); else localStorage.removeItem('dp.trips');
+    }
+  }
   return { pass, fail, results: R };
 })();

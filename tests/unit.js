@@ -7848,6 +7848,64 @@
       }
       ok('trips: a real push carries no trip and no coordinates', typeof captured === 'string' && !/"trips"|trA|trB|tripLive/.test(captured) && !captured.includes(r2.pts.slice(0, 12)), (captured || '').slice(0, 80));
 
+      // -- the share picture (2026-12-08): the pure parts --
+      const plen = ps => { let d = 0; for (let i = 1; i < ps.length; i++) d += tripHav(ps[i - 1].lat, ps[i - 1].lon, ps[i].lat, ps[i].lon); return d; };
+      const from = (a, p) => tripHav(a.lat, a.lon, p.lat, p.lon);
+      const east = []; for (let i = 0; i <= 100; i++) east.push(at(i * 10, 0, i * 4, { alt: 20 + i }));
+      const eastSnap = JSON.stringify(east);
+      const te = tripTrim(east, 150), te0 = te[0], te1 = te[te.length - 1];
+      ok('share: hiding cuts 150 m off each end of a straight kilometre, exactly there', Math.abs(plen(te) - 700) < 0.5 && Math.abs(from(east[0], te0) - 150) < 0.2 && Math.abs(from(east[100], te1) - 150) < 0.2, [plen(te), from(east[0], te0), from(east[100], te1)]);
+      ok('share: …the cut point carries its time and height along (interpolated)', Math.abs(te0.t - (east[0].t + 60000)) < 200 && Math.abs(te0.alt - 35) < 0.2, [te0.t - east[0].t, te0.alt]);
+      ok('share: …the route given is not changed', JSON.stringify(east) === eastSnap);
+      const te2 = tripTrim(east, 150, 250);
+      ok('share: each end can be cut by its own distance', Math.abs(plen(te2) - 600) < 0.5 && Math.abs(from(east[100], te2[te2.length - 1]) - 250) < 0.2);
+      // a run from home: 300 m up the street, once round a park (500 m across), back down the street
+      const lolli = []; let li = 0;
+      for (let y = 0; y <= 300; y += 10) lolli.push(at(0, y, li++));
+      for (let i = 1; i <= 120; i++) { const a = -Math.PI / 2 + i / 120 * 2 * Math.PI; lolli.push(at(500 * Math.cos(a), 800 + 500 * Math.sin(a), li++)); }
+      for (let y = 290; y >= 0; y -= 10) lolli.push(at(0, y, li++));
+      const tl = tripTrim(lolli, 150);
+      ok('share: out and back from home: the line starts and ends 150 m from home, and no part of it is nearer', Math.abs(from(lolli[0], tl[0]) - 150) < 0.2 && Math.abs(from(lolli[0], tl[tl.length - 1]) - 150) < 0.2 && tl.every(p => from(lolli[0], p) >= 149.8), tl.length);
+      ok('share: …and the rest of the route is all there', Math.abs(plen(tl) - (plen(lolli) - 300)) < 1, [plen(tl), plen(lolli)]);
+      // laps of a small park next to home: never 150 m away, so cut along the way instead
+      const laps = []; for (let i = 0; i <= 360; i++) { const a = -Math.PI / 2 + i / 120 * 2 * Math.PI; laps.push(at(60 * Math.cos(a), 60 + 60 * Math.sin(a), i)); }
+      const tlp = tripTrim(laps, 150), lt = plen(laps);
+      ok('share: laps that never get 150 m from home are cut 150 m along the way at each end', Math.abs(plen(tlp) - (lt - 300)) < 1, [plen(tlp), lt]);
+      const ob = []; for (let i = 0; i <= 20; i++) ob.push(at(0, i * 10, i)); for (let i = 19; i >= 0; i--) ob.push(at(0, i * 10, 40 - i));
+      const tob = tripTrim(ob, 150);
+      ok('share: a short out-and-back (400 m) keeps its middle 40% instead of nearly nothing', Math.abs(plen(tob) - 160) < 0.5 && Math.abs(from(ob[0], tob[0]) - 120) < 0.5, [plen(tob), from(ob[0], tob[0])]);
+      ok('share: nothing to cut: no points, one point, a route that never moves, no distance asked', tripTrim([], 150).length === 0 && tripTrim([east[0]], 150).length === 1
+        && tripTrim([east[0], east[0], east[0]], 150).length === 3 && tripTrim(east, 0).length === 101 && tripTrim(null, 150).length === 0);
+      const hm = tripHideM('trB'), hms = []; for (let i = 0; i < 60; i++) hms.push(...tripHideM('id' + i));
+      ok('share: how much is hidden: 150–250 m per end, the same every time for a trip, not the same for every trip',
+        hm.length === 2 && hm.every(v => Number.isInteger(v) && v >= 150 && v <= 250) && tripHideM('trB').join() === hm.join() && Math.min(...hms) < 170 && Math.max(...hms) > 230, [hm, Math.min(...hms), Math.max(...hms)]);
+      const box = { x: 100, y: 400, w: 800, h: 700 }, rect = [at(0, 0, 0), at(2000, 0, 1), at(2000, 1000, 2), at(0, 1000, 3)];
+      const F1 = tripFit(tripXY(rect), box, 250), SP = tripXY(rect).map(([x, y]) => [F1.X(x), F1.Y(y)]);
+      ok('share: fit: one scale both ways (2 km × 1 km stays 2:1), as wide as the box, centred', Math.abs((SP[1][0] - SP[0][0]) / (SP[0][1] - SP[3][1]) - 2) < 0.01 && Math.abs(SP[1][0] - SP[0][0] - 800) < 0.5
+        && Math.abs((SP[0][0] + SP[1][0]) / 2 - 500) < 0.5 && Math.abs((SP[0][1] + SP[3][1]) / 2 - 750) < 0.5, SP);
+      ok('share: fit: north is up, east is right', SP[3][1] < SP[0][1] && SP[1][0] > SP[0][0]);
+      ok('share: fit: every point inside the box', SP.every(([x, y]) => x >= box.x - 0.01 && x <= box.x + box.w + 0.01 && y >= box.y - 0.01 && y <= box.y + box.h + 0.01));
+      ok('share: fit: a tall route is fitted by its height', Math.abs(tripFit(tripXY([at(0, 0, 0), at(100, 3000, 1)]), box, 250).s - 700 / 3000) < 1e-3);
+      ok('share: fit: a 20 m stroll is not blown up to fill the picture (250 m at least)', tripFit(tripXY([at(0, 0, 0), at(20, 10, 1)]), box, 250).s <= 700 / 250 + 1e-9);
+      ok('share: fit: one point sits in the middle', (() => { const f = tripFit(tripXY([at(0, 0, 0)]), box, 250); return f.X(0) === 500 && f.Y(0) === 750; })());
+      ok('share: colour along the line', tripMix([[0, 0, 0], [255, 255, 255]], 0.5) === 'rgb(128,128,128)' && tripMix([[10, 20, 30], [0, 0, 0], [200, 100, 50]], 0) === 'rgb(10,20,30)'
+        && tripMix([[10, 20, 30], [0, 0, 0], [200, 100, 50]], 1) === 'rgb(200,100,50)' && tripMix([[10, 20, 30], [0, 0, 0], [200, 100, 50]], 0.5) === 'rgb(0,0,0)' && tripMix([[1, 2, 3], [4, 5, 6]], 7) === 'rgb(4,5,6)');
+      ok('share: times', tripClock(1619000) === '26:59' && tripClock(3753000) === '1:02:33' && tripClock(5000) === '0:05' && tripClock(-1) === '0:00');
+      const runT = { kind: 'run', dist: 4690, start: 0, end: 1700000, moving: 1619000, alt: true, gain: 17 };
+      const sRun = tripShareStats(runT);
+      ok('share: a run: distance, time (moving), pace, climb', sRun.map(s => s.l).join() === 'Distance,Time,Pace,Climb' && sRun[0].v === '4.69' && sRun[0].u === 'km' && sRun[1].v === '26:59' && sRun[2].v === '5:45' && sRun[2].u === '/km' && sRun[3].v === '+17', sRun);
+      const sRide = tripShareStats({ kind: 'cycle', dist: 9970, start: 0, end: 1800000, moving: 1718000, alt: true, gain: 0 });
+      ok('share: a ride: average speed, and no climb when there was none', sRide.map(s => s.l).join() === 'Distance,Time,Avg speed' && sRide[2].v === '20.9' && sRide[2].u === 'km/h', sRide);
+      ok('share: a short walk in metres; no height means no climb; no moving time falls back to the duration',
+        (() => { const s = tripShareStats({ kind: 'walk', dist: 843, start: 0, end: 600000, moving: 0, alt: false, gain: 9 }); return s.length === 3 && s[0].v === '843' && s[0].u === 'm' && s[1].v === '10:00' && s[2].v === '11:52'; })());
+      const lays = [['dark', 4], ['light', 3], ['sticker', 4], ['sticker', 3]].map(([lk, n]) => [lk, n, tripShareLayout(lk, n)]);
+      const boxesOf = L => [L.title, L.route, L.hero, L.row, L.mark].filter(Boolean);
+      ok('share: layout: a story is 1080×1920, the sticker 1080×1350 with no title', lays[0][2].W === 1080 && lays[0][2].H === 1920 && lays[2][2].H === 1350 && lays[2][2].title === null && !!lays[0][2].title);
+      ok('share: layout: top to bottom, side to side inside, nothing overlapping', lays.every(([, , L]) => boxesOf(L).every((b, i, a) => b.x >= 0 && b.x + b.w <= L.W && b.w > 0 && b.h > 0 && b.y + b.h <= L.H && (!i || b.y >= a[i - 1].y + a[i - 1].h))));
+      ok('share: layout: on a story nothing sits under the name bar (top 200 px) or the reply field (bottom 160 px)', lays.filter(([lk]) => lk !== 'sticker').every(([, , L]) => boxesOf(L).every(b => b.y >= 200 && b.y + b.h <= 1920 - 160)));
+      ok('share: layout: the numbers after the distance share one row', lays[0][2].row.cols === 3 && lays[1][2].row.cols === 2);
+      ok('share: the file name says nothing but the day', tripShareName({ day: '2026-12-07' }, 'dark') === 'daylog-trip-2026-12-07.png' && tripShareName({ day: '2026-12-07' }, 'sticker') === 'daylog-trip-2026-12-07-sticker.png');
+
       // -- screens: a browser (geolocation, no plugin) --
       delete window.Capacitor;
       setGeo({ watchPosition() { return 1; }, clearWatch() {} });
@@ -7865,6 +7923,27 @@
       sc().querySelector('[data-trip-open="trB"]').click();
       ok('trips: a trip\'s page: route canvas, numbers, height only when there is height', _tripOpen === 'trB' && !!sc().querySelector('canvas[data-trip-cv="trB"]') && /distance/.test(sc().textContent) && /moving time/.test(sc().textContent) && /top speed/.test(sc().textContent) && !sc().querySelector('.trip-alt') && document.getElementById('screen-title').textContent === 'Morning run');
       ok('trips: a run shows its pace', /avg pace/.test(sc().textContent) && /\/km/.test(sc().textContent));
+      // share as a picture: the sheet (jsdom cannot draw, so only the sheet itself is tested here)
+      const ptsB = tripById('trB').pts, ts = () => document.getElementById('tripshare');
+      const shb = sc().querySelector('[data-trip-share="trB"]');
+      ok('share: a trip\'s page has a Share button', !!shb && /Share/.test(shb.textContent) && shb.getAttribute('aria-label') === 'Share this trip as a picture');
+      if (shb) shb.click();
+      ok('share: it opens the sheet: three looks, the last one picked, "Hide start and end" on', tripShareIsOpen() && ts().querySelectorAll('[data-tsh-look]').length === 3
+        && ts().querySelector(`[data-tsh-look="${_tshLook}"]`).classList.contains('on') && _tsh.hide === true && ts().querySelector('[data-tsh-hide]').getAttribute('aria-checked') === 'true' && ts().querySelector('[data-tsh-hide]').getAttribute('role') === 'switch');
+      ok('share: nothing can be sent before the picture is drawn', !!ts().querySelector('[data-tsh-save][disabled]') && !ts().querySelector('[data-tsh-save]:not([disabled])'));
+      ok('share: a browser can save the image; it says only the picture leaves the phone', !!ts().querySelector('[data-tsh-save]') && /Only the picture leaves your phone/.test(ts().textContent));
+      ts().querySelector('[data-tsh-look="sticker"]').click();
+      ok('share: picking Sticker', _tsh.look === 'sticker' && ts().querySelector('[data-tsh-look="sticker"]').classList.contains('on') && ts().querySelector('.tsh-frame.st') && /See-through/.test(ts().textContent));
+      ts().querySelector('[data-tsh-hide]').click();
+      ok('share: the switch turns hiding off', _tsh.hide === false && ts().querySelector('[data-tsh-hide]').getAttribute('aria-checked') === 'false');
+      handleBack();
+      ok('share: Back closes the sheet first; the trip\'s page stays', !tripShareIsOpen() && _tsh === null && _tripOpen === 'trB' && isOn('trips'));
+      sc().querySelector('[data-trip-share="trB"]').click();
+      ok('share: opened again: hiding is on again (every time), the look is remembered', tripShareIsOpen() && _tsh.hide === true && _tsh.look === 'sticker');
+      ts().dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      ok('share: a tap outside the sheet closes it', !tripShareIsOpen() && !ts().innerHTML);
+      ok('share: the saved trip is untouched', tripById('trB').pts === ptsB);
+      _tshLook = 'dark';
       handleBack();
       ok('trips: Back from a trip goes to the list', _tripOpen === null && isOn('trips') && !!sc().querySelector('[data-trip-start]'));
       const withAlt = tripMake({ id: 'trH', kind: 'walk', start: hill[0].t, fixes: hill.map(p => Object.assign({}, p, { acc: 5 })) });
@@ -7914,6 +7993,7 @@
       ok('trips: …and an empty one is just cleared', tripWebRecover(now + 20000) === false && localStorage.getItem('dp.tripLive') === null && !tripById('trW2'));
     } catch (e) { fail++; R.push('FAIL trips tests threw: ' + (e && e.stack || e)); }
     finally {
+      try { tripShareClose(); } catch (e) {}
       _trip = null; _tripOpen = null; _tripFromDay = null; _tripIssue = null; _tripKind = null; tripTickStop();
       window.Capacitor = capSnap; if (window.Capacitor === undefined) delete window.Capacitor;
       if (geoDesc) Object.defineProperty(navigator, 'geolocation', geoDesc); else { try { delete navigator.geolocation; } catch (e) {} }
