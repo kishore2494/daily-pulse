@@ -1,3 +1,10 @@
+## 2026-12-08 — Play: 125 refused by the API (403 FGS); Kishore uploads it in Play Console
+
+- Kishore added Location to the FGS form and said "upload 125". `play.mjs upload ../builds/Daylog-125.aab
+  --track internal` → bundle accepted, commit 403 (same as 123). Google: the first release with a new
+  foreground-service permission must be made in the Play Console website; the API works again after it is
+  approved. Nothing committed (internal empty, 125 free). Handed Kishore the Console steps. gotchas.md updated.
+
 ## 2026-12-08 — v287 LIVE: Muscle map + Trips (web side)
 
 - Kishore said "deploy". Deployed v287 (tag web-v287 on both repos), all checks and 4-timezone tests passed.

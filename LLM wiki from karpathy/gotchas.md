@@ -487,3 +487,14 @@ internal track.
 - Tests: tests/unit-async.js runs the real sw.js with a stalled fake fetch (fails on the old sw.js with
   "WAITING"). Real-Chrome check: local server that stops answering after the SW installs; app painted 4.5 s later.
 - Instant workaround on an old build: airplane mode, then open (fetch fails fast, cache answers).
+
+## Play API cannot ship the first release with a new foreground-service type (2026-12-08)
+
+- `play.mjs upload` uploads the bundle, then the edit commit fails with `403 You must let us know whether
+  your app uses any Foreground Service permissions`, even after the App content form is saved (123 on
+  2 Dec, 125 on 8 Dec with Microphone + Location ticked). Google: permission declarations cannot be completed
+  through the Publishing API; the first release carrying them must be created in the Play Console website.
+  Once that release is approved, API uploads work again.
+- Nothing is committed when this happens: the track stays empty and the versionCode stays free.
+- Build 125's merged manifest has only `FOREGROUND_SERVICE_LOCATION` + `FOREGROUND_SERVICE_MICROPHONE`
+  (types location, microphone), so the form needs exactly those two.
