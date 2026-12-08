@@ -1618,22 +1618,23 @@
       ok('bio: a phone with no sensor gets no switch', B.availCalls === 1 && !$('[data-lock-bio]'));
       resetBio(); B.avail = { available: true, enrolled: false, strong: false, reason: 'none-enrolled' };
       page(); await until(() => _bio.avail, 2000); await sleep(10);
-      ok('bio: a sensor with no fingerprint saved: no switch, a hint where to add one', !$('[data-lock-bio]') && /Add a fingerprint in your phone's Settings/.test($('#s-settings').textContent));
+      ok('bio: a sensor with no fingerprint or face saved: no switch, a hint where to add one', !$('[data-lock-bio]') && /Add a fingerprint or face unlock in your phone's Settings/.test($('#s-settings').textContent));
       resetBio(); B.avail = { available: true, enrolled: true, strong: true, reason: '' };
       page(); await until(() => _bio.avail, 2000); await sleep(10);
       const sw = () => $('[data-lock-bio]');
-      ok('bio: available + enrolled: the switch shows, off', !!sw() && sw().getAttribute('aria-checked') === 'false' && /Unlock with fingerprint/.test($('#s-settings').textContent));
+      ok('bio: available + enrolled: the switch shows, off', !!sw() && sw().getAttribute('aria-checked') === 'false' && /Unlock with fingerprint or face/.test($('#s-settings').textContent));
+      ok('bio (build 126): the switch names face as well as fingerprint', sw().getAttribute('aria-label') === 'Unlock with fingerprint or face' || /fingerprint or face/.test(sw().outerHTML));
       ok('bio: the PIN controls are all still there beside it', !!$('#lock-change') && !!$('#lock-code') && !!$('#lock-off'));
 
       // turning it on needs one successful touch
       B.next = [{ ok: false, reason: 'canceled' }]; const c0 = B.calls;
       sw().click(); await until(() => B.calls > c0 && !_bio.busy, 2000); await sleep(10);
-      ok('bio: turning it on asks for a fingerprint first', B.calls === c0 + 1 && /Turn on fingerprint unlock/.test(B.last.title));
+      ok('bio: turning it on asks for a fingerprint or face first', B.calls === c0 + 1 && /Turn on fingerprint or face unlock/.test(B.last.title) && /fingerprint or face/.test(B.last.subtitle));
       ok('bio: …a cancel leaves it off', !bioOn() && !localStorage.getItem('dp.lockbio') && sw().getAttribute('aria-checked') === 'false' && toasts.some(m => /stays off$/.test(m)));
       B.next = [{ ok: false, reason: 'lockout' }]; sw().click(); await until(() => !_bio.busy, 2000); await sleep(10);
       ok('bio: …a lockout leaves it off and says why', !bioOn() && toasts.some(m => /stays off: too many tries/.test(m)));
       B.next = [{ ok: true }]; sw().click(); await until(() => bioOn(), 2000); await sleep(10);
-      ok('bio: …one success turns it on', bioOn() && JSON.parse(localStorage.getItem('dp.lockbio')).on === true && sw().getAttribute('aria-checked') === 'true' && toasts.some(m => /Fingerprint unlock is on/.test(m)));
+      ok('bio: …one success turns it on', bioOn() && JSON.parse(localStorage.getItem('dp.lockbio')).on === true && sw().getAttribute('aria-checked') === 'true' && toasts.some(m => /Fingerprint or face unlock is on/.test(m)));
       ok('bio: the PIN lock itself is untouched', lockOn() && lockCfg().len === 4);
 
       // phone-local: not synced, not backed up, never stamped for sync
@@ -1643,7 +1644,7 @@
 
       // the lock screen
       lockShow('unlock');
-      ok('bio: the lock screen has a fingerprint key, and the whole PIN keypad', !!$('#lk-bio') && $('#lk-bio').getAttribute('aria-label') === 'Unlock with fingerprint' && !!$('[data-lk-key="0"]') && !!$('#lk-forgot'));
+      ok('bio: the lock screen has a fingerprint key, and the whole PIN keypad', !!$('#lk-bio') && $('#lk-bio').getAttribute('aria-label') === 'Unlock with fingerprint or face' && !!$('[data-lk-key="0"]') && !!$('#lk-forgot'));
       B.next = [{ ok: true }]; tap('#lk-bio'); await until(() => !open(), 2000);
       ok('bio: a fingerprint opens Daylog', !open() && B.last.title === 'Unlock Daylog');
       ok('bio: Settings steps still ask for the PIN (no fingerprint key there)',
@@ -1682,11 +1683,11 @@
 
       // errors never throw and never block the PIN
       lockShow('unlock'); B.next = [{ ok: false, reason: 'lockout' }]; tap('#lk-bio'); await until(() => !_bio.busy, 2000); await sleep(10);
-      ok('bio: a lockout says to use the PIN', open() && /Too many tries with the fingerprint\. Use your PIN\./.test($('.lk-msg').textContent));
+      ok('bio: a lockout says to use the PIN', open() && /Too many tries with fingerprint or face\. Use your PIN\./.test($('.lk-msg').textContent));
       B.next = ['throw']; tap('#lk-bio'); await until(() => !_bio.busy, 2000); await sleep(10);
       ok('bio: a plugin that throws leaves the lock up with the keypad', open() && /did not work this time/.test($('.lk-msg').textContent) && !$('[data-lk-key="5"]').disabled);
       B.next = [{ ok: false, reason: 'none-enrolled' }]; tap('#lk-bio'); await until(() => !_bio.busy, 2000); await sleep(10);
-      ok('bio: fingerprints removed from the phone: says so, PIN still there', open() && /no fingerprint saved now/.test($('.lk-msg').textContent));
+      ok('bio: fingerprints and faces removed from the phone: says so, PIN still there', open() && /no fingerprint or face saved now/.test($('.lk-msg').textContent));
       await keys('1234'); await settled();
       ok('bio: …and the PIN opens it', !open());
 
@@ -1752,7 +1753,7 @@
 
       // turning it off; the lock going away takes it along
       c1 = B.calls; page(); await sleep(10); sw().click();
-      ok('bio: turning it off needs no fingerprint, and the PIN lock stays', !bioOn() && lockOn() && B.calls === c1 && toasts.some(m => /Fingerprint unlock is off/.test(m)));
+      ok('bio: turning it off needs no fingerprint, and the PIN lock stays', !bioOn() && lockOn() && B.calls === c1 && toasts.some(m => /Fingerprint or face unlock is off/.test(m)));
       B.next = [{ ok: true }]; sw().click(); await until(() => bioOn(), 2000);
       lockShow('unlock'); tap('#lk-forgot'); $('#lk-codein').value = 'abcde 23456'; tap('#lk-recover'); await until(() => !open(), 4000);
       ok('bio: the recovery code turns the lock off and fingerprint with it', !lockOn() && !localStorage.getItem('dp.lockbio'));

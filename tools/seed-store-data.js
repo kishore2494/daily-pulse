@@ -62,6 +62,92 @@
   }
   localStorage.setItem('dp.health', JSON.stringify(hs));
 
+  // ---- screen time by app (build 126): 45 made-up days for the Screen time page. Productive
+  // time follows the mood, so "apps and mood" reads positively; the extra time on rest days goes
+  // to video and messaging; games come on random days; only rest days reach 23:00 (so no
+  // "late nights" line); today stops at the current hour. The day total becomes dp.health's
+  // screenMin, as on a phone. ----
+  const rnd = (i, k) => { const x = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x); };
+  const H = s => { const o = {}; s.split(' ').forEach(p => { const [h, w2] = p.split(':'); o[+h] = +w2; }); return o; };
+  // pkg, name, Android's category, our plan group, share of the group, opens per minute, hours
+  const AP = [
+    ['com.whatsapp', 'WhatsApp', null, 'msg', 0.8, 1.0, '7:2 8:3 9:2 10:2 11:2 12:2 13:4 14:2 15:2 16:2 17:2 18:3 19:3 20:4 21:4 22:3'],
+    ['com.google.android.apps.messaging', 'Messages', null, 'msg', 0.08, 1.5, '10:1 13:1 18:1'],
+    ['com.google.android.dialer', 'Phone', null, 'msg', 0.12, 0.8, '11:1 15:1 19:1'],
+    ['com.instagram.android', 'Instagram', 'social', 'social', 0.65, 0.45, '7:2 8:2 13:4 19:2 21:4 22:4'],
+    ['com.reddit.frontpage', 'Reddit', 'social', 'social', 0.2, 0.3, '8:1 13:2 22:2'],
+    ['com.linkedin.android', 'LinkedIn', 'social', 'social', 0.15, 0.5, '9:1 13:1 17:1'],
+    ['com.google.android.youtube', 'YouTube', 'video', 'video', 0.7, 0.12, '8:1 13:2 20:3 21:5 22:5'],
+    ['com.netflix.mediaclient', 'Netflix', 'video', 'video', 0.2, 0.03, '21:3 22:3'],
+    ['com.spotify.music', 'Spotify', 'audio', 'video', 0.1, 0.3, '7:2 18:2'],
+    ['com.duolingo', 'Duolingo', null, 'learn', 0.45, 0.15, '7:3 8:1'],
+    ['com.nis.app', 'Inshorts', 'news', 'learn', 0.3, 0.3, '8:2 13:1'],
+    ['com.amazon.kindle', 'Kindle', null, 'learn', 0.25, 0.1, '21:1 22:2'],
+    ['in.swiggy.android', 'Swiggy', null, 'shop', 0.4, 0.3, '13:2 20:2'],
+    ['com.phonepe.app', 'PhonePe', null, 'shop', 0.3, 1.2, '12:1 19:1'],
+    ['com.amazon.mShop.android.shopping', 'Amazon', null, 'shop', 0.3, 0.3, '14:1 21:1'],
+    ['com.android.chrome', 'Chrome', null, 'util', 0.5, 0.5, '10:2 15:2 20:1'],
+    ['com.google.android.apps.maps', 'Maps', 'maps', 'util', 0.2, 0.3, '8:1 18:2'],
+    ['com.google.android.apps.photos', 'Photos', 'image', 'util', 0.18, 0.6, '19:1 22:1'],
+    ['com.google.android.GoogleCamera', 'Camera', 'image', 'util', 0.12, 0.8, '12:1 18:1'],
+    ['com.google.android.gm', 'Gmail', 'productivity', 'prod', 0.25, 0.6, '9:3 10:2 14:2 16:1'],
+    ['com.notion.id', 'Notion', 'productivity', 'prod', 0.35, 0.2, '10:3 11:3 15:3 16:2'],
+    ['com.Slack', 'Slack', 'productivity', 'prod', 0.25, 0.6, '9:2 11:2 14:2 17:2'],
+    ['com.google.android.calendar', 'Calendar', 'productivity', 'prod', 0.05, 1.0, '9:1 14:1'],
+    ['io.github.kishore2494.dailypulse', 'Daylog', null, 'prod', 0.1, 0.5, '7:1 22:2'],
+    ['com.strava', 'Strava', null, 'health', 1, 0.3, '18:3 19:1'],
+    ['com.supercell.clashroyale', 'Clash Royale', 'game', 'games', 1, 0.1, '21:2 22:3'],
+  ].map(x => ({ pkg: x[0], l: x[1], c: x[2], g: x[3], sh: x[4], op: x[5], hrs: H(x[6]) }));
+  const apps = {}, ameta = {}, nowD = new Date(), nowMin = nowD.getHours() * 60 + nowD.getMinutes();
+  AP.forEach(a => { ameta[a.pkg] = { l: a.l, c: a.c }; });
+  for (let i = 44; i >= 0; i--) {
+    const d = addDays(t, -i), wd = w[i], ent = e[d];
+    if (!ent || !hs[d]) continue;
+    const T = 230 + (wd ? 0 : 50) + 60 * rnd(i, 8);    // the day total; dp.health gets the same below
+    const plan = { prod: 30 + 24 * ((+ent.mood || 6) - 5) + rnd(i, 1) * 3,
+      health: wd ? 12 + rnd(i, 2) * 6 : (rnd(i, 2) < 0.3 ? 2 : 0),
+      games: rnd(i, 3) < 0.3 ? 15 + rnd(i, 4) * 25 : 0 };
+    const R = Math.max(30, T - plan.prod - plan.health - plan.games);
+    const wt = wd ? { msg: 0.30, social: 0.24, video: 0.16, learn: 0.10, shop: 0.06, util: 0.14 }
+                  : { msg: 0.26, social: 0.22, video: 0.30, learn: 0.05, shop: 0.07, util: 0.10 };
+    const ks = Object.keys(wt), wsum = ks.reduce((s, k, j) => s + wt[k] * (0.35 + 1.3 * rnd(i, 10 + j)), 0);
+    ks.forEach((k, j) => { plan[k] = R * wt[k] * (0.35 + 1.3 * rnd(i, 10 + j)) / wsum; });
+    // minutes per app per hour
+    const per = {}, dayH = new Array(24).fill(0);
+    AP.forEach((a, j) => {
+      let share = a.sh;
+      if (a.pkg === 'com.netflix.mediaclient' && wd) share = 0;              // films on rest days only
+      if (a.pkg === 'com.google.android.youtube' && wd) share = 0.9;
+      const m = (plan[a.g] || 0) * share * (0.85 + 0.3 * rnd(i, 40 + j));
+      if (!(m > 0.4)) return;
+      const hrs = Object.assign({}, a.hrs);
+      if (!wd && (a.pkg === 'com.google.android.youtube' || a.pkg === 'com.instagram.android')) hrs[23] = 2;
+      const sw = Object.values(hrs).reduce((s, v) => s + v, 0), arr = new Array(24).fill(0);
+      Object.keys(hrs).forEach(h => { arr[h] = m * hrs[h] / sw; });
+      if (i === 0) for (let h = 0; h < 24; h++) { if (h * 60 >= nowMin) arr[h] = 0; else if (h * 60 + 60 > nowMin) arr[h] *= (nowMin - h * 60) / 60; }
+      per[a.pkg] = arr; arr.forEach((v, h) => { dayH[h] += v; });
+    });
+    for (let h = 0; h < 24; h++) if (dayH[h] > 58) { const f = 58 / dayH[h]; Object.values(per).forEach(arr => { arr[h] *= f; }); dayH[h] = 58; }
+    const rec = { t: 0, a: {}, h: stHourEnc(dayH.map(v => v * 60000)), u: Math.round(wd ? 62 + rnd(i, 5) * 18 : 86 + rnd(i, 5) * 24), us: 'k',
+      at: i === 0 ? Date.now() : new Date(addDays(d, 1) + 'T09:00:00').getTime() };
+    AP.forEach((a, j) => {
+      const arr = per[a.pkg]; if (!arr) return;
+      const min = arr.reduce((s, v) => s + v, 0); if (min < 0.2) return;
+      const sec = Math.round(min * 60), v = [sec, Math.max(1, Math.round(min * a.op * (0.8 + 0.4 * rnd(i, 70 + j))))];
+      if (min >= 5) v.push(stHourEnc(arr.map(x => x * 60000)));
+      rec.a[a.pkg] = v; rec.t += sec;
+    });
+    if (!rec.t) { delete hs[d].screenMin; continue; }   // a screenshot before 7 am: nothing yet today
+    const used = dayH.map((v, h) => v > 0.3 ? h : -1).filter(h => h >= 0);
+    rec.f = Math.min(used[0] * 60 + Math.round(rnd(i, 6) * 25), i === 0 ? nowMin : 1439);
+    rec.l = Math.min(used[used.length - 1] * 60 + 25 + Math.round(rnd(i, 7) * 30), i === 0 ? nowMin : 1439);
+    apps[d] = rec; hs[d].screenMin = Math.round(rec.t / 60);
+  }
+  localStorage.setItem('dp.apps', JSON.stringify(apps));
+  localStorage.setItem('dp.appmeta', JSON.stringify(ameta));
+  localStorage.setItem('dp.usageApps', '1');
+  localStorage.setItem('dp.health', JSON.stringify(hs));
+
   // ---- timelog: a night of sleep + two deep-work blocks + gym per day, so the
   // 24-hour timeline has something to draw ----
   const tl = [];
@@ -90,5 +176,5 @@
   localStorage.setItem('dp.backupNudge', String(Date.now()));
   localStorage.removeItem('dp.throwbackOff');
   localStorage.removeItem('dp.moodMeterOff');
-  return 'seeded ' + Object.keys(e).length + ' days · health ' + Object.keys(hs).length + ' · timelog ' + tl.length;
+  return 'seeded ' + Object.keys(e).length + ' days · health ' + Object.keys(hs).length + ' · apps ' + Object.keys(apps).length + ' · timelog ' + tl.length;
 })();

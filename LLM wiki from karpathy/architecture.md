@@ -232,6 +232,30 @@ side then. All engine work runs on one HandlerThread. `files/trips/` is excluded
 transfer. The web side deletes a file (`discard`) only after the trip is in `dp.trips`. API list: top of
 TripPlugin.java; web side: app.js `TRIPS` block; Play form: `store/play-fgs-location-125.md`.
 
+**Screen time by app (build 126, 2026-12-08):** `HealthConnectPlugin` (JS `Capacitor.Plugins.HealthConnect`) gains
+`screenTimeApps({date})` → `{date, totalMs, screenTimeMinutes, hours[24], unlocks, unlockSource 'keyguard'|'screen',
+screenOns, firstUseMin, lastUseMin, apps:[{pkg, label, cat, ms, opens, hours[24]}]}` and `appIcons({pkgs, size})` →
+`{icons:{pkg: data URL}}` (≤ 80 per call, 24–96 px, WebP). Both screen-time methods now run one pure-Java engine,
+**`ScreenTimeCore`** (no Android imports, so JUnit runs it on the JVM): the same pairing as before (events from 6 h
+before midnight; RESUMED/PAUSED/STOPPED per activity; screen-off ends every open stretch; home screens and systemui
+excluded), clipped to the day and split into local hours (DST-safe bounds), per app. So
+`screenTimeForDay`'s number is unchanged and the apps add up to it (JUnit: 300 random event streams against a copy
+of the old code). Unlocks = KEYGUARD_HIDDEN (18), else SCREEN_INTERACTIVE (15) on phones without a lock screen.
+Opens = coming to an app from somewhere else (same app again within 2 s = same visit; home screen or screen-off in
+between = new open). First use from 04:00 on; last use read on to 04:00 next day (`tailEnd`), so it can pass 1440.
+`label` = PackageManager label, `cat` = `ApplicationInfo.category` name (API 26+). Manifest `<queries>`: intents
+MAIN+LAUNCHER and MAIN+HOME (names/icons of launcher apps + finding home screens on Android 11+); **no
+QUERY_ALL_PACKAGES**, no new permission, no new foreground service. Build 126 = 125 + this + face unlock
+(`BiometricPlugin` STRONG|WEAK), versionCode 126 / "86".
+
+**Screen time stores (web, app.js `SCREEN TIME` block):** `dp.apps` = `{date: {t: s, a: {pkg: [s, opens, hours?]},
+o: [s, opens, n]?, h, u, us, f, l, at}}` — top 60 apps a day (rest summed into `o`), hours = 24 chars of minutes
+in `0-9a-zA-Z` (per app only from 5 min, dropped after 120 days); `dp.appmeta` = `{pkg: {l: name, c: android cat}}`
+(names survive an uninstall); `dp.appcat` = `{pkg: category}` (your choices); `dp.appicons` = `{pkg: data URL}`
+(≤ 64). apps/appmeta/appcat/usageApps are in `BACKUP_KEYS` (usageApps also a flag key), appicons in
+`BACKUP_EXCLUDED`; **none is in the Sheet sync** (unit test checks `pushState`). Settings ▸ Storage counts them
+under Health. Size: the seed's 45 days × 24 apps = 57 KB; per-app hour strings are most of it, hence the 120-day cut.
+
 Because the shell loads the remote URL, **web-only features need no rebuild** (they reach the installed app on next open). Only native-code changes (new plugin, permission, icon) need a Gradle rebuild with JDK 21 (Android Studio's JBR).
 
 ## Deploy

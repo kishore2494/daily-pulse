@@ -498,3 +498,24 @@ internal track.
 - Nothing is committed when this happens: the track stays empty and the versionCode stays free.
 - Build 125's merged manifest has only `FOREGROUND_SERVICE_LOCATION` + `FOREGROUND_SERVICE_MICROPHONE`
   (types location, microphone), so the form needs exactly those two.
+
+## Screen time by app: traps (2026-12-08, build 126)
+
+- **One engine for both numbers.** `screenTimeForDay` (the daily total in Health) and `screenTimeApps` (per app)
+  must run the same `ScreenTimeCore`, or the apps stop adding up to the total people already see. Change the
+  pairing only there, and keep `ScreenTimeCoreTest`'s "same total as before" check (it holds a copy of the
+  build 120–125 algorithm on purpose).
+- **The `<queries>` HOME intent can lower totals a little.** Before 126, on Android 11+ the launcher lookup in
+  `skipPackages` may not have seen every third-party home screen (package visibility), so their time could count
+  as screen time. With the HOME query they are all found and skipped: a Nova/Niagara user's daily total may drop
+  slightly from 126 on. Expected, not a bug (not verified on a device).
+- **Consent is a separate flag.** The first Usage-access notice promised "how long your phone was in use,
+  nothing else". Reading which apps without a new yes would break that promise: `dp.usageApps` gates every
+  `screenTimeApps` call; the old total keeps working without it.
+- **Today is part of a day.** Leave it out of anything that compares days: the mood pairing in `stInsights`
+  and the week/month a-day averages (the page says "Today joins these averages when it is over"). A partial
+  today in the lowest third made the seed's mood insight pick the wrong category.
+- **SVG `<rect>` has no `.click()`** in Chrome: puppeteer scripts must dispatch a MouseEvent to tap the chart
+  hit areas (`data-st-hr`, `data-st-day`).
+- **Seeded app data must not mirror the health total's workout pattern**, or every category except the one you
+  steer correlates with mood and the insight picks "More shopping & money, lower mood" for a store screenshot.
