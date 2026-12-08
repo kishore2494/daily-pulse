@@ -1,3 +1,10 @@
+## 2026-12-08 — v288 LIVE: Screen time by app (web side) + "fingerprint or face" wording
+
+- Kishore said "deploy". v288 (tag web-v288), all checks + 4-timezone tests passed. Live smoke test at 360x800
+  with seed data: v288, service worker in control, ☰ ▸ Screen time renders (day view, categories), offline reload
+  0.9 s, no console errors. Per-app counting needs native 126 on Play; older builds show the update note.
+- What's new line waits for 126 on Play (text in the 126 entry below).
+
 ## 2026-12-08 — Build 125 tested on an Android 14 emulator in GitHub Actions; Location demo video made
 
 - inbook offline all day, so the emulator ran in GitHub Actions instead: private repo `kishore2494/daylog-native`,
