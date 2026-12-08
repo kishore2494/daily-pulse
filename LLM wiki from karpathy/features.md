@@ -253,7 +253,7 @@ Contract with the Android side: `RECORDER-SPEC.md`. Code: app.js `SCREEN: RECORD
   3 h (`cap`) and on low storage (`storage`).
 - **Open:** run in the Play app with build 123; History's day page could list that day's recordings.
 
-## Trips — GPS walks, runs and rides (built 2026-12-08, NOT deployed; native build 125)
+## Trips — GPS walks, runs and rides (web side LIVE in v287, 2026-12-08; the Play app needs native build 125; share picture built 2026-12-08, NOT deployed)
 
 Kishore, 2026-12-08: "record trips with phone GPS", "route shape only" (no map tiles, nothing leaves the phone).
 Code: app.js `TRIPS` block (between Recordings-era code and CUSTOM GOALS); native `TripPlugin.java` + `TripService.java`.
@@ -288,10 +288,36 @@ Code: app.js `TRIPS` block (between Recordings-era code and CUSTOM GOALS); nativ
   trip and discards its files (`tripWipe`).
 - **Permissions (native):** fine + coarse location (while in use only, no background location); approximate-only is
   refused with "needs precise location" and a button to Android settings; location off → "Turn on location" button.
+- **Share as a picture (2026-12-08, Kishore: "the route can be made into an image people can post as a WhatsApp
+  status / Instagram story, with a Daylog watermark"):** a **Share** pill in the trip page's header opens a sheet
+  (`#tripshare`, reuses `.sharesheet`'s dark scrim, chips, spinner, so it looks the same in every style and mode):
+  live preview, looks **Dark** / **Light** (1080×1920 stories) / **Sticker** (see-through 1080×1350 PNG, route + numbers +
+  small mark, for laying over a photo; shown on a checkerboard), and **Hide start and end**, ON every time the sheet
+  opens. Picture: kind emoji + `tripTitle` + date and start time, the route (north up, shape kept, smoothed, coloured
+  along its length in the icon's sunset colours, glow on Dark/Light, dark edge on Sticker; start/end dots only when
+  the ends show), the distance big, then moving time · pace (walk/run) or avg speed · climb if > 0 (whole trip, km;
+  the app has no miles setting), and the mark: `icons/icon-192.png` + "Daylog" + "Tracked with Daylog · private
+  life log". Stories keep the top 200 px and bottom 160 px free (story name bar, reply field). Fonts: waits for
+  `document.fonts` (Sora 800, DM Sans 500–700, Twemoji). Nothing new is stored; the look picked is remembered until
+  the app closes (`_tshLook`).
+  - **Hiding (`tripTrim`, picture only, the saved trip is never touched):** the line starts where the route first gets
+    m metres from where it began (as the crow flies) and ends where it was last m2 metres from where it ended, cut
+    exactly there (bisection). m, m2 = 150 + 0–100 m from a hash of the trip id (`tripHideM`): fixed per trip, so the
+    picture is stable, but not a known number to count back from. If that keeps under 40% of the route (laps of a park
+    by home, a short out-and-back) it cuts along the way instead: m (≤30% of the length) at each end.
+  - **Out:** Share → native `DaylogShare.shareFile` (image/png) → else `deliverCard` (shareImage, Web Share with
+    files, a download, the "screenshot it" hint). **Save image** = a download, shown only in a browser (the Play
+    WebView cannot download); in the Play app the only button is Share (Android's share sheet). Share appears in a
+    browser only when `canShare({files:[png]})` says yes. File name `daylog-trip-<day>[-sticker].png`.
+  - Code: app.js TRIPS block ▸ "share a trip as a picture" (`tripXY`, `tripFit`, `tripTrim`, `tripHideM`, `tripMix`,
+    `tripClock`, `tripShareStats`, `tripShareLayout` are pure and tested; `tripSharePaint` draws). Back closes the
+    sheet first (`tripBack`). Seed data (`tools/seed-store-data.js`) now has three made-up trips for screenshots.
+  - Not verified: Android's share sheet itself (headless Chrome only: PNGs, the sheet at 360×800, fake shareFile).
 - **Tests:** unit.js (distance, filter, jitter, jumps, stats, simplify, encode/decode, record building, storage, backup
-  round trip, not in sync, screens at 360 px) and unit-async.js (native engine with a fake plugin: start, pulls,
-  stop, pending after a kill, notification stop, permission paths, busy; web engine with a fake watchPosition,
-  heartbeat recovery, denial).
+  round trip, not in sync, screens at 360 px, share picture: trim, fit, layout, stats, the sheet) and unit-async.js
+  (native engine with a fake plugin: start, pulls, stop, pending after a kill, notification stop, permission paths,
+  busy; web engine with a fake watchPosition, heartbeat recovery, denial; share: native shareFile, shareImage
+  fallback, Web Share, cancel, Save image, the old-build hint).
 - **Open:** deploy (Kishore's "deploy") + Play build 125 (FGS Location form first: store/play-fgs-location-125.md).
   Android Auto Backup copies WebView storage, so `dp.trips` is in Google's device backup like the rest of the journal
   (the native trip files are excluded).

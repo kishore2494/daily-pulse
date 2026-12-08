@@ -4416,6 +4416,38 @@ html:not(.lh-top) .lh-in::before { animation-play-state: paused; }
 .trip-acts .rec-act { flex: 1 1 0; min-width: 0; }
 .trip-hc-l { margin: 2px 0 10px; font-size: 14px; line-height: 1.45; color: var(--text-dim); }
 @media (max-width: 359px) { .trip-kind { font-size: 11px; } .trip-live-t { font-size: 38px; } }
+/* Share a trip as a picture (2026-12-08). The sheet reuses .sharesheet's scrim, head, chips,
+   spinner and hint, so it is the same dark overlay in every style and mode; only its own
+   parts are here. */
+.trip-share { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px;
+  border-radius: 99px; border: 1px solid var(--border-hi); background: var(--bg-input); color: var(--text);
+  font: 600 14px/1 var(--font-ui); cursor: pointer; }
+.trip-share .ic { color: var(--accent-ink, var(--accent)); }
+.trip-share:active { transform: scale(.96); }
+.trip-det-h > span:nth-child(2) { min-width: 0; }
+.tsh-stage { display: grid; place-items: center; }
+.tsh-frame { position: relative; height: min(54vh, 480px); aspect-ratio: 9 / 16; max-width: 100%; border-radius: 14px; overflow: hidden;
+  background: #0d1220; box-shadow: 0 16px 44px rgba(0,0,0,.5); }
+/* the sticker is see-through: a checkerboard behind it says so */
+.tsh-frame.st { aspect-ratio: 4 / 5; background: repeating-conic-gradient(#3b4359 0 25%, #2b3246 0 50%) 0 0 / 24px 24px; }
+.tsh-frame img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.tsh-frame.busy img { opacity: .35; filter: saturate(.5); transition: opacity .15s; }
+.tsh-load { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 16px;
+  text-align: center; color: #b7c2e6; font-size: 13px; font-weight: 600; }
+.tsh-looks .ss-chip { flex: 1 1 0; }
+.tsh-hide { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding: 6px 6px 6px 12px; border-radius: 14px;
+  background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.14); }
+.tsh-hide .at-txt { flex: 1; }
+.tsh-hide .at-lbl { color: #fff; font-weight: 650; }
+.tsh-hide .at-sub { color: #aab6d8; font-size: 12px; line-height: 1.35; margin-top: 2px; }
+#tripshare .at-tog::before { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.28); }
+#tripshare .at-tog .at-knob { background: #c9d2ee; }
+#tripshare .at-tog.on::before { background: color-mix(in srgb, var(--accent) 50%, transparent); border-color: var(--accent); }
+#tripshare .at-tog.on .at-knob { background: #fff; }
+.tsh-acts { display: flex; gap: 8px; margin-top: 12px; }
+.tsh-acts .btn { flex: 1 1 0; min-width: 0; min-height: 48px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.tsh-acts .btn[disabled] { opacity: .55; }
+.tsh-save { background: rgba(255,255,255,.1); color: #fff; border: 1px solid rgba(255,255,255,.24); }
 /* ===== end Trips ===== */
 
 /* ===== Screen time by app (2026-12-08, native build 126): ☰ Menu ▸ Screen time, Log ▸ Health, Stats ▸ Health, a day's page =====

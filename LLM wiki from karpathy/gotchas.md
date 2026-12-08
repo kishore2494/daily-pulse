@@ -519,3 +519,15 @@ internal track.
   hit areas (`data-st-hr`, `data-st-day`).
 - **Seeded app data must not mirror the health total's workout pattern**, or every category except the one you
   steer correlates with mood and the insight picks "More shopping & money, lower mood" for a store screenshot.
+
+## Canvas: a route coloured along its length (trip share picture, 2026-12-08)
+
+- A stored route is Douglas–Peucker simplified, so a straight street is one long step. Colouring step by step
+  then changes colour in visible bands, one per step. Cut long steps into short pieces (≤6 px) before colouring
+  (`tripShareRoute`), and corners stay sharp too (midpoint smoothing over long steps rounds a block into a blob).
+- A glow drawn as a WIDER translucent stroke under the line shows as a dark fringe beside it. Draw the glow
+  stroke at the line's own width (it is hidden under the line) and let `shadowBlur` make the glow.
+- A 1080×1920 PNG with a gradient background is ~1.5 MB (gradients compress badly); the sticker (no
+  background) is ~0.3 MB. Both are fine for the share bridge (base64 through `shareFile`).
+- Seed tracks with white noise per fix look like a shaky hand; a phone's fixes drift slowly. Synthetic routes
+  need correlated wander (`e = e * 0.95 + noise`) to look real.
