@@ -2622,7 +2622,7 @@
        in the push payload. If a future change adds them, this fails before it ships. */
     const s0 = DB.settings(); s0.syncUrl = ''; DB.saveSettings(s0);
     const hSnap = localStorage.getItem('dp.health');
-    localStorage.setItem('dp.health', JSON.stringify({ '2026-01-01': { steps: 9999, hr: 61 } }));
+    localStorage.setItem('dp.health', JSON.stringify({ '2026-01-01': { steps: 9999, hr: 61, rhr: 47, hrv: 83.5, spo2: 96.4, slDeep: 77 } }));
     let captured = null;
     const realFetch = window.fetch;
     window.fetch = (u, o) => { captured = o && o.body; return Promise.resolve({ ok: true }); };
@@ -2634,6 +2634,7 @@
       const sent = JSON.parse(captured);
       ok('Health Connect data is NOT in the sync payload', !('health' in sent));
       ok('and no health reading leaks into it', !/9999|"hr"\s*:\s*61/.test(captured));
+      ok('band data (build 127) stays out of it too', !/83\.5|96\.4|"rhr"|"hrv"|"spo2"|"slDeep"/.test(captured));
       ok('the per-device card shape is not synced', !('cardratio' in sent));
       ok('projects are synced', 'projects' in sent);
       ok('project name tombstones are synced', 'projectnames' in sent);
@@ -5398,9 +5399,10 @@
 
   // ---- Gym ▸ Muscle map: the recovery model behind the 3D figure (crafted days, fixed clock) ----
   (function () {
-    const keys = ['dp.gym', 'dp.gymAt', 'dp.gymcfg', 'dp.gymgroups'];
+    const keys = ['dp.gym', 'dp.gymAt', 'dp.gymcfg', 'dp.gymgroups', 'dp.daycfg', 'dp.entries'];
     const snap = {}; keys.forEach(k => { snap[k] = localStorage.getItem(k); });
-    const selSnap = _bmSel, gvSnap = gymView, gdSnap = gymDate, dtSnap = dashTab;
+    const selSnap = _bmSel, gvSnap = gymView, gdSnap = gymDate, dtSnap = dashTab, gidSnap = gymDayId, toastSnap = window.toast;
+    window.toast = () => {};
     const tap = (sel) => { const el = document.querySelector(sel); if (!el) { ok('the page has ' + sel, false); return false; } el.click(); return true; };
     const at = (d, h, m) => new Date(d + 'T' + String(h).padStart(2, '0') + ':' + String(m || 0).padStart(2, '0') + ':00').getTime();
     const NOW = at('2026-07-15', 12), HR = 3.6e6;
@@ -5465,28 +5467,100 @@
       ok('last trained: today / yesterday / 3 days ago', bmAgo('2026-07-15', '2026-07-15') === 'today' && bmAgo('2026-07-14', '2026-07-15') === 'yesterday' && bmAgo('2026-07-12', '2026-07-15') === '3 days ago');
       ok('colours: just trained red, halfway amber, ready green', bmColor({ state: 'recovering', pct: 0 }) === '#f87171' && bmColor({ state: 'recovering', pct: 0.5 }) === '#fbbf24' && bmColor({ state: 'ready' }) === '#34d399');
 
-      // the card on the Gym screen, and the way in from Stats (live clock: a legs tick an hour ago)
-      localStorage.removeItem('dp.gymgroups'); localStorage.removeItem('dp.gymcfg');
-      const T = todayStr(), hourAgo = Math.max(Date.now() - HR, new Date(T + 'T00:00:00').getTime());
+      // ---- the plan and the body, joined (2026-12-10): pure parts, on the crafted days above ----
+      localStorage.removeItem('dp.gymgroups'); localStorage.removeItem('dp.gymcfg'); localStorage.removeItem('dp.daycfg');
+      const days = WORKOUT_DAYS.map(d => Object.assign({}, d)), D = id => days.find(d => d.id === id);
+      ok('plan ↔ body: a group\'s areas, its own first (triceps before forearms, lats first for back)',
+        same(bmGroupMuscles('chest'), ['chest']) && bmGroupMuscles('triceps').join() === 'triceps,forearms' && bmGroupMuscles('back')[0] === 'lats'
+        && same(bmGroupMuscles('back'), ['lats', 'traps', 'upperback', 'lowerback']) && bmGroupMuscles('core').join() === 'abs,obliques,lowerback' && !bmGroupMuscles('cardio').length && !bmGroupMuscles('').length,
+        [bmGroupMuscles('triceps'), bmGroupMuscles('back'), bmGroupMuscles('core')]);
+      ok('…a plan day: its main group\'s areas, then its abs/sides/core group\'s, no area twice',
+        (() => { const t = gymDayMuscles(D('day6')), t3 = gymDayMuscles(D('day3'));
+          return t.main.join() === 'quads,glutes,hams,calves' && t.all.join() === 'quads,glutes,hams,calves,abs,obliques,lowerback'
+            && t3.all.join() === 'delts,traps,abs,obliques,lowerback' && gymDayMuscles(D('day5')).all.filter(k => k === 'lowerback').length === 1; })(),
+        [gymDayMuscles(D('day6')), gymDayMuscles(D('day3'))]);
+      ok('…the day a date was spent on: the one with the most ticks; un-ticks and old ids do not count',
+        gymDayOfDate({ done: { 'day2/x': true, 'day1/a': true, 'day1/b': true, 'day3/z': false, 'day3/y': false, ex_squat: true } }) === 'day1' && gymDayOfDate({ done: {} }) === null && gymDayOfDate(null) === null);
+      const up1 = gymUpNext(days, gym, '2026-07-15');
+      ok('up next: the day after the last plan day done (Day 6 → round to Day 1); an un-tick today is not a start', up1.day.id === 'day1' && !up1.started && up1.after === 'day6', up1);
+      ok('…a day started on the date is the one shown, as started', (() => { const u = gymUpNext(days, Object.assign({}, gym, { '2026-07-15': { done: { 'day3/shoulder-0': true } } }), '2026-07-15'); return u.day.id === 'day3' && u.started; })());
+      ok('…no gym days yet: Day 1; no plan days: nothing', gymUpNext(days, {}, '2026-07-15').day.id === 'day1' && gymUpNext([], gym, '2026-07-15') === null);
+      ok('…a day since removed from the plan is skipped: the one before it decides',
+        gymUpNext(days, { '2026-07-14': { done: { 'dayX/chest-0': true } }, '2026-07-12': { done: { 'day2/triceps-0': true } } }, '2026-07-15').day.id === 'day3');
+      ok('last done per plan day: the latest date before the open one', (() => { const l = gymLastDone(gym, '2026-07-15'); return l.day6 === '2026-07-14' && l.day1 === '2026-07-11' && l.day3 === '2026-07-13' && l.day4 === '2026-06-20' && !l.day2; })(), gymLastDone(gym, '2026-07-15'));
+      // status and hint, against the crafted model m (legs ~54 h to go, abs ~6 h, the rest ready / never / rested)
+      const s1 = bmDayStatus(D('day1'), m), s6 = bmDayStatus(D('day6'), m), s2 = bmDayStatus(D('day2'), m);
+      ok('day hint: one area still recovering → "Abs still recovering · about 6 h" (not a main muscle)', bmDayHint(s1) === 'Abs still recovering · about 6 h' && !s1.mainRec, [bmDayHint(s1), s1.mainRec]);
+      ok('…three or more → a count and the longest wait', bmDayHint(s6) === '5 muscles still recovering · about 2½ days' && s6.mainRec && s6.rec[0].k !== 'abs', bmDayHint(s6));
+      ok('…two → both names', bmDayHint({ rec: [{ name: 'Chest' }, { name: 'Lower back' }], waitH: 30 }) === 'Chest and lower back still recovering · about 30 h');
+      ok('…all ready (or never trained, or rested 14+ days) → no hint', bmDayHint(s2) === '' && !s2.rec.length && s2.all.join() === 'triceps,forearms,obliques', s2);
+      ok('ready instead: when a main muscle still recovers, the next day whose muscles are all ready (Day 1 has abs recovering → Day 2)', (gymReadyInstead(days, D('day6'), m) || {}).id === 'day2');
+      ok('…and nothing when only a side muscle waits', gymReadyInstead(days, D('day1'), m) === null);
+      ok('a muscle → the plan days that train it, with that group\'s exercises', (() => {
+        const a = gymMusclePlan('abs', days), c = gymMusclePlan('chest', days), cv = gymMusclePlan('calves', days);
+        return a.map(p => p.day.id + ':' + p.gid).join() === 'day1:abs,day3:core,day4:abs,day6:core' && c.length === 1 && c[0].ex[0] === 'Push Up'
+          && cv.length === 1 && cv[0].name === 'Legs & Calf' && !gymMusclePlan('nope', days).length; })(), gymMusclePlan('abs', days).map(p => p.day.id + ':' + p.gid));
+      ok('worked areas from ticks: un-ticks and cardio add none', gymWorkedMuscles({ 'day2/triceps-0': true, 'day2/side-0': false, 'day2/cardio-0': true }).join() === 'triceps,forearms' && !gymWorkedMuscles(null).length);
+      const pc = bmPlanColors(m, s2.all);
+      ok('plan colours: the day\'s own areas at least green (never trained, rested or ready); the rest only while they recover',
+        pc.triceps === BM_READY && pc.forearms === BM_READY && pc.obliques === BM_READY && pc.quads === bmColor(mu.quads) && pc.abs === bmColor(mu.abs)
+        && pc.delts === null && pc.biceps === null && pc.chest === null && pc.lowerback === null, pc);
+      ok('…and a day\'s area that still recovers keeps its recovery colour', bmPlanColors(m, ['abs']).abs === bmColor(mu.abs) && bmColor(mu.abs) !== BM_READY);
+
+      // ---- the Gym screen (live clock): legs ticked an hour ago today on Day 6 ----
+      const T = todayStr(), hourAgo = Math.max(Date.now() - HR, new Date(T + 'T00:00:00').getTime()), $ = s => document.querySelector(s), txt = s => ($(s) || {}).textContent || '';
       localStorage.setItem('dp.gym', JSON.stringify({ [T]: { done: { 'day6/legs-0': true }, log: {} } }));
       localStorage.setItem('dp.gymAt', JSON.stringify({ [T]: { done: { 'day6/legs-0': hourAgo } } }));
       _bmSel = null; navigateTo('gym');
-      ok('Gym screen: the muscle map card with its stage, Front/Back and one row per group', !!document.querySelector('#s-gym #bm-card #bm-stage') && document.querySelectorAll('#s-gym [data-bm-view]').length === 2 && document.querySelectorAll('#s-gym [data-bm-group]').length === BM_ORDER.length);
-      ok('…the legs row says today, once this week, and when it is ready', /today · 1× this week/.test(document.querySelector('[data-bm-group="legs"]').textContent) && /^~\d/.test(document.querySelector('[data-bm-group="legs"] .bm-rr').textContent), document.querySelector('[data-bm-group="legs"]').textContent);
-      tap('[data-bm-group="legs"]');
-      ok('tapping a group shows it: its areas, the load line and the time to ready', /Legs &amp; Calf/.test(document.getElementById('bm-info').innerHTML) && /Quads, Glutes, Hamstrings, Calves/.test(document.getElementById('bm-info').textContent) && /Ready in about/.test(document.getElementById('bm-info').textContent) && document.querySelector('[data-bm-group="legs"]').classList.contains('on'), document.getElementById('bm-info').textContent);
+      ok('Gym: one top card with the body (stage, Front/Back) above the plan; no separate muscle map card', !!$('#s-gym #bm-card.gy-hero #bm-stage') && document.querySelectorAll('#s-gym [data-bm-view]').length === 2
+        && document.querySelectorAll('#s-gym .bm-card').length === 1 && !!$('#s-gym #bm-card + .gy-plan') && !$('#s-gym [data-bm-group]'));
+      ok('…started today: "In progress", that day, Continue with its count, and what was worked', /^In progress/.test(txt('.gy-label')) && /Day 6 · Legs & Calf/.test(txt('.gy-title'))
+        && txt('#gy-start') === 'Continue workout · 1/18' && /Worked today: Quads, glutes, hamstrings and calves/.test(txt('#bm-info')), [txt('.gy-label'), txt('#gy-start'), txt('#bm-info')]);
+      ok('…the figure brightens that day\'s muscles', _bmTargets.join() === 'quads,glutes,hams,calves,abs,obliques,lowerback' && bmSelMuscles().join() === _bmTargets.join());
+      ok('…its areas as chips, coloured like the figure', document.querySelectorAll('#bm-info [data-bm-muscle]').length === 7 && $('#bm-info [data-bm-muscle="quads"]').classList.contains('main') && !$('#bm-info [data-bm-muscle="abs"]').classList.contains('main'));
+      ok('the plan: a row per day, Today on Day 6 and Next on Day 1, each with a small figure', document.querySelectorAll('#s-gym .gy-row[data-gy-day]').length === 6
+        && /Today/.test(txt('.gy-row[data-gy-day="day6"] .gy-badge')) && txt('.gy-row[data-gy-day="day1"] .gy-badge') === 'Next' && document.querySelectorAll('#s-gym .gy-row canvas[data-gy-mini]').length === 6);
+      ok('…and a recovery hint on the day whose muscles still recover', /4 muscles still recovering · about/.test(txt('.gy-row[data-gy-day="day6"] .gy-hint')) && !$('.gy-row[data-gy-day="day1"] .gy-hint'), txt('.gy-row[data-gy-day="day6"] .gy-hint'));
+      ok('…Edit plan is on the plan\'s card', !!$('#s-gym .gy-plan #gym-edit-plan'));
+      tap('#bm-info [data-bm-muscle="quads"]');
+      ok('tap a muscle: when it is ready, when it was trained, and the plan days that train it', _bmSel && _bmSel.k === 'quads' && /Quads/.test(txt('#bm-info .bm-in-h')) && /Last trained today/.test(txt('#bm-info'))
+        && /Ready in about/.test(txt('#bm-info .bm-in-r')) && document.querySelectorAll('#bm-info .gy-mp[data-gy-day]').length === 1 && /Day 6 · Legs & Calf/.test(txt('#bm-info .gy-mp')) && /Free Squats, Leg Press \+3/.test(txt('#bm-info .gy-mp')), txt('#bm-info'));
+      ok('…the figure brightens just that muscle', bmSelMuscles().join() === 'quads');
       tap('[data-bm-clear]');
-      ok('…and ✕ goes back to the summary', _bmSel === null && /Recovering:/.test(document.getElementById('bm-info').textContent));
+      ok('…✕ goes back to the day\'s muscles', _bmSel === null && document.querySelectorAll('#bm-info [data-bm-muscle]').length === 7);
       bmSelect({ t: 'm', k: 'triceps' });
-      ok('a never-trained muscle says which group would fill it in', /Tick a Triceps &amp; Wrist exercise/.test(document.getElementById('bm-info').innerHTML) && /Not trained yet/.test(document.getElementById('bm-info').textContent), document.getElementById('bm-info').textContent);
-      bmSelect(null);
-      ok('Stats ▸ Time has the muscle map line and the way in', (() => { dashTab = 'time'; navigateTo('dash'); return !!document.querySelector('#s-dash .bm-mini [data-bm-open]'); })());
+      ok('a never-trained muscle says so, and which day would train it', /Not trained yet/.test(txt('#bm-info .bm-in-r')) && !$('#bm-info .bm-bar') && $('#bm-info .gy-mp').dataset.gyDay === 'day2', txt('#bm-info'));
+      tap('#bm-info .gy-mp[data-gy-day="day2"]');
+      ok('…tapping that day opens its workout, the same figure on top with the day\'s muscles', gymView === 'day' && gymDayId === 'day2' && !!$('#s-gym .gy-now #bm-stage') && _bmTargets.join() === 'triceps,forearms,obliques'
+        && document.querySelectorAll('#s-gym .gy-now .gy-chip').length === 3 && /Each tick lights up its muscles/.test(txt('.gy-now-l')) && _bmSel === null, txt('.gy-now'));
+      bmSelect({ t: 'm', k: 'chest' });
+      ok('…where a tap on the figure changes nothing', _bmSel === null);
+      tap('[data-ex-toggle="triceps-0"]'); tap('[data-ex-toggle="triceps-1"]');
+      ok('ticking lights the muscles up: they turn "just trained" on the figure and in the chips', _bmModel.muscles.triceps.state === 'recovering' && bmPlanColors(_bmModel, _bmTargets).triceps === bmColor(_bmModel.muscles.triceps)
+        && bmPlanColors(_bmModel, _bmTargets).triceps !== BM_READY && $('.gy-now .gy-chip.lit') && document.querySelectorAll('.gy-now .gy-chip.lit').length === 2 && txt('.gy-now-l') === '2 of 3 muscles lit' && txt('.gy-now .big') === '2/16', [txt('.gy-now-l'), txt('.gy-now .big')]);
+      tap('#gym-save');
+      ok('Finish workout: back to the plan, the top card on today\'s day with its count, Next moves on', gymView === 'home' && /Day 2 · Triceps & Wrist/.test(txt('.gy-title')) && txt('#gy-start') === 'Continue workout · 2/16'
+        && txt('.gy-row[data-gy-day="day3"] .gy-badge') === 'Next' && /Worked today: Triceps and forearms/.test(txt('#bm-info')) && /^In progress/.test(txt('.gy-label')), [txt('.gy-title'), txt('#gy-start'), txt('#bm-info')]);
+      // the body suggests a day: chest ticked yesterday on Day 6, so Day 1 (chest) is up next but chest still recovers
+      localStorage.setItem('dp.gym', JSON.stringify({ [addDays(T, -1)]: { done: { 'day6/chest-0': true }, log: {} } }));
+      localStorage.setItem('dp.gymAt', '{}');
+      navigateTo('gym');
+      ok('up next with a main muscle still recovering: says so, and offers the next day that is ready', /^Up next/.test(txt('.gy-label')) && /Day 1 · Chest/.test(txt('.gy-title')) && txt('#gy-start') === 'Start workout'
+        && /Chest still recovering · about/.test(txt('#bm-info')) && $('[data-gy-pick="day2"]') && /Or Day 2 · Triceps & Wrist: its muscles are ready/.test(txt('[data-gy-pick="day2"]')), [txt('#bm-info'), txt('.gy-alt')]);
+      tap('[data-gy-pick="day2"]');
+      ok('…picking it puts it on top, with the way back', /^Your pick/.test(txt('.gy-label')) && /Day 2 · Triceps & Wrist/.test(txt('.gy-title')) && _bmTargets[0] === 'triceps' && /Day 1 · Chest is next in your plan/.test(txt('[data-gy-pick=""]'))
+        && txt('.gy-row[data-gy-day="day1"] .gy-badge') === 'Next');
+      tap('[data-gy-pick=""]');
+      ok('…and back', /^Up next/.test(txt('.gy-label')) && /Day 1 · Chest/.test(txt('.gy-title')) && _gyPick === null);
+      ok('the Stats line still opens the Gym', (() => { dashTab = 'time'; navigateTo('dash'); return !!document.querySelector('#s-dash .bm-mini [data-bm-open]'); })());
       tap('[data-bm-open]');
-      ok('…which opens the Gym screen at the card', document.getElementById('s-gym').classList.contains('on') && !!document.getElementById('bm-card'));
+      ok('…at its top card', document.getElementById('s-gym').classList.contains('on') && !!document.getElementById('bm-card'));
       localStorage.setItem('dp.gym', '{}');
       ok('no gym days: Stats stays quiet about it', (() => { dashTab = 'time'; navigateTo('dash'); return !document.querySelector('#s-dash .bm-mini'); })());
+      navigateTo('gym');
+      ok('no gym days: Day 1 up next, and the card says how the body fills in', /^Up next/.test(txt('.gy-label')) && /Day 1 · Chest/.test(txt('.gy-title')) && /Tick exercises as you go/.test(txt('#bm-info')) && !$('.gy-hint'));
     } finally {
-      _bmSel = selSnap; gymView = gvSnap; gymDate = gdSnap; dashTab = dtSnap;
+      _bmSel = selSnap; gymView = gvSnap; gymDate = gdSnap; dashTab = dtSnap; gymDayId = gidSnap; _gyPick = null; window.toast = toastSnap;
       keys.forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); });
       navigateTo('today');
     }
@@ -8525,6 +8599,144 @@
       KEYS.forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); });
       logDate = ld; draft = dr; trackedInfo = ti; tourIdx = tIdx; settingsPage = null; dashTab = 'overview';
       reloadCfg(); show('today');
+    }
+  })();
+
+  /* ---------- Band data (Play build 127, 2026-12-10): native fields → store, stages, recovery,
+     patterns' honesty floor, and where it shows ---------- */
+  (function bandTests() {
+    const KEYS = ['dp.health', 'dp.entries', 'dp.settings'];
+    const snap = {}; KEYS.forEach(k => { snap[k] = localStorage.getItem(k); });
+    const capSnap = window.Capacitor, spSnap = settingsPage, dtSnap = dashTab, drSnap = dashRange;
+    try {
+      // -- native reading → store fields
+      const ex0 = healthExtraFields(null, {});
+      ok('band: no reading, nothing switched on → every extra key present and null', HEALTH_EXTRA_KEYS.every(k => k in ex0 && ex0[k] === null));
+      const raw = { restingHeartRate: 57.6, hrvRmssdMs: 48.26, spo2Pct: 96.44, respiratoryRate: 14.27, skinTempDeltaC: -0.234, activeCaloriesKcal: 512.7, vo2Max: 44.06,
+        sleepDeepMin: 62, sleepLightMin: 221, sleepRemMin: 95, sleepAwakeMin: 18 };
+      const exOff = healthExtraFields(raw, { band: false, sleep: true });
+      ok('band: the switch off stores no band number, but the night\'s stages still come with sleep',
+        BAND_TYPES.every(t => exOff[t.f] === null) && exOff.slDeep === 62 && exOff.slLight === 221 && exOff.slRem === 95 && exOff.slAwake === 18, exOff);
+      const exOn = healthExtraFields(raw, { band: true, sleep: false });
+      ok('band: switched on, each number is kept, rounded to what the band can tell',
+        exOn.rhr === 58 && exOn.hrv === 48.3 && exOn.spo2 === 96.4 && exOn.resp === 14.3 && exOn.skinT === -0.23 && exOn.akcal === 513 && exOn.vo2 === 44.1, exOn);
+      ok('band: sleep off → no stages', HEALTH_STAGE_KEYS.every(k => exOn[k] === null));
+      const bad = healthExtraFields({ restingHeartRate: 300, hrvRmssdMs: 0, spo2Pct: 120, respiratoryRate: 'x', skinTempDeltaC: 12, activeCaloriesKcal: -5, vo2Max: NaN }, { band: true });
+      ok('band: a reading that cannot be true is no reading', BAND_TYPES.every(t => bad[t.f] === null), bad);
+      ok('band: a night with no deep, light or REM is not "staged" (a tracker that only writes asleep)',
+        HEALTH_STAGE_KEYS.every(k => healthExtraFields({ sleepAwakeMin: 40 }, { sleep: true })[k] === null));
+      ok('band: stages adding up to more than a day are dropped', HEALTH_STAGE_KEYS.every(k => healthExtraFields({ sleepDeepMin: 900, sleepLightMin: 600 }, { sleep: true })[k] === null));
+
+      // -- stages
+      const st = sleepStagesOf({ slDeep: 60, slLight: 240, slRem: 90, slAwake: 30 });
+      ok('stages: totals (asleep = deep + light + REM; total adds awake)', st && st.asleep === 390 && st.total === 420 && st.deep === 60, st);
+      ok('stages: an unstaged night → null', sleepStagesOf({ sleepMin: 420 }) === null && sleepStagesOf(null) === null);
+      const av = sleepStagesAvg({ a: { slDeep: 60, slLight: 240, slRem: 90, slAwake: 30 }, b: { slDeep: 100, slLight: 200, slRem: 110, slAwake: 10 }, c: { sleepMin: 400 } }, ['a', 'b', 'c', 'd']);
+      ok('stages: the average night counts only staged nights', av && av.n === 2 && av.deep === 80 && av.rem === 100 && av.awake === 20, av);
+      ok('stages: no staged night → no average', sleepStagesAvg({ c: { sleepMin: 400 } }, ['c']) === null);
+      const bar = sleepStageBarHTML(st);
+      ok('stages: one bar, four labelled parts, minutes and share of sleep, readable by a screen reader',
+        (bar.match(/<i style/g) || []).length === 4 && /Deep <b>1h00m<\/b> <small>15%<\/small>/.test(bar) && /aria-label="Sleep stages: Deep 1h00m, Light 4h00m, REM 1h30m, Awake 29m|aria-label="Sleep stages: Deep 1h00m, Light 4h00m, REM 1h30m, Awake 30m/.test(bar), bar);
+      ok('stages: nothing to draw → empty', sleepStageBarHTML(null) === '');
+
+      // -- baseline and recovery (fixed dates: no dependence on today or the timezone)
+      const D = '2026-03-15', hs = {};
+      for (let i = 1; i <= 30; i++) hs[addDays(D, -i)] = { rhr: 60 + (i % 3) - 1, hrv: 50 + ((i % 5) - 2) * 2 };   // rhr 59–61, hrv 46–54
+      hs[addDays(D, -29)].rhr = 200;   // outside the 28 days: must not count
+      const b = healthBaseline(hs, 'rhr', D);
+      ok('baseline: the 28 days before, the day itself left out', b.n === 28 && b.med === 60, b);
+      hs[D] = { rhr: 999 };
+      ok('baseline: …so today\'s own reading never moves its own usual', healthBaseline(hs, 'rhr', D).med === 60);
+      const few = {}; for (let i = 1; i <= 6; i++) few[addDays(D, -i)] = { rhr: 60 }; few[D] = { rhr: 58 };
+      ok('baseline: fewer than 7 days → no usual yet', healthBaseline(few, 'rhr', D).med === null && healthBaseline(few, 'rhr', D).n === 6);
+      const rdFew = bandReadiness(few, D);
+      ok('recovery: learning while the baseline is short, and says how many days are left', rdFew && rdFew.state === null && rdFew.need === 1, rdFew);
+      ok('recovery: its words say so, without a verdict', /learning your usual/.test(bandReadinessText(rdFew).head) && /1 more/.test(bandReadinessText(rdFew).sub));
+      ok('recovery: no resting HR or HRV that day → nothing at all', bandReadiness(hs, '2026-03-16') === null && bandReadinessText(null) === null);
+      const at = (rhr, hrv) => { hs[D] = { rhr, hrv }; return bandReadiness(hs, D); };
+      ok('recovery: inside the normal swing (1 bpm, 2 ms) reads as usual', at(61, 52).state === 'usual');
+      ok('recovery: the swing has a floor: 2 bpm over a steady 60 is still usual', at(62, 50).state === 'usual');
+      ok('recovery: lower resting HR + higher HRV → better', at(55, 62).state === 'better');
+      ok('recovery: higher resting HR + lower HRV → worse', at(66, 38).state === 'worse');
+      ok('recovery: one up, one down → mixed, not averaged away', at(66, 62).state === 'mixed');
+      hs[D] = { hrv: 62 };
+      ok('recovery: HRV alone still works, and only HRV is shown', bandReadiness(hs, D).state === 'better' && bandReadiness(hs, D).parts.length === 1);
+      hs[D] = { rhr: 55, hrv: 62 };
+      const tx = bandReadinessText(bandReadiness(hs, D));
+      ok('recovery: plain words, the two numbers and their usual values', tx.head === 'More recovered than usual' && /Resting HR <b>55<\/b> bpm · usual 60/.test(tx.sub) && /HRV <b>62<\/b> ms · usual 50/.test(tx.sub), tx);
+      ok('recovery: no fake precision (no score, no percentage)', !/%|score|\/100/i.test(tx.head + tx.sub));
+      ok('recovery: the how-it-works text says it is not medical advice', /not medical advice/.test(BAND_READY_HOW) && /median/.test(BAND_READY_HOW));
+
+      // -- the Patterns floor (healthSplit) and the patterns themselves
+      const E = {}, H = {};
+      for (let i = 0; i < 14; i++) { const d = addDays(D, -i), hi = i % 2 === 0;
+        H[d] = { hrv: hi ? 60 + i : 30 + i }; E[d] = { energy: hi ? 8 + (i % 3) * 0.3 : 5 + (i % 3) * 0.3, mood: 6 }; }
+      const s1 = healthSplit(H, E, 'hrv', 'energy');
+      ok('split: 7 + 7 days on your own median, a clear gap → a finding', s1 && s1.nHi === 7 && s1.nLo === 7 && s1.ok && s1.diff > 2.5, s1);
+      const H5 = {}, E5 = {}; Object.keys(H).slice(0, 10).forEach(d => { H5[d] = H[d]; E5[d] = E[d]; });
+      ok('split: 5 days a side is below the floor → nothing', healthSplit(H5, E5, 'hrv', 'energy') === null);
+      const En = {}; Object.keys(E).forEach((d, i) => { En[d] = { energy: 5 + (i % 4) }; });   // energy unrelated to HRV
+      const s2 = healthSplit(H, En, 'hrv', 'energy');
+      ok('split: a gap inside its own noise is not a finding', s2 && !s2.ok, s2);
+      const Hflat = {}; Object.keys(H).forEach(d => { Hflat[d] = { hrv: 50 }; });
+      ok('split: no spread in the health number → nothing', healthSplit(Hflat, E, 'hrv', 'energy') === null);
+      const Esh = {}; Object.keys(E).forEach(d => { Esh[addDays(d, 1)] = E[d]; });
+      const s3 = healthSplit(H, Esh, 'hrv', 'energy', 1);
+      ok('split: shift 1 compares with the next day', s3 && s3.ok && Math.abs(s3.diff - s1.diff) < 1e-9);
+      localStorage.setItem('dp.health', JSON.stringify(H)); localStorage.setItem('dp.entries', JSON.stringify(E));
+      const pats = computePatterns();
+      ok('patterns: two weeks of band data with a real link → "Higher-HRV mornings"', pats.some(p => /Higher-HRV mornings: energy \+/.test(p.head)), pats.map(p => p.head));
+      localStorage.setItem('dp.health', JSON.stringify(H5)); localStorage.setItem('dp.entries', JSON.stringify(E5));
+      ok('patterns: …and nothing from 10 days', !computePatterns().some(p => /HRV|resting heart|deep sleep/i.test(p.head)));
+
+      // -- where it shows
+      const T0 = todayStr(), HS = {};
+      for (let i = 1; i <= 10; i++) HS[addDays(T0, -i)] = { steps: 6000, rhr: 60, hrv: 50, slDeep: 70, slLight: 230, slRem: 90, slAwake: 20, spo2: 96.5, resp: 14.2, skinT: 0.1, akcal: 400, vo2: 43.2 };
+      HS[T0] = { steps: 4000, rhr: 55, hrv: 63, slDeep: 80, slLight: 220, slRem: 100, slAwake: 15, spo2: 97.1, resp: 13.9, skinT: -0.2, akcal: 120, vo2: 43.4 };
+      localStorage.setItem('dp.health', JSON.stringify(HS)); localStorage.setItem('dp.entries', '{}');
+      const setAT = p => { const s = DB.settings(); s.autoTrack = Object.assign({}, AUTOTRACK_DEF, p); DB.saveSettings(s); };
+      setAT({});
+      ok('band: off by default (existing users see no change)', autoTrackCfg().band === false);
+      ok('Log card: band off → no recovery line', !/hb-ready/.test(healthCardHTML()));
+      setAT({ band: true });
+      const card = healthCardHTML();
+      ok('Log card: band on → one recovery line with resting HR and HRV', (card.match(/class="hb-ready/g) || []).length === 1 && /More recovered than usual/.test(card) && /Resting HR <b>55<\/b>/.test(card), card);
+      ok('Log card: …and no other band number crowds it', !/SpO|VO₂|breath/i.test(card));
+      const day = historyDayHTML(T0);
+      ok('day page: "Sleep & body" with the stage bar, recovery and the band numbers', /Sleep &amp; body/.test(day) && /slst-bar/.test(day) && /hb-ready/.test(day) && /Blood oxygen/.test(day) && /97\.1 %/.test(day) && /−0\.20 °C vs usual/.test(day), day.slice(0, 200));
+      setAT({ band: false });
+      const dayOff = historyDayHTML(T0);
+      ok('day page: band off → stages still (they come with sleep), no band numbers', /slst-bar/.test(dayOff) && !/Blood oxygen|hb-ready/.test(dayOff));
+      setAT({ band: true });
+      dashTab = 'health'; dashRange = 30; renderDash();
+      const dash = document.getElementById('s-dash').innerHTML;
+      ok('Stats ▸ Health: sleep stages, recovery and band averages with trends', /Sleep stages/.test(dash) && /Recovery/.test(dash) && /Band data/.test(dash) && /Resting heart rate/.test(dash) && /HRV/.test(dash) && /How this is worked out/.test(dash));
+      ok('Stats ▸ Health: VO₂ max is called the band\'s estimate', /VO₂ max is your band's estimate/.test(dash));
+      setAT({ band: false }); renderDash();
+      ok('Stats ▸ Health: band off → no band cards', !/Band data|Recovery/.test(document.getElementById('s-dash').innerHTML));
+
+      // -- Settings ▸ Auto-tracking: the browser, an older Play build, build 127
+      setAT({});
+      const track = () => { settingsPage = 'tracking'; renderSettings(); return document.querySelector('#s-settings [data-band-toggle]'); };
+      delete window.Capacitor;
+      let tg = track();
+      ok('settings (browser): a Band data switch, off, usable', !!tg && !tg.disabled && tg.getAttribute('aria-checked') === 'false');
+      window.Capacitor = { Plugins: { HealthConnect: { isAvailable: () => Promise.resolve({}) } } };
+      tg = track();
+      ok('settings (Play build ≤ 126): the switch is greyed out and says it needs the update', !!tg && tg.disabled && /Needs the latest Daylog update/.test(document.getElementById('s-settings').textContent));
+      ok('…and bandPlugin() is null there', bandPlugin() === null);
+      setAT({ band: true }); tg = track();
+      ok('settings (Play build ≤ 126, band on from a restored backup): the switch can still go off', !!tg && !tg.disabled && tg.getAttribute('aria-checked') === 'true');
+      setAT({});
+      window.Capacitor = { Plugins: { HealthConnect: { isAvailable: () => Promise.resolve({}), requestBandPermissions: () => new Promise(() => {}), bandPermissionState: () => new Promise(() => {}) } } };
+      tg = track();
+      ok('settings (build 127): the switch is usable and says it asks only when turned on', !!tg && !tg.disabled && /Asks Health Connect only when you turn it on/.test(document.getElementById('s-settings').textContent));
+      ok('settings (build 127): no permission is asked just by opening the page', !document.getElementById('band-ask'));
+    } catch (e) { fail++; R.push('FAIL band data tests threw: ' + (e && e.stack || e)); }
+    finally {
+      KEYS.forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); });
+      window.Capacitor = capSnap; if (window.Capacitor === undefined) delete window.Capacitor;
+      _bandState = null; settingsPage = spSnap; dashTab = dtSnap; dashRange = drSnap;
     }
   })();
 

@@ -5,7 +5,7 @@
 
 'use strict';
 
-const APP_VERSION = 'v292';   // shown in More ▸ About so you can confirm the build on each device
+const APP_VERSION = 'v293';   // shown in More ▸ About so you can confirm the build on each device
 
 /* Corruption-proof localStorage reads: one interrupted write (force-kill mid-save is a
    real Android failure mode) must degrade to defaults, never white-screen the boot. */
@@ -2294,8 +2294,9 @@ function renderDeepSections() {
    Testers get silent web updates; this makes improvements visible so they keep
    giving feedback. Bump WHATS_NEW.v to re-show with new items. */
 const WHATS_NEW = {
-  v: 'w47',
+  v: 'w48',
   items: [
+    '💪 <b>Gym: your plan and your body on one screen</b> — the day up next shows its muscles on the 3D figure and whether they are ready. Each exercise you tick lights its muscles up. Tap a muscle to see when it is ready again and which day of your plan trains it.',
     '💪 <b>Muscle map</b> — a 3D figure on the Gym screen shows which muscles are still recovering and which are ready, from the exercises you tick. Turn it, and tap a muscle to see when you last trained it and when it is ready again.',
     '🌌 <b>Focus opens on Focus space</b> — your scene, sounds and timer, with the tabs still below. Sounds start only when you start a focus or turn them on. Want the plain Pomodoro? Tap <b>Simple timer</b>. Timebox has its own tab.',
     '🌌 <b>Focus space</b> — on the Focus screen, open a calm full-screen scene: an old library, a rainy café, a snow cabin and more, or your own photo. Mix rain, waves, café and other sounds, each with its own volume. Your Pomodoro and today\'s tasks sit on top, and every session still logs as before.',
@@ -4665,7 +4666,7 @@ function openGym() {
   flushGymSave();   // typing for the day being left, before its draft is replaced
   const d = DB.gymDay(gymDate);
   gymDraft = { done: Object.assign({}, d.done), log: Object.assign({}, d.log) };
-  gymView = 'home';
+  gymView = 'home'; _gyPick = null; _bmSel = null; _bmFaced = null;   // the plan opens on the day up next, the body turned to it
   renderGym();
 }
 // Each day's ticks are independent: store keyed by "dayId/exerciseId".
@@ -4708,45 +4709,116 @@ function renderGym() {
   document.getElementById('screen-title').textContent = 'Gym';
   document.getElementById('screen-sub').textContent = isToday ? prettyDate(gymDate) + " · today's workout" : 'Editing ' + prettyDate(gymDate);
   document.getElementById('s-gym').innerHTML = (gymView === 'day') ? gymDayHTML() : gymHomeHTML();
-  if (gymView !== 'day') bodyMapMount();   // the muscle map's 3D figure (see GYM ▸ MUSCLE MAP)
+  bodyMapMount();   // the one body figure, in whichever view is open (see GYM ▸ MUSCLE MAP)
 }
-// HOME: 6 day labels (history-list style)
-function gymLastDayId() {   // the workout day ticked most recently before today's view
-  const g = DB.gym(), ds = Object.keys(g).filter(d => d < gymDate).sort().reverse();
-  for (const d of ds) { const on = Object.keys((g[d] && g[d].done) || {}).filter(k => g[d].done[k]); if (on.length) return on[0].split('/')[0]; }
-  return null;
-}
+/* HOME — one story, top to bottom (Kishore, 2026-12-10: "the 3D body at the bottom and the plan at
+   the top are not connected; people get confused"). The plan and the body are the same thing:
+   a plan day trains some muscles, and the body shows whether they are ready.
+   1. The day up next (or the one started on this date): its muscles bright on the figure, in
+      their recovery colours, with the rest of the body dimmer behind them; tap a muscle for when
+      it is ready and which days train it. One button: Start workout.
+   2. Your plan: every day with its muscles on a small figure, and a hint when they still recover.
+   Editing the plan is one small button on the plan's card. */
+let _gyPick = null;   // a plan day picked over the one up next ("Or Day 3: ready"); this visit only
 function gymHomeHTML() {
-  const lastDay = gymLastDayId();
-  const rows = gymDays().map(d => {
-    const ex = cookedDayEx(d);
-    const done = ex.filter(e => gymDraft.done[dkey(d.id, e.id)]).length;
-    const main = cookedGroupById(d.main);
-    const ab = cookedGroupById(d.ab);
-    return `<div class="day-row" data-day="${d.id}">
-      <div class="day-dot" style="background:${main.color}">${main.emoji}</div>
-      <div class="day-info">
-        <div class="day-name">${escapeHtml(d.name)} · ${escapeHtml(main.name)}${d.id === lastDay ? ' <span class="day-last">last done</span>' : ''}</div>
-        <div class="day-sub">🏃 Cardio · ${ab.emoji} ${escapeHtml(ab.name)}</div>
-      </div>
-      <div class="day-cnt">${done}/${ex.length}</div>
-      <div class="day-go">›</div>
-    </div>`;
-  }).join('');
-  return `
-    <div class="card">
-      <div class="field"><label>Date</label><input type="date" id="gym-date" value="${gymDate}" max="${todayStr()}"></div>
-      <div class="progress-ring">
-        <div class="big">🔥 ${gymStreak()}</div>
-        <div><div style="font-weight:600">day gym streak</div><div class="hint">Tap a day to start 👇</div></div>
-      </div>
+  const days = gymDays(), m = _bmModel = bodyMapModel();
+  const up = gymUpNext(days, Object.assign({}, DB.gym(), { [gymDate]: gymDraft }), gymDate);
+  if (!up) {
+    _bmTargets = []; _gyCtx = null;
+    return `<div class="card"><div class="hint">No days in your plan.</div></div>
+      <button class="back-btn" id="gym-edit-plan">✎ Edit plan</button>`;
+  }
+  const picked = !up.started && _gyPick ? days.find(d => d.id === _gyPick) : null;
+  const day = picked || up.day, st = bmDayStatus(day, m);
+  _bmTargets = st.all; _gyCtx = { day, st, up };
+  const n = days.length, after = up.started && n > 1 ? days[(days.indexOf(up.day) + 1) % n].id : null;
+  const last = gymLastDone(DB.gym(), gymDate);
+  const rows = days.map(d => gyRowHTML(d, m, d.id === up.day.id ? (up.started ? 'Today' : 'Next') : d.id === after ? 'Next' : '', last[d.id])).join('');
+  return `${gyHeroHTML(days, up, picked, day, st, m)}
+    <div class="card gy-plan">
+      <div class="gy-plan-h"><h2>Your plan <span class="hint">${plural(n, 'day')}, in turn</span></h2>
+        <button class="gy-edit" id="gym-edit-plan">✎ Edit plan</button></div>
+      ${rows}
     </div>
-    <div class="card" style="padding:4px 16px">${rows}</div>
-    <button class="back-btn" id="gym-edit-plan">✎ Edit days &amp; exercises</button>
-    ${bodyMapCardHTML()}
+    <div class="hint gy-note">Recovery is an estimate, counted from when you tick each exercise (a day filled in later counts from midday): about 72 h for legs, back and chest, 48 h for arms and shoulders, 24–36 h for abs, sides and core. Your own body may differ.</div>
     <div style="height:14px"></div>`;
 }
-// DAY: that day's workouts on the next page
+function gyHeroHTML(days, up, picked, day, st, m) {
+  const main = cookedGroupById(day.main), ab = cookedGroupById(day.ab), ex = cookedDayEx(day);
+  const done = ex.filter(e => gymDraft.done[dkey(day.id, e.id)]).length, full = ex.length > 0 && done === ex.length;
+  const isToday = gymDate === todayStr(), streak = gymStreak();
+  const label = up.started ? (full ? 'Done' : 'In progress') : picked ? 'Your pick' : 'Up next';   // the date is on its chip
+  const dn = d => escapeHtml(d.name) + ' · ' + escapeHtml(cookedGroupById(d.main).name);
+  const alt = up.started ? null : picked ? up.day : gymReadyInstead(days, day, m);
+  const altBtn = !alt ? '' : picked
+    ? `<button class="gy-alt" data-gy-pick="">← ${dn(alt)} is next in your plan</button>`
+    : `<button class="gy-alt" data-gy-pick="${escapeHtml(alt.id)}">Or ${dn(alt)}: its muscles are ready ›</button>`;
+  const btn = full ? `<button class="btn btn-ghost" id="gy-start" data-gy-day="${escapeHtml(day.id)}">Done ✓ · open the workout</button>`
+    : `<button class="btn btn-primary" id="gy-start" data-gy-day="${escapeHtml(day.id)}">${done ? `Continue workout · ${done}/${ex.length}` : 'Start workout'}</button>`;
+  const face = f => `<button class="seg-btn${_bmFace === f ? ' on' : ''}" data-bm-view="${f}" aria-pressed="${_bmFace === f}">${f === 'front' ? 'Front' : 'Back'}</button>`;
+  const names = st.all.map(k => m.muscles[k].name).join(', ');
+  return `<div class="card bm-card gy-hero" id="bm-card">
+    <div class="gy-top"><span class="gy-label">${label}${streak ? ` <span class="gy-streak">· 🔥 ${streak}-day streak</span>` : ''}</span>
+      <label class="gy-date">${isToday ? 'Today' : escapeHtml(prettyDate(gymDate))} ▾<input type="date" id="gym-date" value="${gymDate}" max="${todayStr()}" aria-label="Workout date"></label></div>
+    <div class="gy-title">${dn(day)}</div>
+    <div class="gy-sub">+ ${ab.emoji} ${escapeHtml(ab.name)} · 🏃 Cardio · ${plural(ex.length, 'exercise')}</div>
+    <div class="gy-body">
+      <div class="gy-fig">
+        <div class="bm-stage" id="bm-stage" role="img" aria-label="${escapeHtml('A 3D body. Bright: the muscles this workout trains' + (names ? ' (' + names + ')' : '') + ', coloured by how recovered they are. The list beside it says the same.')}"></div>
+        <div class="seg-row bm-seg">${face('front')}${face('back')}</div>
+      </div>
+      <div class="gy-side" id="bm-info" aria-live="polite">${gyInfoHTML(m, day, st, up)}</div>
+    </div>
+    <div class="bm-legend"><span><i class="grad"></i>Just trained → ready</span>${st.all.length ? '<span>Tap a muscle for more</span>' : ''}</div>
+    ${btn}${altBtn}
+  </div>`;
+}
+/* Beside the figure: the day's muscles, how ready they are (or the muscle tapped). */
+function gyInfoHTML(m, day, st, up) {
+  if (_bmSel && m.muscles[_bmSel.k]) return gyMuscleInfoHTML(_bmSel.k, m);
+  const cols = bmPlanColors(m, st.all);
+  const chips = st.all.map(k => `<button class="gy-chip${st.main.includes(k) ? ' main' : ''}" data-bm-muscle="${k}"><i${cols[k] ? ` style="background:${cols[k]}"` : ' class="none"'}></i>${escapeHtml(m.muscles[k].name)}</button>`).join('');
+  const worked = up && up.started ? gymWorkedMuscles(gymDraft.done).filter(k => m.muscles[k]) : [];
+  const lines = [];
+  if (!st.main.length && day.main !== 'cardio') lines.push(`“${escapeHtml(cookedGroupById(day.main).name)}” is not on the figure: its name does not say which muscle.`);
+  const wt = worked.filter(k => st.all.includes(k)), when = gymDate === todayStr() ? 'today' : 'that day';
+  if (wt.length && wt.length === st.all.length) lines.push(`<span class="gy-done">All worked ${when}</span>`);
+  else if (worked.length) lines.push(`<span class="gy-done">Worked ${when}: ${escapeHtml(bmNameList((wt.length ? wt : worked).map(k => m.muscles[k].name)))}</span>`);
+  else if (!m.any) lines.push('Tick exercises as you go: each muscle lights up, then fades back to green as it recovers.');
+  else if (st.rec.length) lines.push(`<span class="gy-wait">${escapeHtml(bmDayHint(st))}</span>`);
+  else if (st.all.length) lines.push('<span class="gy-ok">All ready</span>');
+  return `${chips ? `<div class="gy-side-h">Trains</div><div class="gy-chips">${chips}</div>` : ''}<div class="bm-in-l">${lines.join('<br>')}</div>`;
+}
+const gyExList = a => a.slice(0, 2).join(', ') + (a.length > 2 ? ' +' + (a.length - 2) : '');
+function gyMuscleInfoHTML(k, m) {
+  const r = m.muscles[k], plan = gymMusclePlan(k, gymDays()), col = bmColor(r);
+  const rows = plan.length ? plan.map(p => `<button class="gy-mp" data-gy-day="${escapeHtml(p.day.id)}">
+      <span class="gy-mp-n"><span>${escapeHtml(p.day.name)} · ${escapeHtml(p.name)}</span><span class="gy-mp-x">${escapeHtml(gyExList(p.ex))}</span></span><span class="day-go">›</span></button>`).join('')
+    : '<div class="bm-in-tip">No day in your plan trains it yet.</div>';
+  return `<div class="bm-in-h"><b>${escapeHtml(r.name)}</b><button class="bm-x" data-bm-clear aria-label="Back to the workout's muscles">✕</button></div>
+    ${r.state === 'never' ? '' : `<div class="bm-bar"><span style="width:${r.state === 'recovering' ? Math.round(r.pct * 100) : 100}%;background:${col || 'var(--text-faint)'}"></span></div>`}
+    <div class="bm-in-r">${escapeHtml(bmReadyText(r, m.now))}</div>
+    ${r.state === 'never' ? '' : `<div class="gy-load">${escapeHtml(bmLoadLine(r, m))}</div>`}
+    <div class="gy-side-h gy-mp-h">In your plan</div>${rows}`;
+}
+/* A plan row: its muscles on a small figure (drawn once body3d.js is in; the emoji until then),
+   when it was last done, and a hint when its muscles still recover. */
+function gyRowHTML(d, m, badge, lastD) {
+  const main = cookedGroupById(d.main), ab = cookedGroupById(d.ab), ex = cookedDayEx(d);
+  const done = ex.filter(e => gymDraft.done[dkey(d.id, e.id)]).length, st = bmDayStatus(d, m), hint = bmDayHint(st);
+  const sub = '+ ' + ab.emoji + ' ' + escapeHtml(ab.name) + (lastD ? ' · last done ' + bmAgo(lastD, gymDate) : '');
+  return `<button class="day-row gy-row" data-gy-day="${escapeHtml(d.id)}">
+    <span class="gy-mini" style="--gc:${main.color || 'var(--accent)'}"><canvas data-gy-mini="${escapeHtml(d.id)}" aria-hidden="true"></canvas><span class="gy-mini-e">${main.emoji}</span></span>
+    <span class="day-info">
+      <span class="day-name">${escapeHtml(d.name)} · ${escapeHtml(main.name)}${badge ? ` <span class="gy-badge${badge === 'Today' ? ' today' : ''}">${badge}</span>` : ''}</span>
+      <span class="day-sub">${sub}</span>
+      ${hint ? `<span class="gy-hint">${escapeHtml(hint)}</span>` : ''}
+    </span>
+    ${done ? `<span class="day-cnt">${done}/${ex.length}</span>` : ''}
+    <span class="day-go">›</span>
+  </button>`;
+}
+// DAY: that day's workout. The same figure sits at the top: its muscles light up as you tick.
 function gymDayHTML() {
   const days = gymDays();
   const day = days.find(d => d.id === gymDayId) || days[0];
@@ -4754,17 +4826,27 @@ function gymDayHTML() {
   const blocks = cookedBlocks(day);
   const ex = cookedDayEx(day);
   const done = ex.filter(e => gymDraft.done[dkey(day.id, e.id)]).length;
+  const m = _bmModel = bodyMapModel(), st = bmDayStatus(day, m), cols = bmPlanColors(m, st.all);
+  _bmTargets = st.all; _gyCtx = null; _bmSel = null;
+  const worked = gymWorkedMuscles(gymDraft.done).filter(k => st.all.includes(k));
+  const chips = st.all.map(k => `<span class="gy-chip${worked.includes(k) ? ' lit' : ''}"><i${cols[k] ? ` style="background:${cols[k]}"` : ' class="none"'}></i>${escapeHtml(m.muscles[k].name)}</span>`).join('');
+  const line = done ? (st.all.length && worked.length === st.all.length ? 'Every muscle of this workout is lit.' : worked.length ? `${worked.length} of ${st.all.length} muscles lit` : '')
+    : st.rec.length ? bmDayHint(st) : st.all.length ? 'Each tick lights up its muscles.' : '';
   const blockCards = blocks.map(b => `
     <div class="card">
       <h2><span style="color:${b.color}">${b.title}</span> <span class="hint">${b.exercises.filter(e=>gymDraft.done[dkey(day.id, e.id)]).length}/${b.exercises.length} · tap for how-to</span></h2>
       ${b.exercises.map(exRow).join('')}
     </div>`).join('');
   return `
-    <button class="back-btn" id="gym-back">← All workouts</button>
-    <div class="card">
-      <div class="progress-ring">
+    <button class="back-btn" id="gym-back">← Your plan</button>
+    <div class="card bm-card gy-now">
+      <div class="bm-stage" id="bm-stage" role="img" aria-label="${escapeHtml('A 3D body: the muscles this workout trains, lit as you tick their exercises.')}"></div>
+      <div class="gy-now-t">
         <div class="big">${done}/${ex.length}</div>
-        <div><div style="font-weight:600">${day.name} · ${escapeHtml(main.name)}</div><div class="hint">🔥 ${gymStreak()} day streak · ${prettyDate(gymDate)}</div></div>
+        <div class="gy-now-n">${escapeHtml(day.name)} · ${escapeHtml(main.name)}</div>
+        <div class="hint">🔥 ${gymStreak()} day streak · ${prettyDate(gymDate)}</div>
+        ${chips ? `<div class="gy-chips">${chips}</div>` : ''}
+        ${line ? `<div class="gy-now-l${!done && st.rec.length ? ' gy-wait' : ''}">${escapeHtml(line)}</div>` : ''}
       </div>
     </div>
     ${blockCards}
@@ -4773,16 +4855,20 @@ function gymDayHTML() {
     <div style="height:14px"></div>`;
 }
 document.addEventListener('click', async (ev) => {
-  const grp = ev.target.closest('[data-day]');
-  if (grp) { gymDayId = grp.dataset.day; gymView = 'day'; renderGym(); window.scrollTo(0, 0); return; }
+  const grp = ev.target.closest('#s-gym [data-gy-day]');
+  if (grp) { gymDayId = grp.dataset.gyDay; gymView = 'day'; _bmSel = null; renderGym(); window.scrollTo(0, 0); return; }
+  const pk = ev.target.closest('#s-gym [data-gy-pick]');
+  if (pk) { _gyPick = pk.dataset.gyPick || null; _bmSel = null; renderGym(); return; }
   if (ev.target.id === 'gym-back') { gymView = 'home'; renderGym(); window.scrollTo(0, 0); return; }
   if (ev.target.id === 'gym-edit-plan') { customPage = 'gym'; _customFrom = 'gym'; show('custom'); return; }
+  if (ev.target.id === 'gym-date') { try { ev.target.showPicker(); } catch (e) {} return; }   // the date chip is the input itself
   const tg = ev.target.closest('[data-ex-toggle]');
   if (tg) { const k = dkey(gymDayId, tg.dataset.exToggle); gymDraft.done[k] = !gymDraft.done[k]; persistGym(true); renderGym(); return; }
   const op = ev.target.closest('[data-ex-open]');
   if (op) { const k = dkey(gymDayId, op.dataset.exOpen); if (openExr.has(k)) openExr.delete(k); else openExr.add(k); renderGym(); return; }
   if (ev.target.id === 'gym-save') {
     const entry = persistGym(false);
+    gymView = 'home'; _bmSel = null; renderGym(); window.scrollTo(0, 0);   // back to the plan: the body lit by what was done
     toast('Workout done 💪');
     const sent = await syncEntry(gymDate, entry);
     if (sent) toast('Sent to your Sheet 📤');
@@ -4901,19 +4987,123 @@ function bmState(r, today, now) {
   if (bmDays(r.lastD, today) >= 14) return 'rest';
   return now < r.readyAt ? 'recovering' : 'ready';
 }
+/* ---- the plan and the body, joined (2026-12-10) ----
+   One mapping serves the figure, the plan rows and the tap-a-muscle panel: a tick → its group
+   (bmExGroup), a group → the areas it trains (bmGroupMuscles), a plan day → its main group's
+   areas, then its abs/sides/core group's (gymDayMuscles). */
+// The group's own area comes first: "Triceps, Forearms", not "Forearms, Triceps".
+const BM_LEAD = { chest: 'chest', shoulder: 'delts', biceps: 'biceps', triceps: 'triceps', back: 'lats', legs: 'quads', abs: 'abs', side: 'obliques', core: 'abs' };
+function bmGroupMuscles(gid) {
+  if (!gid || gid === 'cardio') return [];
+  if (BM_ORDER.includes(gid)) {
+    const ks = BM_MUSCLES.filter(m => m.g.includes(gid)).map(m => m.k), lead = BM_LEAD[gid];
+    return ks.includes(lead) ? [lead].concat(ks.filter(k => k !== lead)) : ks;
+  }
+  const g = gymGroups().find(x => x && x.id === gid);
+  return g ? bmNameMuscles(g.name + ' ' + (g.emoji || '')) : [];
+}
+function bmExGroups() {   // custom exercise id → its group id
+  const cust = objOf(gymCfg().custom), map = {};
+  Object.keys(cust).forEach(gid => (Array.isArray(cust[gid]) ? cust[gid] : []).forEach(x => { if (x && x.id) map[x.id] = gid; }));
+  return map;
+}
+const bmExGroup = (id, map) => (WORKOUT_BY_ID[id] && WORKOUT_BY_ID[id].group) || (map || {})[id] || BM_LEGACY[id] || null;
+function gymDayMuscles(day) {
+  const main = bmGroupMuscles(day && day.main), all = main.slice();
+  bmGroupMuscles(day && day.ab).forEach(k => { if (!all.includes(k)) all.push(k); });
+  return { main, all };
+}
+// The areas a set of ticks ({ "day2/triceps-0": true, … }) has worked.
+function gymWorkedMuscles(done) {
+  done = objOf(done); const map = bmExGroups(), out = [];
+  Object.keys(done).forEach(k => { if (done[k]) bmGroupMuscles(bmExGroup(k.split('/').pop(), map)).forEach(x => { if (!out.includes(x)) out.push(x); }); });
+  return out;
+}
+// The plan day a date was spent on: the one with the most ticks that day (null = none).
+function gymDayOfDate(gd) {
+  const done = objOf(objOf(gd).done), n = {}; let best = null;
+  Object.keys(done).forEach(k => { if (done[k] && k.includes('/')) { const id = k.split('/')[0]; n[id] = (n[id] || 0) + 1; } });
+  Object.keys(n).forEach(id => { if (!best || n[id] > n[best]) best = id; });
+  return best;
+}
+/* The plan day the Gym puts first for `date`: the one already started that date; else the one
+   after the last plan day done before it (the plan goes round); else the first. */
+function gymUpNext(days, gym, date) {
+  if (!Array.isArray(days) || !days.length) return null;
+  gym = objOf(gym);
+  const byId = id => days.find(d => d.id === id), on = gymDayOfDate(gym[date]);
+  if (on && byId(on)) return { day: byId(on), started: true };
+  const past = Object.keys(gym).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && d < date).sort().reverse();
+  for (const d of past) {
+    const id = gymDayOfDate(gym[d]); if (!id || !byId(id)) continue;   // a day since removed from the plan: look further back
+    return { day: days[(days.indexOf(byId(id)) + 1) % days.length], started: false, after: id, afterD: d };
+  }
+  return { day: days[0], started: false };
+}
+// plan day id → the latest date before `date` with a tick of it
+function gymLastDone(gym, date) {
+  gym = objOf(gym); const out = {};
+  Object.keys(gym).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && d < date).sort().forEach(d => {
+    const done = objOf(objOf(gym[d]).done);
+    Object.keys(done).forEach(k => { if (done[k] && k.includes('/')) out[k.split('/')[0]] = d; });
+  });
+  return out;
+}
+/* A plan day against the body now: its areas (main group's first), the ones still recovering
+   (longest wait first), how long until the last is ready, and whether a main one is among them. */
+function bmDayStatus(day, m) {
+  const t = gymDayMuscles(day);
+  const rec = t.all.map(k => m.muscles[k]).filter(r => r && r.state === 'recovering').sort((a, b) => b.readyAt - a.readyAt);
+  return { main: t.main, all: t.all, rec, waitH: rec.length ? Math.max(0, (rec[0].readyAt - m.now) / 3.6e6) : 0, mainRec: rec.some(r => t.main.includes(r.k)) };
+}
+const bmNameList = a => a.map((s, i) => i ? s.toLowerCase() : s).join(', ').replace(/, ([^,]*)$/, ' and $1');
+// "Chest still recovering · about 18 h" / "Abs and obliques …" / "3 muscles …"; '' when all are ready
+function bmDayHint(st) {
+  if (!st || !st.rec.length) return '';
+  return (st.rec.length > 2 ? st.rec.length + ' muscles' : bmNameList(st.rec.map(r => r.name))) + ' still recovering · ' + bmHours(st.waitH);
+}
+/* When the day up next would load one of its MAIN muscles while it still recovers: the first
+   later day in the plan whose muscles are all ready (null = nothing better to offer). */
+function gymReadyInstead(days, day, m) {
+  if (!bmDayStatus(day, m).mainRec) return null;
+  const i = days.indexOf(day);
+  for (let j = 1; j < days.length; j++) { const d = days[(i + j) % days.length], st = bmDayStatus(d, m); if (st.all.length && !st.rec.length) return d; }
+  return null;
+}
+// Which plan days train an area, with that group's exercises (as the day shows them).
+function gymMusclePlan(k, days) {
+  const out = [];
+  (days || []).forEach(d => [d.main, d.ab].forEach(gid => {
+    if (!bmGroupMuscles(gid).includes(k)) return;
+    const g = cookedGroupById(gid); out.push({ day: d, gid, name: g.name, emoji: g.emoji || '', ex: g.exercises.map(e => e.name) });
+  }));
+  return out;
+}
+/* The figure's colours for a plan day. The day's own areas: their recovery colour, or "ready" green
+   (never trained and rested 14+ days are ready too: nothing to recover from). Every other area is
+   coloured only while it still recovers, so the day's muscles stand out and what is still sore
+   elsewhere shows behind them; the rest of the body stays the figure's own tone. */
+const BM_READY = '#34d399';
+function bmPlanColors(m, targets) {
+  const cols = {};
+  Object.keys(m.muscles).forEach(k => {
+    const r = m.muscles[k], on = r.state === 'recovering';
+    cols[k] = (targets || []).includes(k) ? (on ? bmColor(r) : BM_READY) : on ? bmColor(r) : null;
+  });
+  return cols;
+}
 /* The model, from the stored ticks. now/gym/at can be passed in (tests); otherwise the live store. */
 function bodyMapModel(now, gym, at) {
   now = +now || Date.now();
   gym = objOf(gym === undefined ? DB.gym() : gym); at = objOf(at === undefined ? listMeta('dp.gymAt') : at);
-  const cfg = gymCfg(), cust = objOf(cfg.custom), today = todayStr(new Date(now)), weekFrom = addDays(today, -6), exGroup = {};
-  Object.keys(cust).forEach(gid => (Array.isArray(cust[gid]) ? cust[gid] : []).forEach(x => { if (x && x.id) exGroup[x.id] = gid; }));
+  const today = todayStr(new Date(now)), weekFrom = addDays(today, -6), exGroup = bmExGroups();
   const sess = {};   // group → date → { at, sets }
   Object.keys(gym).forEach(d => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d > today) return;
     const done = objOf(objOf(gym[d]).done), log = objOf(objOf(gym[d]).log), st = objOf(objOf(at[d]).done), hit = new Set();
     Object.keys(done).forEach(k => {
       if (!done[k]) return;
-      const id = k.split('/').pop(), gid = (WORKOUT_BY_ID[id] && WORKOUT_BY_ID[id].group) || exGroup[id] || BM_LEGACY[id];
+      const gid = bmExGroup(k.split('/').pop(), exGroup);
       if (!gid) return;
       const day = (sess[gid] = sess[gid] || {})[d] = sess[gid][d] || { at: 0, sets: 0 }; hit.add(gid);
       const t = +st[k];
@@ -4929,7 +5119,7 @@ function bodyMapModel(now, gym, at) {
     return { gid, H, n: ds.length, lastD, lastAt, readyAt: lastAt + H * 3.6e6, wk, sets: wk.reduce((a, d) => a + s[d].sets, 0) };
   };
   const muscleH = k => BM_GROUP_H[BM_MUSCLES.find(m => m.k === k).g[0]];
-  const groups = BM_ORDER.map(id => ({ id, muscles: BM_MUSCLES.filter(m => m.g.includes(id)).map(m => m.k), H: BM_GROUP_H[id] || 0 }))
+  const groups = BM_ORDER.map(id => ({ id, muscles: bmGroupMuscles(id), H: BM_GROUP_H[id] || 0 }))
     .concat(gymGroups().filter(g => g && g.id).map(g => { const ms = bmNameMuscles(g.name + ' ' + (g.emoji || '')); return { id: g.id, custom: true, muscles: ms, H: ms.length ? Math.max(...ms.map(muscleH)) : 0 }; }));
   groups.forEach(g => {
     const c = cookedGroupById(g.id) || {};
@@ -4989,44 +5179,9 @@ function bmSummaryHTML(m) {
   if (!out.length) out.push('Nothing trained in the last 14 days.');
   return out.join('<br>');
 }
-let _bmModel = null, _bmSel = null, _bmFace = '', _bm = null, _bmLib = null;   // _bmSel: { t: 'm' | 'g', k }
-function bmInfoHTML(m) {
-  const s = _bmSel, r = s && (s.t === 'm' ? m.muscles[s.k] : m.groups.find(g => g.id === s.k));
-  if (!r) return `<div class="bm-in-l">${bmSummaryHTML(m)}</div>${m.any ? '<div class="bm-in-tip">Tap a muscle, or a group below.</div>' : ''}`;
-  const by = s.t === 'm' ? (r.groups || []).map(id => (m.groups.find(g => g.id === id) || {}).name).filter(Boolean).join(', ')
-    : r.muscles.length ? r.muscles.map(k => m.muscles[k].name).join(', ') : 'not drawn';
-  const ready = bmReadyText(r, m.now), col = bmColor(r);
-  let howTo = r.state === 'never' ? (s.t === 'm' ? (by ? 'Tick a ' + escapeHtml(by.replace(/, ([^,]*)$/, ' or $1')) + ' exercise and it fills in.' : 'No group of yours trains it yet.') : 'Tick one of its exercises and it fills in.') : escapeHtml(bmLoadLine(r, m));
-  if (s.t === 'g' && !r.muscles.length) howTo += '<br>' + (r.id === 'cardio' ? 'Cardio is not drawn on the figure.' : 'Not drawn: its name does not say which muscle.');
-  return `<div class="bm-in-h"><b>${escapeHtml(s.t === 'g' && r.emoji ? r.emoji + ' ' + r.name : r.name)}</b><span class="hint">${escapeHtml(by)}</span>
-      <button class="bm-x" data-bm-clear aria-label="Back to the summary">✕</button></div>
-    <div class="bm-in-l">${howTo}</div>
-    ${ready ? `<div class="bm-bar"><span style="width:${r.state === 'never' ? 0 : r.state === 'recovering' ? Math.round(r.pct * 100) : 100}%;background:${col || 'var(--text-faint)'}"></span></div>
-    <div class="bm-in-r">${escapeHtml(ready)}</div>` : ''}`;
-}
-function bmRowHTML(g, m) {
-  const on = _bmSel && _bmSel.t === 'g' && _bmSel.k === g.id, col = bmColor(g);
-  const sub = g.lastD ? bmAgo(g.lastD, m.today) + ' · ' + (g.wk.length ? g.wk.length + '× this week' : 'none this week') : 'not trained yet';
-  const right = g.state === 'recovering' ? bmHours((g.readyAt - m.now) / 3.6e6).replace('about ', '~') : g.state === 'ready' ? 'Ready' : g.state === 'rest' ? 'Rested' : '–';
-  return `<button class="bm-row${on ? ' on' : ''}" data-bm-group="${escapeHtml(g.id)}">
-    <span class="bm-dot${col ? '' : ' none'}"${col ? ` style="background:${col}"` : ''}></span>
-    <span class="bm-rn"><span>${escapeHtml((g.emoji ? g.emoji + ' ' : '') + g.name)}</span><span class="bm-rs">${escapeHtml(sub)}${g.muscles.length ? '' : ' · not drawn'}</span></span>
-    <span class="bm-rr">${right}</span></button>`;
-}
-function bodyMapCardHTML() {
-  const m = _bmModel = bodyMapModel();
-  const face = f => `<button class="seg-btn${_bmFace === f ? ' on' : ''}" data-bm-view="${f}" aria-pressed="${_bmFace === f}">${f === 'front' ? 'Front' : 'Back'}</button>`;
-  return `<div class="card bm-card" id="bm-card">
-    <h2>💪 Muscle map <span class="hint">recovery · an estimate</span></h2>
-    <div class="bm-stage" id="bm-stage" role="img" aria-label="A 3D figure coloured by how recovered each muscle is. The list below has the same details."></div>
-    <div class="seg-row bm-seg">${face('front')}${face('back')}</div>
-    <div class="bm-info" id="bm-info" aria-live="polite">${bmInfoHTML(m)}</div>
-    <div class="bm-legend"><span><i class="grad"></i>Recovering → ready</span><span><i style="background:#94a3b8"></i>14+ days</span><span><i class="faint"></i>Not trained</span></div>
-    <details class="bm-list" id="bm-list"><summary>Every group <span class="hint">${m.groups.filter(g => g.n).length} trained</span></summary>
-      ${m.groups.map(g => bmRowHTML(g, m)).join('')}</details>
-    <div class="hint bm-note">Counted from when you ticked each exercise (a day filled in later counts from midday): about 72 h for legs, back and chest, 48 h for arms and shoulders, 24–36 h for abs, sides and core. Your own body may differ.</div>
-  </div>`;
-}
+let _bmModel = null, _bmSel = null, _bmFace = '', _bm = null, _bmLib = null;   // _bmSel: { t: 'm', k } = a tapped muscle
+let _bmTargets = [], _bmFaced = null, _gyCtx = null;   // the open plan day's areas; the ones the figure last turned to; the hero's day for its info panel
+const BM_DIM = 0.5;   // how far the rest of the body fades behind the day's muscles (body3d's own default: 0.62)
 /* body3d.js loads on first use, like the QR library. It is precached in sw.js, so it works offline. */
 function body3dLib() {
   if (window.Body3D) return Promise.resolve(window.Body3D);
@@ -5039,24 +5194,25 @@ function body3dLib() {
   return _bmLib;
 }
 const bmReduced = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } };
-function bmSelMuscles() {
-  if (!_bmSel || !_bmModel) return [];
-  if (_bmSel.t === 'm') return [_bmSel.k];
-  const g = _bmModel.groups.find(x => x.id === _bmSel.k); return g ? g.muscles : [];
-}
+// what the figure brightens: the tapped muscle, else the open plan day's muscles
+function bmSelMuscles() { return _bmSel ? [_bmSel.k] : (_bmTargets || []).slice(); }
+// the side most of these areas are on
+function bmSideOf(ks) { const ms = (ks || []).map(k => BM_MUSCLES.find(x => x.k === k)).filter(Boolean); return ms.filter(x => x.side === 'back').length > ms.length / 2 ? 'back' : 'front'; }
 function bmFaceSet(f) {
   _bmFace = f || '';
   document.querySelectorAll('[data-bm-view]').forEach(b => { const on = b.dataset.bmView === _bmFace; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
 }
-/* Put the figure into the card the Gym screen just rendered. The canvas (and its WebGL context)
-   is made once and moved into each new render, so re-renders never pile up contexts. Without
-   WebGL the same figure is drawn flat, front and back; without the script at all, the list opens. */
+/* Put the figure into the view the Gym screen just rendered (the plan's top card, or the workout's).
+   The canvas (and its WebGL context) is made once and moved into each new render, so re-renders
+   never pile up contexts. Without WebGL the same figure is drawn flat, front and back; without the
+   script at all, the stage hides and the words say the same (chips, hints, plan rows). */
 function bodyMapMount() {
-  const stage = document.getElementById('bm-stage'); if (!stage) return;
+  const stage = document.getElementById('bm-stage');
   body3dLib().then(lib => {
-    if (!stage.isConnected) return;   // re-rendered meanwhile: the newer mount does it
+    gyMiniPaint(lib);
+    if (!stage || !stage.isConnected) return;   // re-rendered meanwhile: the newer mount does it
     const card = stage.closest('.bm-card');
-    if (!lib) { card.classList.add('nofig'); const l = document.getElementById('bm-list'); if (l) l.open = true; return; }
+    if (!lib) { card.classList.add('nofig'); return; }
     if (!_bm) {
       let cv = document.createElement('canvas'); cv.className = 'bm-cv'; stage.appendChild(cv);
       const view = lib.create(cv, { reduced: bmReduced() });
@@ -5066,39 +5222,52 @@ function bodyMapMount() {
       else cv.addEventListener('click', ev => { const r = cv.getBoundingClientRect(); const k = lib.pick2D(cv, ev.clientX - r.left, ev.clientY - r.top); bmSelect(k ? { t: 'm', k } : null); });
     } else stage.appendChild(_bm.cv);
     card.classList.toggle('flat', !_bm.view);
+    const key = (_bmTargets || []).join();   // the Gym just opened, or another day: swing round to the side its muscles are on, then rest
+    if (_bm.view && _bmTargets.length && key !== _bmFaced) { _bmFaced = key; _bm.view.view(bmSideOf(_bmTargets)); }
     bmPaint();
   });
 }
 function bmPaint() {
   if (!_bm || !_bmModel || !_bm.cv.isConnected) return;
-  const cols = {}; Object.keys(_bmModel.muscles).forEach(k => { cols[k] = bmColor(_bmModel.muscles[k]); });
-  if (_bm.view) { _bm.view.setTheme(); _bm.view.setColors(cols); _bm.view.setSelected(bmSelMuscles()); }
-  else _bm.lib.draw2D(_bm.cv, cols, bmSelMuscles());
+  const cols = bmPlanColors(_bmModel, _bmTargets), sel = bmSelMuscles(), dim = _bmSel ? 0.8 : BM_DIM;   // one tapped muscle stands out more
+  if (_bm.view) { _bm.view.setTheme(); _bm.view.setColors(cols); _bm.view.setSelected(sel, dim); }
+  else _bm.lib.draw2D(_bm.cv, cols, sel, dim);
+}
+/* The plan rows' small figures: each day's muscles in their colours, flat, front and back. */
+function gyMiniPaint(lib) {
+  const cvs = document.querySelectorAll('#s-gym canvas[data-gy-mini]');
+  if (!cvs.length || !lib || !_bmModel) return;
+  const days = gymDays();
+  cvs.forEach(cv => {
+    const d = days.find(x => x.id === cv.dataset.gyMini); if (!d) return;
+    const t = gymDayMuscles(d).all;
+    if (t.length && lib.draw2D(cv, bmPlanColors(_bmModel, t), t)) cv.parentNode.classList.add('drawn');
+  });
 }
 const bmTopGap = () => { const t = document.querySelector('.topbar'); return (t ? Math.max(0, t.getBoundingClientRect().bottom) : 0) + 8; };   // below the sticky top bar
 function bmScrollTo(el) { if (el) window.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + window.scrollY - bmTopGap()), behavior: 'instant' }); }
 function bmSelect(sel) {
-  _bmSel = sel && !(_bmSel && _bmSel.t === sel.t && _bmSel.k === sel.k) ? sel : null;   // the same one again clears it
-  const info = document.getElementById('bm-info'); if (info && _bmModel) info.innerHTML = bmInfoHTML(_bmModel);
-  document.querySelectorAll('[data-bm-group]').forEach(b => b.classList.toggle('on', !!_bmSel && _bmSel.t === 'g' && _bmSel.k === b.dataset.bmGroup));
+  const info = document.getElementById('bm-info');
+  if (!info || !_bmModel || !_gyCtx) return;   // the workout's own figure only lights up: taps belong to the plan's
+  _bmSel = sel && !(_bmSel && _bmSel.k === sel.k) ? sel : null;   // the same one again clears it
+  info.innerHTML = gyInfoHTML(_bmModel, _gyCtx.day, _gyCtx.st, _gyCtx.up);
   bmPaint();
 }
 /* Stats ▸ Time, next to the Gym breakdown: one line and the way in. */
 function bodyMapStatsHTML() {
   const m = bodyMapModel(); if (!m.any) return '';
-  return `<div class="card bm-mini"><h2>💪 Muscle map <span class="hint">recovery · an estimate</span></h2>
+  return `<div class="card bm-mini"><h2>💪 Muscles <span class="hint">recovery · an estimate</span></h2>
     <div class="bm-in-l">${bmSummaryHTML(m)}</div>
-    <button class="btn btn-ghost btn-sm" data-bm-open>Open the 3D muscle map ›</button></div>`;
+    <button class="btn btn-ghost btn-sm" data-bm-open>Open in the Gym ›</button></div>`;
 }
 document.addEventListener('click', (ev) => {
   const v = ev.target.closest('[data-bm-view]');
   if (v) { bmFaceSet(v.dataset.bmView); if (_bm && _bm.view) _bm.view.view(v.dataset.bmView); return; }
-  const g = ev.target.closest('[data-bm-group]');
-  if (g) {
-    bmSelect({ t: 'g', k: g.dataset.bmGroup });
-    const ms = bmSelMuscles().map(k => _bmModel.muscles[k]);
-    if (ms.length && _bm && _bm.view) { const back = ms.filter(x => x.side === 'back').length > ms.length / 2 ? 'back' : 'front'; bmFaceSet(back); _bm.view.view(back);
-      const st = document.getElementById('bm-stage'); if (st && st.getBoundingClientRect().top < bmTopGap()) bmScrollTo(st); }   // the list sits below the figure: bring the figure back into view
+  const mu = ev.target.closest('[data-bm-muscle]');
+  if (mu) {   // a muscle chip: the same as tapping it on the figure, turned to face it
+    bmSelect({ t: 'm', k: mu.dataset.bmMuscle });
+    if (_bmSel && _bm && _bm.view) { const side = bmSideOf([_bmSel.k]); bmFaceSet(side); _bm.view.view(side); }
+    const st = document.getElementById('bm-stage'); if (_bmSel && st && st.getBoundingClientRect().top < bmTopGap()) bmScrollTo(st);
     return;
   }
   if (ev.target.closest('[data-bm-clear]')) { bmSelect(null); return; }
@@ -6228,6 +6397,19 @@ function computePatterns() {
         }
       }
     }
+
+    // 5–7 (build 127): band data and sleep stages. Each is measured overnight, BEFORE the day it is
+    // compared with, so the day cannot have caused it. healthSplit carries the honesty floor: six
+    // days or more on each side of your own median, and a gap bigger than its own noise.
+    const sg = v => (v > 0 ? '+' : '−') + Math.abs(v).toFixed(1);
+    const bandP = (x, y, ico, head, sub) => { const s = healthSplit(hs, e, x, y);
+      if (s && s.ok && Math.abs(s.diff) >= 0.5) out.push({ ico, w: 4, head: head(s), sub: sub(s) }); };
+    bandP('hrv', 'energy', 'heart', s => `Higher-HRV mornings: energy ${sg(s.diff)}`,
+      s => `When your overnight HRV was above your median (<b>${Math.round(s.med)} ms</b>) your energy averaged <b>${s.hi.toFixed(1)}</b>, against <b>${s.lo.toFixed(1)}</b> on the other days (${s.nHi}+${s.nLo} days).`);
+    bandP('rhr', 'mood', 'heart', s => `Mood runs ${Math.abs(s.diff).toFixed(1)} ${s.diff < 0 ? 'lower' : 'higher'} when your resting heart rate is up`,
+      s => `On days your resting heart rate was above your median (<b>${Math.round(s.med)} bpm</b>) your mood averaged <b>${s.hi.toFixed(1)}</b>, against <b>${s.lo.toFixed(1)}</b> on the other days (${s.nHi}+${s.nLo} days).`);
+    bandP('slDeep', 'energy', 'moon', s => `More deep sleep: energy ${sg(s.diff)}`,
+      s => `After nights with more than <b>${fmtMin(Math.round(s.med))}</b> of deep sleep your energy averaged <b>${s.hi.toFixed(1)}</b>, against <b>${s.lo.toFixed(1)}</b> after the rest (${s.nHi}+${s.nLo} nights). Stages are your band's estimate.`);
   })();
 
   const hsAll = healthStore(); const scrPairs = [];
@@ -6292,6 +6474,9 @@ const CORR_SAY = {
   exerciseMin:   { x: 'you are more active' },
   hr:            { x: 'your heart rate is higher' },
   calories:      { x: 'you burn more calories' },
+  hrv:           { x: 'your overnight HRV is higher' },
+  rhr:           { x: 'your resting heart rate is higher' },
+  slDeep:        { x: 'you get more deep sleep' },
 };
 /* r → { level, say }. The cut-offs are the conventional small/medium/large ones (0.1/0.3/0.6),
    with one honesty guard on top: below about 1/√n a correlation is what chance alone throws up
@@ -7367,7 +7552,11 @@ function renderDash() {
    ['exerciseMin', 'mood', '🏃 Active mins → Mood'], ['hr', 'energy', '❤️ Heart rate → Energy'],
    ['calories', 'energy', '🔥 Calories → Energy'],
    ['sleepMin', 'deepWorkHours', '😴 Sleep → Deep work'],
-   ['hr', 'mood', '❤️ Heart rate → Mood']]
+   ['hr', 'mood', '❤️ Heart rate → Mood'],
+   // build 127: band data and sleep stages (no rows until there are days with both)
+   ['hrv', 'energy', '💓 HRV → Energy'], ['hrv', 'mood', '💓 HRV → Mood'],
+   ['rhr', 'energy', '❤️ Resting HR → Energy'], ['rhr', 'mood', '❤️ Resting HR → Mood'],
+   ['slDeep', 'energy', '😴 Deep sleep → Energy'], ['slDeep', 'mood', '😴 Deep sleep → Mood']]
   .forEach(([hk, ek, label]) => {
     const ps = hPairs(hk, ek); if (ps.length < 5) return;
     const r = pearson(ps); if (r == null) return;
@@ -7400,6 +7589,8 @@ function renderDash() {
     ${at.calories ? hChart('calories', '🔥 Calories', '#f87171', v => Math.round(v) + ' kcal') : ''}
     ${at.workouts ? hChart('exerciseMin', '🏃 Active minutes', '#4ad6c0', v => fmtMin(Math.round(v))) : ''}
     ${at.sleep ? hChart('sleepMin', '😴 Sleep (auto)', '#a78bfa', v => fmtMin(Math.round(v))) : ''}
+    ${at.sleep ? sleepStagesCardHTML(hstore, days, perLab) : ''}
+    ${at.band ? bandStatsHTML(hstore, days, perLab) : ''}
     ${(hCorrRows.length || screenVsWork) ? `<div class="card"><h2>🔗 Health ↔ You <span class="hint">all synced days</span></h2>${hCorrRows.join('')}${screenVsWork}</div>` : ''}
     ${(!sampleOn && hDays < 5) ? '<button class="btn btn-ghost btn-sm" id="hc-sample">👀 Preview with sample data</button>' : ''}`);
 
@@ -7750,7 +7941,8 @@ function historyDayHTML(d) {
 
   const mems = memsOn(d);
   const memHTML = mems.length ? `<div class="mem-grid hd-mems">${mems.map(m => memCardHTML(m, 'data-hday-mem')).join('')}</div>` : '';
-  const nothing = !en && !tiles.length && !items.length && !clips.length && !exDone.length && !plan && !money && !notesHTML && !mems.length && !tripsOn(d).length;
+  const bodyHTML = bandDayHTML(d);   // build 127: sleep stages, recovery, band numbers
+  const nothing = !en && !tiles.length && !items.length && !clips.length && !exDone.length && !plan && !money && !notesHTML && !mems.length && !tripsOn(d).length && !bodyHTML;
   return `<div class="hd-nav">
       <button class="back-btn" data-hday-back>← ${_dayFrom ? escapeHtml(dayFromLabel(_dayFrom.screen)) : 'All days'}</button>
       <span class="hd-step">
@@ -7767,6 +7959,7 @@ function historyDayHTML(d) {
     ${sec('image', mems.length === 1 ? 'A memory from this day' : 'Memories from this day', memHTML, mems.length > 1 ? String(mems.length) : '')}
     ${sec('check', 'Checklist', habs + (en && en.hnotes ? `<div class="hd-hnotes">${Object.keys(en.hnotes).filter(k => hnoteGet(en, k)).map(k => `<div class="hd-hnote"><b>${escapeHtml((habitCfg().find(h => h.key === k) || {}).label || k)}</b> ${hdText(en.hnotes[k])}</div>`).join('')}</div>` : ''), en && HABITS.length ? hDone + ' of ' + HABITS.length + ' done' : '')}
     ${sec('clock', 'Where the time went', timeHTML)}
+    ${sec('heart', 'Sleep &amp; body', bodyHTML, 'from Health Connect')}
     ${sec('dumbbell', 'Workout', gym)}
     ${sec('route', 'Trips', tripDayHTML(d))}
     ${sec('calendar', 'Done &amp; planned', plan)}
@@ -11834,6 +12027,7 @@ function renderSettings() {
       ${row('calories', '🔥 Calories', '')}
       ${row('workouts', '🏃 Workouts / cardio', 'active minutes & sessions')}
       ${row('hr', '❤️ Heart rate', 'needs a watch/band')}
+      ${bandRowHTML(at)}
       ${row('screentime', '📱 Screen time', stPlugin() ? 'which apps, how long, when' : 'daily phone usage')}
       <div class="hint" style="margin-top:8px">Everything stays on your phone. Sensor data needs the Play-update version of the app; these switches control what it's allowed to collect.</div>
     </div>`; })(),
@@ -12166,6 +12360,9 @@ document.addEventListener('click', async (ev) => {
     }
     toast(wasOn ? 'Hidden' : 'Switched back on');
     return; }
+  if (ev.target.closest('[data-band-toggle]')) { bandToggle(); return; }   // build 127: band data
+  if (ev.target.id === 'band-ask') { bandAsk(); return; }
+  if (ev.target.id === 'band-hc') { const P = bandPlugin(); if (P && P.openHealthSettings) Promise.resolve(P.openHealthSettings()).catch(() => toast('Could not open Health Connect', true)); _bandState = null; return; }
   const att = ev.target.closest('[data-at-toggle]');
   if (att) { const k = att.dataset.atToggle; const at = autoTrackCfg();
     saveAutoTrack({ [k]: !at[k] }); renderSettings();
@@ -15081,13 +15278,289 @@ async function drainWidgetActions() {
   drainWidgetActions();   // at launch: a cold start from a widget tap
 })();
 /* Auto-tracking preferences — every tracked signal can be switched on/off in
-   Settings ▸ Auto-tracking. Master `on` gates everything. Defaults: all on. */
-const AUTOTRACK_DEF = { on: true, sleep: true, steps: true, calories: true, workouts: true, hr: true, screentime: true };
+   Settings ▸ Auto-tracking. Master `on` gates everything. Defaults: all on, except `band`
+   (build 127, band data): off until the person turns it on, because turning it on is what asks
+   Health Connect for the band types. */
+const AUTOTRACK_DEF = { on: true, sleep: true, steps: true, calories: true, workouts: true, hr: true, screentime: true, band: false };
 function autoTrackCfg() { return Object.assign({}, AUTOTRACK_DEF, DB.settings().autoTrack || {}); }
 function saveAutoTrack(patch) { const s = DB.settings(); s.autoTrack = Object.assign(autoTrackCfg(), patch); DB.saveSettings(s); }
 function healthStore() { try { return safeParse(localStorage.getItem('dp.health'), {}); } catch (e) { return {}; } }
 function saveHealthStore(h) { const ok = safeSet('dp.health', JSON.stringify(h)); return ok; }
 function healthFor(date) { return healthStore()[date] || null; }
+/* ---------- Band data — Play build 127 (built 2026-12-10) ----------
+   Kishore wears a screenless band whose phone app writes to Health Connect. Build 127 reads what a
+   band writes, as a SEPARATE Health Connect permission set, asked for only when the person turns on
+   Settings ▸ Auto-tracking ▸ Band data (`autoTrack.band`, off by default): nobody who updates sees a
+   bigger permission sheet. Native side (HealthConnectPlugin.java / HealthReader.kt):
+     requestBandPermissions(), bandPermissionState() → { supported, types:[key], granted:[key], sleep }
+     openHealthSettings() → Health Connect's own page for Daylog
+     day({date, band}) also returns restingHeartRate, hrvRmssdMs, spo2Pct, respiratoryRate,
+       skinTempDeltaC, activeCaloriesKcal, vo2Max (only with band: true and the type allowed) and
+       sleepDeepMin, sleepLightMin, sleepRemMin, sleepAwakeMin (whenever sleep is allowed: READ_SLEEP
+       covers stages, no new permission).
+   Stored per day in dp.health, which never goes to the Sheet (like every Health Connect reading):
+     rhr bpm · hrv ms · spo2 % · resp breaths/min · skinT °C from the band's own baseline ·
+     akcal kcal · vo2 ml/kg/min · slDeep / slLight / slRem / slAwake minutes for the night that ENDED
+     that morning (as sleepMin). A key is absent when there is no reading.
+   Older Play builds and the browser: no requestBandPermissions → the switch says "needs the update"
+   (Play) or only shows what backups hold (browser); day() without the new keys simply adds nothing. */
+function bandPlugin() { const p = hcPlugin(); return p && typeof p.requestBandPermissions === 'function' ? p : null; }
+const BAND_TYPES = [
+  { k: 'restingHeartRate', f: 'rhr',   l: 'resting heart rate' },
+  { k: 'hrv',              f: 'hrv',   l: 'HRV' },
+  { k: 'spo2',             f: 'spo2',  l: 'blood oxygen' },
+  { k: 'respiratoryRate',  f: 'resp',  l: 'breathing rate' },
+  { k: 'skinTemp',         f: 'skinT', l: 'skin temperature' },
+  { k: 'activeCalories',   f: 'akcal', l: 'active calories' },
+  { k: 'vo2Max',           f: 'vo2',   l: 'VO₂ max' },
+];
+const HEALTH_STAGE_KEYS = ['slDeep', 'slLight', 'slRem', 'slAwake'];
+const HEALTH_EXTRA_KEYS = BAND_TYPES.map(t => t.f).concat(HEALTH_STAGE_KEYS);
+/* A native day() reading → the build-127 store fields. Every key is present (null when there is
+   nothing) so a past day's merge can keep an older value; syncHealth drops the nulls before saving.
+   A number that cannot be true is no reading (audit 4's rule). Band numbers only with the switch on;
+   stages only with sleep on, and only when the night was staged at all. */
+function healthExtraFields(t0, at) {
+  t0 = t0 || {}; at = at || {};
+  const sane = (v, lo, hi) => typeof v === 'number' && isFinite(v) && v >= lo && v <= hi ? v : null;
+  const rnd = (v, p) => v == null ? null : Math.round(v * p) / p;
+  const out = {}; HEALTH_EXTRA_KEYS.forEach(k => { out[k] = null; });
+  if (at.band) {
+    out.rhr = rnd(sane(t0.restingHeartRate, 25, 150), 1);
+    out.hrv = rnd(sane(t0.hrvRmssdMs, 1, 300), 10);
+    out.spo2 = rnd(sane(t0.spo2Pct, 50, 100), 10);
+    out.resp = rnd(sane(t0.respiratoryRate, 3, 60), 10);
+    out.skinT = rnd(sane(t0.skinTempDeltaC, -5, 5), 100);
+    out.akcal = rnd(sane(t0.activeCaloriesKcal, 0, 10000), 1);
+    out.vo2 = rnd(sane(t0.vo2Max, 10, 95), 10);
+  }
+  if (at.sleep) {
+    const st = [t0.sleepDeepMin, t0.sleepLightMin, t0.sleepRemMin, t0.sleepAwakeMin].map(v => sane(v, 0, 1440) || 0);
+    const asleep = st[0] + st[1] + st[2];
+    if (asleep > 0 && asleep + st[3] <= 1440) HEALTH_STAGE_KEYS.forEach((k, i) => { out[k] = Math.round(st[i]); });
+  }
+  return out;
+}
+/* A stored night's stages, or null when it was not staged. */
+function sleepStagesOf(h) {
+  if (!h) return null;
+  const v = HEALTH_STAGE_KEYS.map(k => typeof h[k] === 'number' && h[k] > 0 ? h[k] : 0);
+  const asleep = v[0] + v[1] + v[2];
+  if (!(asleep > 0)) return null;
+  return { deep: v[0], light: v[1], rem: v[2], awake: v[3], asleep, total: asleep + v[3] };
+}
+/* The average staged night over `dates` (unstaged nights left out); null when none was staged. */
+function sleepStagesAvg(hs, dates) {
+  const ns = (dates || []).map(d => sleepStagesOf(hs && hs[d])).filter(Boolean);
+  if (!ns.length) return null;
+  const m = k => ns.reduce((a, s) => a + s[k], 0) / ns.length;
+  return { deep: m('deep'), light: m('light'), rem: m('rem'), awake: m('awake'), asleep: m('asleep'), total: m('total'), n: ns.length };
+}
+const SLEEP_STAGE_UI = [['deep', 'Deep', '#4f46e5'], ['light', 'Light', '#60a5fa'], ['rem', 'REM', '#c084fc'], ['awake', 'Awake', '#f59e0b']];
+/* One night (or an average night) as a single stacked bar, with minutes and the share of sleep. */
+function sleepStageBarHTML(st, note) {
+  if (!st || !st.total) return '';
+  const seg = SLEEP_STAGE_UI.map(([k, , c]) => st[k] > 0 ? `<i style="width:${(st[k] / st.total * 100).toFixed(1)}%;background:${c}"></i>` : '').join('');
+  const leg = SLEEP_STAGE_UI.map(([k, l, c]) => `<span><span class="dot" style="background:${c}"></span>${l} <b>${fmtMin(Math.round(st[k]))}</b>${k !== 'awake' ? ` <small>${Math.round(st[k] / st.asleep * 100)}%</small>` : ''}</span>`).join('');
+  const say = 'Sleep stages: ' + SLEEP_STAGE_UI.map(([k, l]) => l + ' ' + fmtMin(Math.round(st[k]))).join(', ');
+  return `<div class="slst"><div class="slst-bar" role="img" aria-label="${escapeHtml(say)}">${seg}</div><div class="slst-leg">${leg}</div>${note ? `<div class="hint">${note}</div>` : ''}</div>`;
+}
+/* ---- Recovery: resting heart rate and HRV against your own baseline ----
+   Your usual = the median of the BAND_BASE_DAYS days BEFORE the day (the day itself left out), and
+   only once BAND_BASE_MIN of them have a reading. "Usual" = within your normal day-to-day swing: one
+   standard deviation, at least 2 bpm for resting heart rate and 10 % of your HRV (a very steady
+   person is not told "unusual" over 1 bpm). Lower resting HR / higher HRV than that = better.
+   No score and no percentage: two numbers, their usual values and a word. */
+const BAND_BASE_DAYS = 28, BAND_BASE_MIN = 7;
+const BAND_READY_HOW = `It compares the day's resting heart rate and HRV with your own median over the ${BAND_BASE_DAYS} days before (it needs ${BAND_BASE_MIN} days with a reading). Inside your normal day-to-day swing (one standard deviation, at least 2 bpm or 10 % of your HRV) counts as usual. A lower resting heart rate and a higher HRV than usual read as more recovered; short sleep, illness, alcohol or a hard workout often show up the other way. It is a comparison with yourself, not a score and not medical advice.`;
+function healthBaseline(hs, key, date, span) {
+  const v = [];
+  for (let i = 1; i <= (span || BAND_BASE_DAYS); i++) { const r = hs && hs[addDays(date, -i)], x = r && r[key]; if (typeof x === 'number' && isFinite(x)) v.push(x); }
+  return v.length < BAND_BASE_MIN ? { n: v.length, med: null, sd: null } : { n: v.length, med: dpMedian(v), sd: dpStd(v) };
+}
+/* null with no resting HR or HRV that day; { state: null, need } while the baseline is too short;
+   else { state: 'better' | 'usual' | 'worse' | 'mixed', parts: [{ key, v, med, n, dir }] }. */
+function bandReadiness(hs, date) {
+  const r = (hs && hs[date]) || {}, parts = [];
+  [['rhr', -1, () => 2], ['hrv', 1, m => Math.max(3, m * 0.1)]].forEach(([key, good, floor]) => {
+    const v = r[key]; if (typeof v !== 'number' || !isFinite(v)) return;
+    const b = healthBaseline(hs, key, date);
+    if (b.med == null) { parts.push({ key, v, n: b.n, med: null, dir: null }); return; }
+    const swing = Math.max(b.sd || 0, floor(b.med)), d = v - b.med;
+    parts.push({ key, v, med: b.med, n: b.n, dir: Math.abs(d) <= swing ? 0 : (Math.sign(d) === good ? 1 : -1) });
+  });
+  if (!parts.length) return null;
+  const j = parts.filter(p => p.dir != null);
+  if (!j.length) return { state: null, parts, need: Math.max(1, BAND_BASE_MIN - Math.max(...parts.map(p => p.n))) };
+  const up = j.some(p => p.dir > 0), down = j.some(p => p.dir < 0);
+  return { state: up && down ? 'mixed' : up ? 'better' : down ? 'worse' : 'usual', parts: j };
+}
+const BAND_READY_WORDS = { better: 'More recovered than usual', usual: 'About your usual', worse: 'Less recovered than usual', mixed: 'Mixed signals' };
+function bandReadinessText(rd) {
+  if (!rd) return null;
+  if (!rd.state) return { state: null, head: 'Recovery: learning your usual', sub: `Needs ${BAND_BASE_MIN} days of resting heart rate or HRV first · ${rd.need} more to go` };
+  const nm = { rhr: ['Resting HR', 'bpm'], hrv: ['HRV', 'ms'] };
+  return { state: rd.state, head: BAND_READY_WORDS[rd.state],
+    sub: rd.parts.map(p => `<span class="hb-p">${nm[p.key][0]} <b>${Math.round(p.v)}</b> ${nm[p.key][1]} · usual ${Math.round(p.med)}</span>`).join(' ') };
+}
+function bandReadyLineHTML(date, hs) {
+  const t = bandReadinessText(bandReadiness(hs || healthStore(), date));
+  return t ? `<div class="hb-ready hb-${t.state || 'learn'}"><b>${t.head}</b><span>${t.sub}</span></div>` : '';
+}
+/* ---- Settings ▸ Auto-tracking ▸ Band data ---- */
+let _bandState = null, _bandBusy = false;   // the last bandPermissionState() answer
+function bandRowHTML(at) {
+  const P = bandPlugin(), old = !!hcPlugin() && !P;
+  const row = `<div class="at-row ${at.on ? '' : 'at-dim'}"><div class="at-txt"><div class="at-lbl">⌚ Band data</div>
+      <div class="at-sub">${old ? 'Needs the latest Daylog update from the Play Store' : 'Resting heart rate, HRV, blood oxygen, breathing rate, skin temperature, active calories and VO₂ max from a band or ring. Asks Health Connect only when you turn it on.'}</div></div>
+    <button class="at-tog ${at.band ? 'on' : ''}" ${togAria(at.band, 'Band data')} data-band-toggle ${!at.on || (old && !at.band) ? 'disabled' : ''}><span class="at-knob"></span></button></div>`;   // on but old (a restored backup): it can still go off
+  return row + (at.on && at.band ? bandStatusHTML() : '');
+}
+function bandStatusHTML() {
+  const P = bandPlugin();
+  if (!P) return hcPlugin() ? '' : `<div class="band-note hint">Band data is read on your phone by the Android app. Here you see what your syncs and backups hold.</div>`;   // an older Play build: the row already says "needs the update"
+  const s = _bandState;
+  if (!s) { bandStateRefresh(); return `<div class="band-note hint">Checking what Health Connect allows…</div>`; }
+  if (s.supported === false) return `<div class="band-note hint">Health Connect needs Android 8 or newer.</div>`;
+  const g = new Set(s.granted || []), types = BAND_TYPES.filter(t => (s.types || []).includes(t.k));
+  const yes = types.filter(t => g.has(t.k)).map(t => t.l), no = types.filter(t => !g.has(t.k)).map(t => t.l);
+  const cap = a => a.length ? a[0].charAt(0).toUpperCase() + a.join(', ').slice(1) : '';
+  return `<div class="band-note">
+    <div class="hint">${yes.length ? '✓ Allowed: ' + cap(yes) : 'Nothing allowed yet.'}</div>
+    ${no.length ? `<div class="hint">Not allowed: ${escapeHtml(no.join(', '))}</div>` : ''}
+    <div class="st-hc-row">${no.length ? '<button class="btn btn-ghost btn-sm" id="band-ask">Choose what to allow</button>' : ''}${typeof P.openHealthSettings === 'function' ? '<button class="btn btn-ghost btn-sm" id="band-hc">Open Health Connect</button>' : ''}</div>
+    <div class="hint">Sleep stages (deep, light, REM) need no extra permission: they come with sleep${s.sleep ? '' : ', which is not allowed yet'}. Everything stays on this phone.</div>
+  </div>`;
+}
+async function bandStateRefresh() {
+  const P = bandPlugin(); if (!P || typeof P.bandPermissionState !== 'function' || _bandBusy) return;
+  _bandBusy = true;
+  try { _bandState = (await P.bandPermissionState()) || { supported: true, types: [], granted: [] }; }
+  catch (e) { _bandState = { supported: true, types: [], granted: [] }; }
+  finally { _bandBusy = false; }
+  renderSettingsIfShown();
+}
+async function bandAsk() {
+  const P = bandPlugin(), hc = hcPlugin(); if (!P) return;
+  try {
+    const a = hc && hc.isAvailable ? await hc.isAvailable() : null;
+    if (a && a.healthConnectNeedsUpdate) { toast('Update Health Connect on your phone first', true); return; }
+    if (a && a.healthConnect === false) { toast("Health Connect isn't available on this phone", true); return; }
+    const r = await P.requestBandPermissions();
+    if (r) _bandState = r;
+    const n = r && r.granted ? r.granted.length : 0, of = r && r.types ? r.types.length : 0;
+    toast(n ? `Band data: ${n} of ${of} allowed` : 'Nothing allowed. To choose later: Open Health Connect', !n);
+    if (n) await syncHealth({ silent: true });
+  } catch (e) { toast('Health Connect unavailable', true); }
+  renderSettingsIfShown();
+}
+function bandToggle() {
+  const at = autoTrackCfg();
+  if (at.band) { saveAutoTrack({ band: false }); renderSettingsIfShown(); toast('Band data off. Daylog stops reading it'); return; }
+  if (!bandPlugin() && hcPlugin()) { toast('Band data needs the latest Daylog update from the Play Store', true); return; }
+  saveAutoTrack({ band: true }); _bandState = null; renderSettingsIfShown();
+  if (bandPlugin()) bandAsk(); else toast('Band data on. The Android app reads it from Health Connect');
+}
+// Back from Health Connect's own page: what is allowed may have changed.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && settingsPage === 'tracking' && bandPlugin() && autoTrackCfg().band) { _bandState = null; renderSettingsIfShown(); }
+});
+/* ---- Stats ▸ Health: sleep stages and band data, for the range picked ---- */
+function sleepStagesCardHTML(hs, days, perLab) {
+  const a = sleepStagesAvg(hs, days); if (!a) return '';
+  const nights = days.length <= 31 ? days.map(d => sleepStagesOf(hs[d])) : [];
+  const mx = Math.max(1, ...nights.map(s => s ? s.total : 0));
+  const cols = nights.filter(Boolean).length >= 2 ? `<div class="slst-cols" aria-hidden="true">${nights.map(s => s
+    ? `<div class="slst-col">${SLEEP_STAGE_UI.slice().reverse().map(([k, , c]) => s[k] > 0 ? `<i style="height:${(s[k] / mx * 100).toFixed(1)}%;background:${c}"></i>` : '').join('')}</div>`
+    : '<div class="slst-col"></div>').join('')}</div>` : '';
+  return `<div class="card"><h2 class="h2-icon">${hicon('moon')}<span>Sleep stages</span> <span class="hint">${perLab} · ${a.n} night${a.n === 1 ? '' : 's'}</span></h2>
+    ${sleepStageBarHTML(a, 'Your average night, as your band or watch stages it. No wrist tracker measures stages exactly; the trend is what to watch.')}${cols}</div>`;
+}
+function bandStatsHTML(hs, days, perLab) {
+  const T = todayStr();
+  const num = (d, k) => { const v = hs[d] && hs[d][k]; return typeof v === 'number' && isFinite(v) ? v : null; };
+  const vals = k => days.map(d => num(d, k)).filter(v => v != null);
+  const mean = k => { const v = vals(k); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  if (!BAND_TYPES.some(t => vals(t.f).length)) return `<div class="card"><h2 class="h2-icon">${hicon('heart')}<span>Band data</span> <span class="hint">${perLab}</span></h2>
+    <div class="hint">${bandPlugin() ? 'Nothing from a band in this range. What Daylog may read is in <b>Settings ▸ Auto-tracking ▸ Band data</b>.' : hcPlugin() ? 'Band data needs the latest Daylog update from the Play Store.' : 'Band data is read by the Android app.'}</div></div>`;
+  const stat = (v, l) => v == null ? '' : `<div class="stat"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+  const signed = v => Math.abs(v) < 0.005 ? '0.00' : (v > 0 ? '+' : '−') + Math.abs(v).toFixed(2);
+  const vd = Object.keys(hs).filter(d => d <= T && num(d, 'vo2') != null).sort().pop();
+  const r0 = mean('rhr'), h0 = mean('hrv'), s0 = mean('spo2'), b0 = mean('resp'), k0 = mean('skinT'), a0 = mean('akcal');
+  const grid = stat(r0 == null ? null : Math.round(r0), '❤️ resting bpm') + stat(h0 == null ? null : Math.round(h0), '💓 HRV ms')
+    + stat(s0 == null ? null : s0.toFixed(1), '🫁 SpO₂ %') + stat(b0 == null ? null : b0.toFixed(1), '🌬 breaths/min')
+    + stat(k0 == null ? null : signed(k0), '🌡 skin °C vs usual') + stat(a0 == null ? null : Math.round(a0), '🔥 active kcal')
+    + stat(vd ? hs[vd].vo2.toFixed(1) : null, '🏃 VO₂ max');
+  const range = [['spo2', 'blood oxygen', '%'], ['resp', 'breathing', '/min']].map(([k, l, u]) => { const v = vals(k); return v.length > 1 ? `${l} ${Math.min(...v).toFixed(1)}–${Math.max(...v).toFixed(1)}${u}` : ''; }).filter(Boolean).join(' · ');
+  const chart = (k, label, color, unit) => { const v = vals(k); if (v.length < 2) return '';
+    return `<div class="card"><h2>${label} <span class="hint">${perLab} · avg ${Math.round(mean(k))} ${unit}</span></h2>${bandTrendHTML(days.map(d => ({ x: d, y: num(d, k) })), color, unit)}</div>`; };
+  const rd = bandReadinessText(bandReadiness(hs, T));
+  return (rd ? `<div class="card"><h2 class="h2-icon">${hicon('heart')}<span>Recovery</span> <span class="hint">today vs your usual</span></h2>${bandReadyLineHTML(T, hs)}
+      <details class="hb-how"><summary>How this is worked out</summary><p class="hint">${BAND_READY_HOW}</p></details></div>` : '')
+    + `<div class="card"><h2 class="h2-icon">${hicon('heart')}<span>Band data</span> <span class="hint">${perLab} · averages</span></h2><div class="stat-grid">${grid}</div>
+      ${range ? `<div class="corr-note">Range: ${range}.</div>` : ''}
+      ${vd ? `<div class="corr-note">VO₂ max is your band's estimate, last updated ${escapeHtml(relDay(vd).toLowerCase())}.</div>` : ''}</div>`
+    + chart('rhr', '❤️ Resting heart rate', '#f87171', 'bpm') + chart('hrv', '💓 HRV', '#34d399', 'ms');
+}
+/* A trend line for a number that moves a little around a big value (resting HR 55–62): bars from
+   zero would all look the same, and a cut-off bar axis exaggerates. So: a line, its own range
+   written on the axis, and a dashed line at your median for the range. Gaps stay gaps. */
+function bandTrendHTML(vals, color, unit) {
+  const ys = vals.map(v => v.y).filter(v => v != null); if (ys.length < 2) return '';
+  let lo = Math.min(...ys), hi = Math.max(...ys); const pv = Math.max(1, (hi - lo) * 0.15);
+  lo = Math.floor(lo - pv); hi = Math.ceil(hi + pv);
+  const w = 320, h = 110, p = 6, n = vals.length;
+  const X = i => (p + (i / Math.max(1, n - 1)) * (w - p * 2)).toFixed(1), Y = y => (h - p - (y - lo) / (hi - lo) * (h - p * 2)).toFixed(1);
+  let d = '', gap = true;
+  vals.forEach((v, i) => { if (v.y == null) { gap = true; return; } d += (gap ? 'M' : 'L') + X(i) + ',' + Y(v.y) + ' '; gap = false; });
+  const m = Y(dpMedian(ys));
+  const lab = x => new Date(x + 'T00:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const axis = `<div class="chart-x"><span>${lab(vals[0].x)}</span>${n > 6 ? `<span>${lab(vals[Math.floor((n - 1) / 2)].x)}</span>` : ''}<span>${lab(vals[n - 1].x)}</span></div>`;
+  return `<div class="hb-trend"><span class="hb-ax">${hi} ${unit}</span>
+    <svg class="chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${escapeHtml(`From ${Math.min(...ys)} to ${Math.max(...ys)} ${unit}; dashed line at your median, ${Math.round(dpMedian(ys))}`)}">
+      <line x1="${p}" x2="${w - p}" y1="${m}" y2="${m}" stroke="currentColor" stroke-opacity=".35" stroke-dasharray="5 5" vector-effect="non-scaling-stroke"/>
+      <path d="${d}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>
+    <span class="hb-ax">${lo} ${unit} · dashed line: your median</span></div>${axis}`;
+}
+/* The day page's "Body" section: the night's stages, recovery and the band's numbers for that day. */
+function bandDayHTML(d) {
+  const at = autoTrackCfg(); if (!at.on) return '';
+  const h = healthFor(d); if (!h) return '';
+  const st = at.sleep ? sleepStagesOf(h) : null, rows = [];
+  const kv = (l, v) => rows.push(`<div class="hb-kv"><span>${l}</span><b>${v}</b></div>`);
+  const rd = at.band ? bandReadinessText(bandReadiness(healthStore(), d)) : null, shown = !!(rd && rd.state);   // the recovery line already holds resting HR and HRV
+  if (at.band) {
+    if (h.rhr != null && !shown) kv('Resting heart rate', h.rhr + ' bpm');
+    if (h.hrv != null && !shown) kv('HRV', Math.round(h.hrv) + ' ms');
+    if (h.spo2 != null) kv('Blood oxygen', h.spo2.toFixed(1) + ' %');
+    if (h.resp != null) kv('Breathing rate', h.resp.toFixed(1) + ' /min');
+    if (h.skinT != null) kv('Skin temperature', (h.skinT > 0 ? '+' : h.skinT < 0 ? '−' : '') + Math.abs(h.skinT).toFixed(2) + ' °C vs usual');
+    if (h.akcal != null) kv('Active calories', Math.round(h.akcal) + ' kcal');
+    if (h.vo2 != null) kv('VO₂ max (band estimate)', h.vo2.toFixed(1));
+  }
+  return (st ? sleepStageBarHTML(st) : '') + (shown ? bandReadyLineHTML(d) : '') + rows.join('');
+}
+/* Patterns: split days on YOUR median of a health number and compare a logged field (mood, energy)
+   on the two sides. The Patterns/Money floor: at least HEALTH_SPLIT_MIN days on each side, and the
+   gap must beat its own noise (2 standard errors, nvBeatsNoise). shift 1 = the NEXT day's field.
+   Returns null below the floor; { med, hi, lo, nHi, nLo, diff, se, ok } otherwise. */
+const HEALTH_SPLIT_MIN = 6;
+function healthSplit(hs, ents, xKey, yKey, shift) {
+  const pairs = [];
+  Object.keys(hs || {}).forEach(d => {
+    const x = hs[d] && hs[d][xKey]; if (typeof x !== 'number' || !isFinite(x)) return;
+    const en = ents && ents[shift ? addDays(d, shift) : d], y = en && en[yKey];
+    if (y == null || y === '' || isNaN(+y)) return;
+    pairs.push([x, +y]);
+  });
+  if (pairs.length < 2 * HEALTH_SPLIT_MIN) return null;
+  const med = dpMedian(pairs.map(p => p[0]));
+  const hi = pairs.filter(p => p[0] > med).map(p => p[1]), lo = pairs.filter(p => p[0] <= med).map(p => p[1]);
+  if (hi.length < HEALTH_SPLIT_MIN || lo.length < HEALTH_SPLIT_MIN) return null;
+  const m = a => a.reduce((s, v) => s + v, 0) / a.length;
+  const diff = m(hi) - m(lo), se = (dpStd(hi.concat(lo)) || 1) * Math.sqrt(1 / hi.length + 1 / lo.length);
+  return { med, hi: m(hi), lo: m(lo), nHi: hi.length, nLo: lo.length, diff, se, ok: nvBeatsNoise(diff, se) };
+}
 async function syncHealth(opts) {
   opts = opts || {};
   const at = autoTrackCfg();
@@ -15132,7 +15605,7 @@ async function syncHealth(opts) {
     const sane = (v, lo, hi) => { const n = typeof v === 'number' ? v : NaN; return n >= lo && n <= hi ? n : null; };
     const DAY_MIN = 1440;
     for (const d of days) {
-      const t0 = perDay ? await hc.day({ date: d }) : await hc.today();
+      const t0 = perDay ? await hc.day({ date: d, band: !!at.band }) : await hc.today();   // band: build 127 reads band data only when asked
       if (!t0) continue;
       const t = { steps: sane(t0.steps, 0, 200000), distanceMeters: sane(t0.distanceMeters, 0, 500000), caloriesKcal: sane(t0.caloriesKcal, 0, 20000),
         sleepMinutes: sane(t0.sleepMinutes, 0, DAY_MIN), exerciseMinutes: sane(t0.exerciseMinutes, 0, DAY_MIN), heartRateAvg: sane(t0.heartRateAvg, 20, 250) };
@@ -15160,15 +15633,18 @@ async function syncHealth(opts) {
       };
       if (distEst) rec.distEst = true;
       if (sleepEst) rec.sleepEst = true;
+      Object.assign(rec, healthExtraFields(t0, at));   // build 127: band data and sleep stages (all null on older builds)
+      if (d !== key) {   // a past day: keep what was there for anything this read could not get
+        const old = store[d] || {};
+        Object.keys(rec).forEach(k => { if (rec[k] == null && old[k] != null) rec[k] = old[k]; });
+      }
+      HEALTH_EXTRA_KEYS.forEach(k => { if (rec[k] == null) delete rec[k]; });   // absent, not null: most days of most people have none
       if (d === key) { store[key] = rec; continue; }
-      // a past day: keep what was there for anything this read could not get
-      const old = store[d] || {};
-      Object.keys(rec).forEach(k => { if (rec[k] == null && old[k] != null) rec[k] = old[k]; });
-      if (['steps', 'calories', 'sleepMin', 'screenMin'].some(k => rec[k] != null)) store[d] = rec;
+      if (['steps', 'calories', 'sleepMin', 'screenMin', 'rhr', 'hrv'].some(k => rec[k] != null)) store[d] = rec;
     }
     if (!store[key]) return null;
     // don't store an all-null day (e.g. silent sync before Usage access is granted)
-    const hasAny = ['steps', 'distanceKm', 'calories', 'sleepMin', 'exerciseMin', 'hr', 'screenMin'].some(k => store[key][k] != null);
+    const hasAny = ['steps', 'distanceKm', 'calories', 'sleepMin', 'exerciseMin', 'hr', 'screenMin'].concat(HEALTH_EXTRA_KEYS).some(k => store[key][k] != null);
     if (!hasAny) { if (!opts.silent) toast('No health data yet — grant Usage access first', true); return null; }
     saveHealthStore(store);
     if (at.screentime && stPlugin()) stRefresh({ silent: true }).catch(() => {});   // build 126: which apps, quietly, after the totals
@@ -15290,7 +15766,7 @@ function healthCardHTML() {
     at.workouts ? cell(fmtMin(h.exerciseMin), '', 'active') : '',
     at.screentime ? cell(fmtMin(h.screenMin), '', 'screen time').replace('<div class="ts-cell">', '<button type="button" class="ts-cell st-cell" data-st-open aria-label="Screen time by app">').replace(/<\/div>$/, '</button>') : '',
   ].join('') : '';
-  const grid = h ? `<div class="health-grid">${cells}</div>`
+  const grid = h ? `<div class="health-grid">${cells}</div>${at.band ? bandReadyLineHTML(todayStr()) : ''}`   // build 127: one recovery line, resting HR + HRV
     : `<div class="hint" style="padding:4px 0 8px">${hasPlugin ? 'Not synced yet today — tap Sync.' : 'Auto sleep, steps, calories &amp; screen time from your phone — <b>coming in a Play update</b>. Choose what to track in <b>Settings ▸ Auto-tracking</b>.'}</div>`;
   return `<div class="card">
     <h2 class="h2-icon">${hicon('heart')}<span>Health</span> <span class="hint">${h && at.hr && h.hr ? '❤ ' + h.hr + ' bpm' : (hasPlugin ? 'auto from your phone' : 'coming soon')}</span></h2>
