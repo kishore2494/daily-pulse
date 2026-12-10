@@ -5,7 +5,7 @@
 
 'use strict';
 
-const APP_VERSION = 'v291';   // shown in More ▸ About so you can confirm the build on each device
+const APP_VERSION = 'v292';   // shown in More ▸ About so you can confirm the build on each device
 
 /* Corruption-proof localStorage reads: one interrupted write (force-kill mid-save is a
    real Android failure mode) must degrade to defaults, never white-screen the boot. */
@@ -761,7 +761,7 @@ async function lockKey(d) {
   if (_lk !== k) return;   // closed while the hash ran
   if (!good) { lockFailed(); k.buf = ''; k.msg = 'Wrong PIN'; k.shake = true; lockRender(); return; }
   lockFailClear();
-  if (k.mode === 'unlock') { lockHide(); return; }
+  if (k.mode === 'unlock') { lockHide(); bioOffer(); return; }
   if (k.then === 'off') { localStorage.removeItem('dp.lock'); bioOff(); lockHide(); lockSettingsRefresh(); toast('App lock is off'); return; }
   if (k.then === 'change') { _lk = { mode: 'set1', buf: '', msg: '', change: true }; lockRender(); return; }
   if (k.then === 'code') { await lockCodeStep(Object.assign({}, c), false); return; }
@@ -870,6 +870,7 @@ function lockBoot() {
       if (!lockSave(_lk.pending)) { lockHide(); toast('Could not save the lock. Nothing changed.', true); return; }
       lockFailClear(); lockHide(); lockSettingsRefresh();
       toast(fresh ? '🔒 App lock is on' : 'New recovery code saved. The old one no longer works.');
+      if (fresh) setTimeout(bioOffer, 2500);   // after the "lock is on" toast has been read
       return;
     }
     // Settings ▸ App lock
@@ -1041,6 +1042,18 @@ async function bioToggle() {
   if (!r.ok || !lockOn()) { const why = bioWhy(r.reason, 'settings'); lockSettingsRefresh(); toast('Fingerprint or face unlock stays off' + (why ? ': ' + why : '')); return; }
   if (!cfgSave('dp.lockbio', { on: true })) { toast('Could not save that', true); return; }
   lockSettingsRefresh(); toast('Fingerprint or face unlock is on. Your PIN still works too.');
+}
+/* 2026-12-10, Kishore: "people cannot type the PIN every time they open the app". The switch used
+   to wait in Settings ▸ App lock, where few find it. Daylog now offers it once per phone: a few
+   seconds after a new lock is set, or else after the first PIN unlock on a phone with a fingerprint
+   or face saved. It is a toast with a "Turn on" button, so ignoring it costs nothing; turning it on
+   still needs one successful touch (bioToggle). dp.lockbioAsked: per phone, never in a backup. */
+async function bioOffer() {
+  if (bioOn() || !lockOn() || !bioPlugin() || localStorage.getItem('dp.lockbioAsked')) return;
+  const a = await bioCheck();
+  if (!a || !a.available || !a.enrolled || bioOn() || lockIsOpen()) return;
+  safeSet('dp.lockbioAsked', '1');
+  undoToast('Open Daylog with your fingerprint or face next time?', () => { bioToggle(); }, 'Turn on');
 }
 lockBoot();
 
@@ -2682,6 +2695,9 @@ const LOG_SECTIONS_DEF = [
   { id: 'meals',     label: "Today's meals",    sub: 'tick off what you planned, or swap it', get off() { return !mealsAny(); } },
   { id: 'workout',   label: 'Workout',          sub: "link to today's gym log" },
   { id: 'health',    label: 'Health',           sub: 'auto-tracked steps, sleep, screen time' },
+  /* Trips used to be reachable only from ☰ and Stats ▸ Health, and Kishore could not find it
+     (2026-12-10). It shows only where a trip can be recorded or one exists (tripLogCardHTML). */
+  { id: 'trips',     label: 'Trips',            sub: 'record a walk, run or ride with GPS' },
   { id: 'reflection',label: 'Reflection',       sub: 'wins, improvements, journal' },
   { id: 'media',     label: 'Photos & voice',   sub: 'pictures and voice notes from your day' },
   /* `off` = hidden on a FRESH install only. A saved dp.logsec always wins, so nobody who
@@ -3463,6 +3479,7 @@ function renderToday() {
       <button class="btn btn-primary btn-sm" id="log-open-gym">Log / edit ${logDate === todayStr() ? "today's" : "this day's"} workout →</button>
     </div>`,
     health: () => (logDate === todayStr() ? healthCardHTML() : ''),
+    trips: () => tripLogCardHTML(logDate),
     reflection: () => ((reflect || journalHtml) ? `<div class="card">
       <h2>Reflection</h2>
       ${reflect}
@@ -14349,6 +14366,7 @@ const BACKUP_EXCLUDED = [
   'fbDraft',                           // an unsent feedback message on this install
   'lock', 'lockFail',                  // v273: this phone's PIN lock and its wrong-try count; a restore must not lock anyone out
   'lockbio',                           // build 124: fingerprint unlock; fingerprints are per phone, and turning it on needs a touch there
+  'lockbioAsked',                      // 2026-12-10: the one-time "use fingerprint or face?" offer was shown on this phone
   'tripLive',                          // a browser trip still recording on this install (its fixes so far); saved as a trip at the next start
   'appicons',                          // Screen time: app icons from this phone's own apps, fetched again when missing
 ];
@@ -17710,7 +17728,7 @@ function tripTickStart() { if (!_tripTick) _tripTick = setInterval(tripTickRun, 
 function tripTickStop() { clearInterval(_tripTick); _tripTick = null; }
 function tripTickRun() {
   const tr = _trip; if (!tr) { tripTickStop(); tripPaint(); return; }
-  if (document.hidden || !isOn('trips')) { const pk = document.querySelector('[data-trip-peek]'); if (pk) pk.textContent = tripPeek(); return; }
+  if (document.hidden || !isOn('trips')) { document.querySelectorAll('[data-trip-peek]').forEach(pk => { pk.textContent = tripPeek(); }); return; }
   if (tr.src === 'native' && ++tr.tk % 2 === 0) tripPull(tr).then(() => tripLivePaint());
   tripLivePaint();
 }
@@ -17845,7 +17863,7 @@ function renderTrips() {
 }
 function tripPaint() {
   if (isOn('trips')) renderTrips();
-  const pk = document.querySelector('[data-trip-peek]'); if (pk) pk.textContent = tripPeek();
+  document.querySelectorAll('[data-trip-peek]').forEach(pk => { pk.textContent = tripPeek(); });
 }
 function tripIssueHTML() {
   const i = _tripIssue; if (!i) return '';
@@ -17940,6 +17958,22 @@ function tripHealthCardHTML() {
     : all.length ? 'No trips in this range.' : 'Record a walk, run or ride with GPS. The route is drawn on your phone, without maps.';
   return `<div class="card trip-hc"><h2 class="h2-icon">${hicon('route')}<span>Trips</span></h2><div class="trip-hc-l">${line}</div>
     <button class="btn btn-ghost btn-sm" data-trip-go>Open Trips</button></div>`;
+}
+/* The Log screen's Trips card. Today: the live trip (its peek updates with the drawer's) or
+   today's total, and the way to start one. Another day: that day's trips, or nothing. Nothing
+   on an older Play build that cannot record, unless trips came in a backup. */
+function tripLogCardHTML(d) {
+  const l = tripsOn(d), mode = tripMode(), today = d === todayStr();
+  if (!today && !l.length) return '';
+  if (!l.length && !_trip && mode !== 'native' && mode !== 'web') return '';
+  const sum = l.length ? `${plural(l.length, 'trip')} · ${escapeHtml(tripDist(l.reduce((s, t) => s + t.dist, 0)))}` : '';
+  const line = today && _trip ? `<span data-trip-peek>${escapeHtml(tripPeek())}</span>`
+    : sum || 'Record a walk, run or ride with GPS. The route is drawn on your phone, without maps.';
+  const btn = today ? `<button class="btn ${_trip ? 'btn-ghost' : 'btn-primary'} btn-sm" data-trip-go>${_trip ? 'Open the live trip' : `${icon('route', 15)} Start a trip`}</button>` : '';
+  return `<div class="card trip-hc trip-log"><h2 class="h2-icon">${hicon('route')}<span>Trips</span>${today && sum && !_trip ? ` <span class="hint">${sum}</span>` : ''}</h2>
+    ${today && sum && !_trip ? '' : `<div class="trip-hc-l">${line}</div>`}
+    ${l.length ? `<div class="trip-list">${l.map(t => tripRowHTML(t, false)).join('')}</div>` : ''}
+    ${btn}</div>`;
 }
 function tripDrawerHTML(cur) {
   // An older Play build cannot record one: no row until it updates (unless trips came in a backup).
