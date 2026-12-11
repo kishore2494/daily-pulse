@@ -5697,3 +5697,22 @@ button.nv-day:active i { transform: scale(.82); }
   .nv-fe, .nv-saved, .nv-sc, .nv-pager i { transition: none; }
 }
 /* ===== end the story look ===== */
+
+/* Deep insights (12 Dec 2026) */
+.deep-card .deep-row{display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line,rgba(127,127,127,.15))}
+.deep-card .deep-row:first-of-type{border-top:0}
+.deep-card .deep-ico{font-size:22px;line-height:1.2;flex:0 0 28px;text-align:center}
+.deep-card .deep-head{font-weight:700;margin-bottom:2px}
+.deep-card .deep-foot{margin-top:6px;font-size:12px}
+.dash-st-head{margin:2px 2px 8px}
+
+/* Trip street map (12 Dec 2026) */
+.trip-map{position:relative;width:100%;aspect-ratio:640/400;overflow:hidden;border-radius:14px;background:#e5e7eb;margin:8px 0}
+.trip-map img{position:absolute;max-width:none;image-rendering:auto;user-select:none;-webkit-user-drag:none}
+.trip-map svg{position:absolute;inset:0;width:100%;height:100%}
+.trip-map-attr{position:absolute;right:6px;bottom:4px;font-size:10px;padding:1px 5px;border-radius:6px;background:rgba(255,255,255,.85);color:#333;text-decoration:none}
+.trip-legend .trip-map-tg{margin-left:auto}
+.trip-map-note{margin-top:4px;font-size:12px}
+
+/* Speed (12 Dec 2026): cards below the fold in Stats and History skip layout until scrolled near. */
+#s-dash .card, #s-dash .dash-more, #s-history .card { content-visibility: auto; contain-intrinsic-size: auto 320px; }
