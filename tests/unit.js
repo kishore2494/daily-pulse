@@ -8715,6 +8715,99 @@
         ok('lens: screen-time treemap: one box per app, biggest named', (stt.match(/<rect/g) || []).length === 3 && /Biggest: <b>[^<]*<\/b>, 6\d%/.test(stt), (stt.match(/lens-say">(.*?)<\/div>/) || [])[1]);
         ok('lens: a label is escaped', !/<script/.test(lensHabitMap(days, ents, [{ key: 'lensWalk', label: '<script>x' }, { key: 'lensRead', label: 'R' }])));
       }
+      /* Recurring thoughts (Stats ▸ Lens): phrases that come back in the journal, counted in days. */
+      { const T = '2026-06-30', mk = (n, f) => { const e = {}; for (let i = 0; i < n; i++) { const d = addDays(T, -i), r = f(i); if (r) e[d] = r; } return e; };
+        const topics = ['Rain and tea', 'Bought shoes', 'Cricket with Arun', 'Fixed the bicycle', 'Movie at the mall', 'Long bus ride', 'Paid the rent', 'Garden looks lovely'];
+        const ents = mk(24, i => ({ mood: i % 4 === 0 ? 4 : 7, journal: topics[i % 8] + '. ' + (i % 4 === 0 ? (i % 8 ? "I can’t sleep again, the deadline is close" : "Can't sleep. Deadlines everywhere!") : 'Nothing else') }));
+        const r = rtFind(ents, T), by = k => r.items.find(x => x.key === k);
+        ok('thoughts: "can\'t sleep" is found, both apostrophes as one', !!by("can't sleep") && by("can't sleep").days.length === 6, r.items.map(x => [x.key, x.days.length]));
+        ok('thoughts: deadline and deadlines are one thought', !!by('deadline') && by('deadline').days.length === 6, r.items.map(x => x.key));
+        ok('thoughts: mood on those days next to the others', by('deadline').mood && by('deadline').mood.on === 4 && by('deadline').mood.off === 7, by('deadline'));
+        ok('thoughts: something on 3 days is in, grammar words never are', r.items.every(x => x.days.length >= 3 && !/^(the|and|again|with)$/.test(x.key)), r.items.map(x => x.key));
+        ok('thoughts: counted in days, not mentions', rtFind(mk(10, i => ({ journal: i === 0 ? 'visa visa visa visa' : topics[i % 8] })), T).items.every(x => x.key !== 'visa'));
+        ok('thoughts: under 8 written days it claims nothing and says how far you are', rtFind(mk(5, () => ({ journal: 'exam stress' })), T).items.length === 0 && /5 of 8/.test(rtHTML(mk(5, () => ({ journal: 'exam stress' })), T)));
+        ok('thoughts: no journal, no card', rtHTML(mk(20, () => ({ mood: 6 })), T) === '');
+        const long = rtFind(mk(20, i => ({ journal: i % 4 ? topics[i % 8] : 'Fight with my brother about money' })), T).items.map(x => x.key);
+        ok('thoughts: a phrase and its parts make one row, the longest', long.filter(k => /fight|brother|money/.test(k)).length === 1, long);
+        ok('thoughts: a phrase never jumps a sentence, a line or a #tag', ![...rtGrams('Saw Priya. Exam over\nMoney gone #work stress').keys()].some(k => /priya exam|over money|gone stress|work/.test(k)), [...rtGrams('Saw Priya. Exam over\nMoney gone #work stress').keys()]);
+        ok('thoughts: headings, imports and links are not thoughts', [...rtGrams("Grateful for:\n1. \nBest moment today: coffee\n\nActivities: gym, chess\n\nFrom my old sheets: Water 3 litres\n\nhttps://example.com/abc").keys()].join() === 'coffee', [...rtGrams("Grateful for:\n1. \nBest moment today: coffee\n\nActivities: gym, chess\n\nFrom my old sheets: Water 3 litres\n\nhttps://example.com/abc").keys()]);
+        ok('thoughts: a clock time is not a heading', rtGrams('Woke at 7:30 with fever').has('fever'));
+        ok('thoughts: a word on most days is a habit of writing, not a thought', !rtFind(mk(20, i => ({ journal: 'machan ' + topics[i % 8] })), T).items.some(x => x.key === 'machan'));
+        ok('thoughts: Tamil and Hindi words are whole words', rtGrams('அம்மா பேசினாள்').has('அம்மா') && rtGrams('परीक्षा कल है').has('परीक्षा'));
+        const dark = mk(12, i => ({ journal: i % 3 ? topics[i % 8] : 'I want to die, exam results' })), dr = rtFind(dark, T);
+        ok('thoughts: a crisis phrase is never a statistic; the card points to Lift', dr.hard && !dr.items.some(x => rtHard(x.say) || /\bdie\b/.test(x.key)) && /data-lift-open/.test(rtHTML(dark, T)), dr.items.map(x => x.key));
+        ok('thoughts: everyday talk is not a crisis', !['this traffic is killing me slowly', 'I could die laughing', 'dead tired', 'end of my exams', 'cut my hair'].some(rtHard));
+        ok('thoughts: sample days are left out', rtHTML(mk(20, () => ({ journal: 'exam stress', sample: true })), T) === '');
+        ok('thoughts: what you wrote is escaped', !/<img/.test(rtHTML(mk(20, i => ({ journal: i % 3 ? topics[i % 8] : 'boss <img src=x> shouting' })), T)));
+        // the page a row opens finds the same days
+        const keepE = localStorage.getItem('dp.entries'), now = todayStr(), live = {};
+        for (let i = 0; i < 24; i++) live[addDays(now, -i)] = { mood: i % 4 === 0 ? 4 : 7, journal: i % 8 === 0 ? 'Again the Deadlines' : i % 4 === 0 ? 'Deadlines, one more time' : topics[i % 8] };
+        DB.saveEntries(live);
+        const lf = rtFind(DB.entriesRO(), now).items.find(x => x.key === 'deadline'), pg = tagThread('deadline');
+        ok('thoughts: its page finds the same days, and says it the way you wrote it', lf && pg.n === lf.days.length && pg.label === '“Deadlines”' && pg.mood.ok && pg.mood.with === 4, [lf, pg.n, pg.label, pg.mood]);
+        ok('thoughts: …with the words around it, and a search that finds them', /Again the Deadlines/.test(pg.recent[0].text) && pg.find === 'Deadlines');
+        ok('thoughts: a #tag page is unchanged', tagThread('#none').label === '#none' && tagThread('#none').find === '#none');
+        if (keepE == null) localStorage.removeItem('dp.entries'); else DB.saveEntries(JSON.parse(keepE));
+      }
+      /* Dial, the second test design (dial.js): the switch, the geometry, and that it saves through the same Log. */
+      if (window.Dial) {
+        const K = ['dp.labsNew', 'dp.entries', 'dp.timelog', 'dp.logsec', 'dp.corecfg', 'dp.dlClosed', 'dp.habitcfg'], sn = {}; K.forEach(k => { sn[k] = localStorage.getItem(k); });
+        const ld = logDate, dr = draft, D = Dial._t, now = todayStr(), box = document.getElementById('s-today'), root = document.documentElement;
+        try {
+          K.forEach(k => localStorage.removeItem(k)); reloadCfg(); logDate = now; loadDraft();
+          ok('dial: off by default, though its file is loaded', dialOn() === false && !root.classList.contains('dl'));
+          renderToday(); ok('dial: off = the current Log', !!box.querySelector('.ring-card') && !box.querySelector('.dl-svg'));
+          labsSet(true); ok('dial: the story look does not switch it on', labsNew() && !dialOn());
+          localStorage.setItem('dp.labsNew', '2'); applyTheme();
+          ok('dial: one test design at a time', dialOn() && !labsNew() && root.classList.contains('dl') && !root.classList.contains('nv'));
+          ok('dial: the switch and the closed day stay on this phone', BACKUP_EXCLUDED.includes('labsNew') && BACKUP_EXCLUDED.includes('dlClosed') && !BACKUP_KEYS.includes('dlClosed'));
+          // geometry: noon up, midnight down, 6 left, 18 right
+          const near = (a, b) => Math.abs(a[0] - b[0]) < .01 && Math.abs(a[1] - b[1]) < .01;
+          ok('dial: noon is at the top, midnight at the bottom, 6 left, 18 right', near(D.pt(100, 720), [170, 70]) && near(D.pt(100, 0), [170, 270]) && near(D.pt(100, 360), [70, 170]) && near(D.pt(100, 1080), [270, 170]));
+          ok('dial: more than half a day takes the long way round', / 0 1 1 /.test(D.arc(149, 0, 800)) && / 0 0 1 /.test(D.arc(149, 0, 300)));
+          const day = addDays(now, -3), ms = (d, h, m) => new Date(d + 'T00:00:00').setHours(h, m || 0, 0, 0);
+          const log = [{ act: 'sleep', start: ms(addDays(day, -1), 23), end: ms(day, 7) }, { act: 'work', start: ms(day, 9), end: ms(day, 12, 30) }, { act: 'sleep', start: ms(day, 23), end: ms(addDays(day, 1), 6) }, { act: 'work', start: ms(addDays(day, 1), 9), end: ms(addDays(day, 1), 10) }];
+          const bl = D.blocks(day, {}, log).map(b => [b.a, b.b]);
+          ok('dial: blocks are cut at midnight and other days stay out', JSON.stringify(bl) === '[[0,420],[540,750],[1380,1440]]', bl);
+          ok('dial: without tracked sleep the night comes from bed and wake time', JSON.stringify(D.blocks(day, { bedTime: '23:30', wakeTime: '06:30' }, []).map(b => [b.a, b.b])) === '[[0,390]]' && JSON.stringify(D.blocks(day, { bedTime: '01:00', wakeTime: '08:00' }, []).map(b => [b.a, b.b])) === '[[60,480]]');
+          ok('dial: a tracked night is not drawn twice', D.blocks(day, { bedTime: '23:00', wakeTime: '07:00' }, log).filter(b => b.act === 'sleep').length === 2);
+          ok('dial: an empty day is an empty slot, never red', /dl-blank/.test(D.coin(day, undefined, [], 40)) && !/dl-c-f/.test(D.coin(day, undefined, [], 40)));
+          ok('dial: a sample day is not a kept day', /dl-blank/.test(D.coin(day, { mood: 8, sample: true }, [], 40)));
+          const smile = m => { const p = D.faceParts(m).mouth.match(/^M\S+ (\S+)Q0 (\S+)/); return p[2] - p[1]; };
+          ok('dial: the mouth goes down at 1, up at 10, and rises all the way', smile(1) < 0 && smile(10) > 0 && [2, 3, 4, 5, 6, 7, 8, 9, 10].every(m => smile(m) > smile(m - 1)));
+          // the Log
+          renderToday();
+          ok('dial: the Log is the dial', !!box.querySelector('.dl-svg') && !box.querySelector('.ring-card') && box.querySelectorAll('[data-bead]').length === HABITS.length && box.querySelectorAll('.dl-slot').length === 7);
+          ok('dial: it has the one date field the app listens to', box.querySelectorAll('#log-date').length === 1 && box.querySelector('#log-date').value === now);
+          ok('dial: energy waits for the mood', !!box.querySelector('[data-dl-range="mood"]') && !box.querySelector('[data-dl-range="energy"]'));
+          const rail = (k, v) => { const i = box.querySelector(`[data-dl-range="${k}"]`); i.value = String(v); i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); };
+          rail('mood', 8); flushAutosave();
+          ok('dial: the mood rail saves to the day', DB.entry(now).mood === 8 && box.querySelector('.dl-rt b').textContent === 'Good');
+          ok('dial: …and then asks for energy', !!box.querySelector('[data-dl-range="energy"]'));
+          rail('energy', 3); flushAutosave(); ok('dial: the energy rail saves too', DB.entry(now).energy === 3 && DB.entry(now).mood === 8);
+          const h0 = HABITS[0].key; box.querySelector(`.dl-h[data-habit="${h0}"]`).click(); flushAutosave();
+          ok('dial: a habit key ticks the habit', hVal(DB.entry(now), h0) === H_DONE && box.querySelector(`.dl-h[data-habit="${h0}"]`).classList.contains('on'));
+          // a sheet holds what is in the draft now, not what was there when the Log was drawn
+          Dial.open('reflection'); let ta = box.querySelector('.dl-panel textarea[data-txt="journal"]');
+          ta.value = 'three words here'; ta.dispatchEvent(new Event('input', { bubbles: true })); flushAutosave(); Dial.close(); box.querySelectorAll('.dl-modal').forEach(x => x.remove());
+          Dial.open('reflection'); ta = box.querySelector('.dl-panel textarea[data-txt="journal"]');
+          ok('dial: a sheet opened again holds the text just written', ta.value === 'three words here' && DB.entry(now).journal === 'three words here');
+          ok('dial: a sheet is a real dialog, so nothing behind it can be tapped', box.querySelector('.dl-modal').getAttribute('aria-modal') === 'true' && !!box.querySelector('.dl-modal .dl-scrim'));
+          ok('dial: Back closes the sheet and says so', Dial.back() === true && Dial.back() === false); box.querySelectorAll('.dl-modal').forEach(x => x.remove());
+          // it follows the person's own Log set-up
+          const ids = () => D.tiles().map(x => x.id);
+          ok('dial: a tile for each section', ['reflection', 'tasks', 'media', 'workout', 'moodgrid'].every(i => ids().includes(i)), ids());
+          localStorage.setItem('dp.logsec', JSON.stringify([{ id: 'tasks', hidden: true }, { id: 'checklist', hidden: true }])); renderToday();
+          ok('dial: a hidden section stays hidden', !ids().includes('tasks') && ids().includes('reflection') && !box.querySelector('.dl-hs'));
+          // back to the current app
+          localStorage.removeItem('dp.logsec'); dialSet(false); renderToday();
+          ok('dial: switched off, the current Log is back with everything', !dialOn() && !root.classList.contains('dl') && localStorage.getItem('dp.labsNew') === null && !!box.querySelector('.ring-card') && DB.entry(now).mood === 8 && box.querySelector('textarea[data-txt="journal"]').value === 'three words here');
+          ok('dial: Settings ▸ Labs offers both designs', /id="set-labs"/.test(labsRowHTML()) && /id="set-labs2"/.test(labsRowHTML()));
+        } finally {
+          K.forEach(k => { if (sn[k] != null) localStorage.setItem(k, sn[k]); else localStorage.removeItem(k); });
+          reloadCfg(); applyTheme(); logDate = ld; draft = dr; Dial.off(); applyTheme();
+        }
+      }
       /* Brain gym: sums are whole and get harder; digits, clash items and the streak. */
       { let sd = 9; const r = () => { sd = (sd * 16807) % 2147483647; return sd / 2147483647; };
         const easy = [...Array(200)].map(() => brainSum(0, r)), hard = [...Array(200)].map(() => brainSum(6, r));
