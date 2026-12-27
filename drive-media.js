@@ -235,13 +235,14 @@
     }
     /* Once a day, and whenever the Daylog folder is a new one: is every file the rows name really there? */
     async function audit() {
-      const files = await env.drive.list(), by = new Map(), ids = new Set(files.map(f => f.id)), now = env.now(), ups = [], bin = [];
+      const files = await env.drive.list(), by = new Map(), ids = new Set(files.map(f => f.id)), now = env.now(), ups = [], bin = []; let late = false;
       files.forEach(f => { if (!by.has(f.mid)) by.set(f.mid, []); by.get(f.mid).push(f); });
       const other = r => (by.get(r.id) || []).map(f => f.id).filter(x => !(r.bin || []).includes(x)).sort()[0];
       rows.forEach(r => {
         if (r.x) { const l = (by.get(r.id) || []).map(f => f.id); if (l.length) ups.push([r.id, q => q && q.x ? Object.assign({}, q, { bin: [...new Set((q.bin || []).concat(l))] }) : q]); return; }
         if (r.f && ids.has(r.f)) { if (r.w === r.f) ups.push([r.id, q => q && !q.x && q.f === r.f ? Object.assign({}, q, { fa: Math.max(now, q.fa + 1), w: '' }) : q]); return; }   // it is there after all
-        if (!r.f || now - r.fa < 10 * 60000) return;   // a list can lag behind an upload of a moment ago
+        if (!r.f) return;
+        if (now - r.fa < 10 * 60000) { late = true; return; }   // a list can lag behind an upload of a moment ago: look again soon
         const f = other(r); if (!f && r.w === r.f) return;   // known to be missing, and still is
         ups.push([r.id, q => !q || q.x || q.f !== r.f ? q : Object.assign({}, q, f ? { f, fa: Math.max(now, q.fa + 1), w: '' } : { w: q.f })]);
       });
@@ -256,6 +257,7 @@
       by.forEach((l, mid) => { const r = rows.get(mid); if (r && !r.x && inDrive(r) && l.some(f => f.id === r.f)) l.forEach(f => { if (f.id !== r.f && f.id !== r.p && now - f.made > DAY) bin.push(f.id); }); });
       for (const f of bin) await env.drive.bin(f);
       if (ups.length) env.tell();
+      return late;
     }
     function counts() {
       const B = env.big(), o = { files: 0, bytes: 0, up: 0, upBytes: 0, held: 0, heldBytes: 0, down: 0, ask: 0, askBytes: 0, stuck: 0, lost: 0, upStop, downStop };
@@ -332,7 +334,7 @@
   const isRec = id => { const r = C && C.rows.get(id); return r && r.m ? r.m.k === 'rec' : _recs.has(id); };
   async function getOne(id, rec) {
     const db = await (rec ? recDbOpen() : mediaOpen()), st = rec ? 'recs' : 'media';
-    return new Promise((res, rej) => { const rq = db.transaction(st, 'readonly').objectStore(st).get(id); rq.onsuccess = () => res(rq.result || null); rq.onerror = () => rej(rq.error); });
+    return new Promise((res, rej) => { const rq = db.transaction(st, 'readonly').objectStore(st).get(id); rq.onsuccess = () => res(stored(rq.result || null)); rq.onerror = () => rej(rq.error); });
   }
   const local = {
     async list() {
@@ -369,8 +371,14 @@
     },
     async meta(id, m) {
       const rec = m.k === 'rec', on = rec ? onRec : onMedia, live = (rec ? _recs : _media).get(id);
-      await (rec ? f => recTx('recs', f) : mediaWrite)(s => { s.get(id).onsuccess = ev => { if (ev.target.result) s.put(on(ev.target.result, m)); }; });
-      if (live) on(live, m);
+      const was = _webkit ? await getOne(id, rec) : null, own = was ? await ownBlobs(was, rec) : {}; let other = false;   // WebKit: a stored blob is not put back, see ownBlobs in app.js
+      await (rec ? f => recTx('recs', f) : mediaWrite)(s => { s.get(id).onsuccess = ev => {
+        const r = ev.target.result; if (!r) return;
+        if (own.blob && r.blob && r.blob.size !== own.blob.size) { other = true; return; }   // made smaller just now
+        s.put(useBlobs(on(r, m), own));
+      }; });
+      if (other) return local.meta(id, m);
+      if (live) { on(live, m); useBlobs(live, own); }
     },
     async remove(ids) {
       const a = ids.filter(id => !_recs.has(id)), b = ids.filter(id => _recs.has(id));
@@ -500,17 +508,22 @@
   const typing = () => { const a = document.activeElement; return !!(a && a.closest && a.closest('input, textarea, [contenteditable=""], [contenteditable="true"]')); };
   function screens() { ghosts(); refreshMediaSlots(); recRefresh(); if (!typing()) mediaAfterNote(); if (_mview) { const r = _media.get(_mview.ids[_mview.i]); if (!r || (!r.cloud && document.querySelector('#media-view [data-mget]'))) mediaViewPaint(); } }
 
-  /* What is in Drive and not here shows on the screens as a stand-in record: { cloud: 1 }, never stored. */
+  const same = (a, b) => { const k = Object.keys(b); return !!a && Object.keys(a).length === k.length && k.every(x => a[x] === b[x] || (typeof b[x] === 'object' && JSON.stringify(a[x]) === JSON.stringify(b[x]))); };
+  /* What is in Drive and not here shows on the screens as a stand-in record: { cloud: 1 }, never stored.
+     Says whether that changed anything: a round that brought nothing must not draw the Log again. */
   function ghosts() {
-    if (!C) return;
+    let news = false;
+    if (!C) return news;
     C.rows.forEach((r, id) => {
       const rec = r.m ? r.m.k === 'rec' : null;
       if (r.x || !r.f || C.has(id)) return;
       const M = rec ? _recs : _media, old = M.get(id); if (old && !old.cloud) return;
-      M.set(id, rec ? onRec(slim({ id, src: 'web', state: 'done', cloud: 1, ts: r.m.ts, mime: r.m.mi, dur: r.m.du, size: r.m.sz }), r.m)
-        : onMedia(slim({ id, kind: r.m.k, cloud: 1, th: r.m.th, mime: r.m.mi, ts: r.m.ts, w: r.m.w, h: r.m.h, dur: r.m.du, size: r.m.sz }), r.m));
+      const g = rec ? onRec(slim({ id, src: 'web', state: 'done', cloud: 1, ts: r.m.ts, mime: r.m.mi, dur: r.m.du, size: r.m.sz }), r.m)
+        : onMedia(slim({ id, kind: r.m.k, cloud: 1, th: r.m.th, mime: r.m.mi, ts: r.m.ts, w: r.m.w, h: r.m.h, dur: r.m.du, size: r.m.sz }), r.m);
+      if (!same(old, g)) { M.set(id, g); news = true; }
     });
-    [_media, _recs].forEach(M => [...M.values()].forEach(r => { if (r.cloud) { const x = C.rows.get(r.id); if (!x || x.x || !x.f) M.delete(r.id); } }));
+    [_media, _recs].forEach(M => [...M.values()].forEach(r => { if (r.cloud) { const x = C.rows.get(r.id); if (!x || x.x || !x.f) { M.delete(r.id); news = true; } } }));
+    return news;
   }
   function noGhosts() { [_media, _recs].forEach(M => [...M.values()].forEach(r => { if (r.cloud) M.delete(r.id); })); }
 
@@ -520,7 +533,8 @@
     if (!ready) ready = (async () => { await mine(); if (!C) C = core(env); })().catch(e => { ready = null; throw e; });
     await ready; await recBoot();
     await C.load(); if (dirty || force) { dirty = false; try { await C.scan(); } catch (e) { dirty = true; throw e; } }
-    ghosts(); return true;
+    if (ghosts()) paintSoon(true);
+    return true;
   }
   const lock = f => navigator.locks && navigator.locks.request ? navigator.locks.request('daylog-drive-files', { ifAvailable: true }, l => l ? f() : null) : f();   // another window is at it already
   function kick() {
@@ -528,11 +542,11 @@
     lane = lock(async () => {
       if (!(await prepare())) return;
       const s = S(), r = s.root || '';
-      if (s.checkedIn !== r || Date.now() - (s.checked || 0) > DAY) { await C.audit(); if (!env.stopped()) patch({ checked: Date.now(), checkedIn: S().root || '' }); }
+      if (s.checkedIn !== r || Date.now() - (s.checked || 0) > DAY) { const late = await C.audit(); if (!env.stopped()) patch({ checked: Date.now() - (late ? DAY - 11 * 60000 : 0), checkedIn: S().root || '' }); }
       const did = await C.work();
       if (!env.stopped()) patch({ mwhy: did.why });
     }).catch(e => { if (!env.stopped()) { patch({ mwhy: e && e.why || 'bug' }); if (!(e && e.why)) env.crash(e); } })
-      .then(() => { lane = null; if (pubT) { clearTimeout(pubT); pubT = null; } env.tell(); });
+      .then(() => { lane = null; if (pubT) { clearTimeout(pubT); pubT = null; } env.tell('up'); });   // the words on the Drive page; what came has drawn itself
     paintSoon(); return lane;
   }
   let dirtyT = null;

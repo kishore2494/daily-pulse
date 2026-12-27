@@ -33,7 +33,7 @@
     const db = {
       name, onversionchange: null,
       get objectStoreNames() { return { contains: n => stores.has(n) }; },
-      createObjectStore(n, opts) { const m = new Map(); m.keyPath = opts.keyPath; stores.set(n, m); return { createIndex() {} }; },
+      createObjectStore(n, opts) { const m = new Map(); m.keyPath = opts && opts.keyPath; stores.set(n, m); return { createIndex() {} }; },
       close() { db.closed = true; },
       transaction(n, mode) {
         const data = stores.get(n);
@@ -41,10 +41,11 @@
         const ops = [];
         const failWith = shim.failNext; shim.failNext = null;
         tx.objectStore = () => ({
-          put(v) { const r = req(); ops.push(() => { data.set(v[data.keyPath], v); r.result = v[data.keyPath]; }); ops.push(r); return r; },
+          put(v, key) { const r = req(), k = data.keyPath ? v[data.keyPath] : key; ops.push(() => { data.set(k, v); r.result = k; }); ops.push(r); return r; },
           delete(k) { const r = req(); ops.push(() => { data.delete(k); }); ops.push(r); return r; },
           get(k) { const r = req(); ops.push(() => { r.result = data.get(k); }); ops.push(r); return r; },
           clear() { const r = req(); ops.push(() => { data.clear(); }); ops.push(r); return r; },
+          getAllKeys() { const r = req(); ops.push(() => { r.result = [...data.keys()]; }); ops.push(r); return r; },
           getAll() { const r = req(); ops.push(() => { r.result = [...data.values()]; }); ops.push(r); return r; },
         });
         later(() => {
@@ -123,6 +124,36 @@
     await sleep(500); await reread();
     ok('editing a second caption does not drop the first', _media.get('c2').caption === 'first' && _media.get('c3').caption === 'second');
     await mediaDelete(['c2', 'c3']);
+
+    /* ---- WebKit: a blob read from storage is copied before it is stored again (ownBlobs; the real loss shows only in tests/photo-keep.mjs) ---- */
+    {
+      const bytes = window.blobBytes, dead = new Set(), text = async b => new TextDecoder().decode(new Uint8Array(await bytes(b)));
+      window.blobBytes = b => dead.has(b) ? Promise.reject(Object.assign(new Error('gone'), { name: 'NotFoundError' })) : bytes(b);
+      const disk = async id => (await mediaReadAll()).find(r => r.id === id);
+      try {
+        const old = new Blob(['big-1'], { type: 'image/webp' }), th = new Blob(['small-1'], { type: 'image/webp' });
+        await mediaAdd(rec('w1', 'log', 'photo', { blob: old, thumb: th })); await reread();
+        let r = _media.get('w1'); await mediaResave(r);
+        ok('not WebKit: nothing is copied', r.blob === old && r.thumb === th);
+        _webkit = true; r = _media.get('w1'); await mediaResave(r);
+        ok('WebKit: a photo that was not read from storage is not copied', r.blob === old);
+        await reread(); r = _media.get('w1'); r.caption = 'Lake'; mediaUrl(r, 'f'); mediaUrl(r, 't'); await mediaResave(r);
+        const d = await disk('w1');
+        ok('WebKit: a stored photo gets a copy of its bytes', d.blob !== old && d.thumb !== th && await text(d.blob) === 'big-1' && await text(d.thumb) === 'small-1' && d.blob.type === 'image/webp' && d.caption === 'Lake', [d.caption, d.blob && d.blob.size]);
+        ok('…the screens use the copy too, with new addresses', _media.get('w1').blob === d.blob && !_mediaUrls.has('w1:f') && !_mediaUrls.has('w1:t'));
+        // deleted while it was copied
+        await mediaAdd(rec('w2', 'log', 'photo')); await reread(); const w2 = _media.get('w2'), p = mediaResave(w2); _media.delete('w2'); await mediaWrite(s => s.delete('w2'));
+        ok('WebKit: deleted while it was copied: it stays deleted', (await p) === false && !(await disk('w2')));
+        await mediaAdd(rec('w5', 'log', 'photo')); await reread(); const p5 = mediaResave(_media.get('w5')), d5 = mediaDelete('w5'); await Promise.all([p5, d5]);
+        ok('…and a delete that is under way at the same time wins', !_media.has('w5') && !(await disk('w5')));
+        // a small picture that is lost already
+        await mediaAdd(rec('w3', 'log', 'photo', { blob: new Blob(['big-3']), thumb: new Blob(['small-3']) })); await reread(); r = _media.get('w3'); dead.add(r.thumb); await mediaResave(r);
+        ok('WebKit: a lost small picture does not stop the save, the photo is shown instead', !('thumb' in r) && await text(r.blob) === 'big-3');
+        // a photo that is lost already
+        await mediaAdd(rec('w4', 'log', 'photo')); await reread(); r = _media.get('w4'); dead.add(r.blob); let why = ''; await mediaResave(r).catch(e => { why = e.name; });
+        ok('WebKit: a photo that cannot be read is not stored over', why === 'NotFoundError' && !!(await disk('w4')));
+      } finally { _webkit = false; window.blobBytes = bytes; await mediaDelete(['w1', 'w3', 'w4']); }
+    }
 
     /* ---- backup round trip ---- */
     await mediaAdd(rec('b1', 'log', 'photo', { caption: 'lake', w: 10, h: 8, thumb: new Blob(['t']) }));
@@ -1117,6 +1148,18 @@
       /* ---- rename, move, transcript, delete with Undo ---- */
       await recRename('rK', '  Morning  pages ');
       ok('rename is saved', _recs.get('rK').title === 'Morning pages' && (await recGetAll('recs')).find(r => r.id === 'rK').title === 'Morning pages');
+      {   // WebKit: see ownBlobs
+        const was = _recs.get('rK'), size = was.blob.size; _webkit = true;
+        try {
+          await recBoot(); (await recGetAll('recs')).forEach(r => { if (r.id === 'rK') _recs.set('rK', r); });
+          const h = _recs.get('rK').blob; recRename('rK', 'One'); recMove('rK', addDays(todayStr(), -2)); await recRename('rK', 'Two');
+          let d = (await recGetAll('recs')).find(r => r.id === 'rK');
+          ok('WebKit: three changes at once are all kept, the last name wins', d.title === 'Two' && d.day === addDays(todayStr(), -2) && _recs.get('rK').title === 'Two', [d.title, d.day]);
+          ok('…with a copy of the sound', d.blob !== h && d.blob.size === size && _recs.get('rK').blob === d.blob);
+          _recs.set('rK', d); const bb = window.blobBytes; window.blobBytes = () => Promise.reject(new Error('no')); await recRename('rK', 'Three'); window.blobBytes = bb;
+          ok('WebKit: a sound that cannot be read is not stored over, and the old name stays', _recs.get('rK').title === 'Two' && (await recGetAll('recs')).find(r => r.id === 'rK').title === 'Two', _recs.get('rK').title);
+        } finally { _webkit = false; await recMove('rK', todayStr()); await recRename('rK', 'Morning pages'); }
+      }
       const Dm = addDays(todayStr(), -1);
       ok('move to yesterday', (await recMove('rK', Dm)) && _recs.get('rK').day === Dm);
       ok('…not to tomorrow', !(await recMove('rK', addDays(todayStr(), 1))) && _recs.get('rK').day === Dm);
@@ -2418,6 +2461,47 @@
       try { await DriveMedia.off(); } catch (e) {} KEYS.forEach((k, i) => { if (was[i] != null) localStorage.setItem(k, was[i]); else localStorage.removeItem(k); });
       _media.clear(); _recs.delete('h3'); window.indexedDB = idb; _mediaDbP = null; window.confirm = conf; window.toast = tS; window.mediaDecode = dec; URL.createObjectURL = uC; URL.revokeObjectURL = uR;
     }
+  }
+
+  /* ---- Google Drive: kept copies: what was here before connecting, or before a restore ---- */
+  {
+    const D = Drive._t, KEYS = ['dp.drive', 'dp.copies', 'dp.driveWas', 'dp.tasks', 'dp.listAt', 'dp.listDel', 'dp.settings', 'dp.habitcfg', 'dp.cfgAt', 'dp.touched', 'dp.entries', 'dp.sampleMeta'], was = KEYS.map(k => localStorage.getItem(k)), idb = window.indexedDB, sF = window.saveFile, tS = window.toast, nowW = Date.now;  let clock = nowW(), saved = null;
+    try {
+      window.indexedDB = fakeIDB; window.toast = () => {}; window.saveFile = async (n, text) => { saved = [n, text]; return 'saved'; }; Date.now = () => clock; localStorage.removeItem('dp.copies'); localStorage.removeItem('dp.drive');
+      const task = id => DB.saveTasks([{ id, text: 'task ' + id, done: false, created: T }]); task('before1');
+      const t1 = await Drive.copyNow('drive'); ok('drive copy: made, and only its time is in the small storage', D.copies().map(c => c.t).join() === String(t1) && shim.dbs.has(D.COPY_DB) && localStorage.getItem('dp.copies').length < 60, localStorage.getItem('dp.copies'));
+      ok('…the page offers it', new RegExp('data-copy-save="' + t1 + '"').test(D.copyHTML()) && /30 days/.test(D.copyHTML()));
+      task('after'); await D.copySave(t1); const o = JSON.parse(saved[1]); ok('drive copy: saved as a backup file with what was here then, not now', /^daylog-copy-\d{4}-\d\d-\d\d-\d{4}\.json$/.test(saved[0]) && JSON.stringify(o).includes('task before1') && !JSON.stringify(o).includes('task after'), saved[0]);
+      ok('…one that Restore takes', validateBackup(o).ok !== false, validateBackup(o)); ok('…with no Google pass or connection in it', !/driveTok|"dp\.drive|"dp.copies|driveWas|sheetHas/.test(saved[1]));
+      clock += 1000; const t2 = await Drive.copyNow('drive'); clock += 1000; const t3 = await Drive.copyNow('drive'); clock += 1000; const t4 = await Drive.copyNow('drive'); await Drive.copyTrim();
+      ok('drive copy: at most three, and the first one stays', D.copies().map(c => c.t).join() === [t1, t3, t4].join(), [t1, t2, t3, t4, D.copies()]);
+      saved = null; await D.copySave(t1); ok('…and can still be read', saved && saved[1].includes('task before1')); saved = null; ok('…the one in between is really gone', await D.copySave(t2) === 'blocked' && !saved);
+      await Drive.copyDrop(t4); saved = null; ok('drive copy: "Cancel" takes only the newest away', D.copies().map(c => c.t).join() === [t1, t3].join() && await D.copySave(t4) === 'blocked' && !saved); clock += 1000; await Drive.copyNow('drive');
+      localStorage.setItem('dp.drive', JSON.stringify({ on: true, dev: 'devA', name: 'x' })); Drive.disconnect(); await Promise.resolve(); ok('drive copy: Disconnect keeps it', shim.dbs.has(D.COPY_DB) && D.copies().length === 3 && /drv-copies/.test(D.copyHTML()));
+      clock += 31 * 864e5; ok('drive copy: after 30 days it is not offered any more', !D.copies().length && D.copyHTML() === ''); clock -= 31 * 864e5;
+      ok('drive copy: "Delete everything" takes it too', await Drive.copyForget() === true && !shim.dbs.has(D.COPY_DB) && !localStorage.getItem('dp.copies'));
+      // a restore: the copy is made first, and "Go back" brings exactly that back
+      let asked = []; const confW = window.confirm; window.confirm = m => { asked.push(m); return true; };
+      try {
+        const imp = (o, back) => new Promise(f => back ? D.copyBack(back, f) : importData(new File([JSON.stringify(o)], 'b.json', { type: 'application/json' }), f)), ids = () => DB.tasks().map(t => t.id).join(), day = DB.entries();
+        localStorage.removeItem('dp.habitcfg'); reloadCfg(); task('newer'); const exW = localStorage.getItem('dp.exercises'); localStorage.removeItem('dp.exercises'); const ex0 = DB.exercises().length; clock += 1000; const shipped = habitCfg().map(h => h.key).join();
+        const r1 = await imp({ tasks: [{ id: 'older', text: 'old', done: false, created: T }], habitcfg: [{ key: 'only', emoji: '⭐', label: 'Only' }], exercises: [{ id: 'zz', name: 'Other' }], _at: clock - 9e8 });
+        ok('restore: it asks, says a copy is kept, and restores', r1 === true && ids() === 'older' && habitCfg()[0].key === 'only' && asked.length === 1 && /kept for 30 days/.test(asked[0]) && !/cannot be undone/.test(asked[0]), [r1, ids(), asked]);
+        const c1 = D.copies(); ok('…the copy from before is on the Backup page, with Go back', c1.length === 1 && c1[0].w === 'restore' && new RegExp('data-copy-back="' + c1[0].t + '"').test(Drive.keptHTML()) && D.copyHTML() === '', c1);
+        clock += 1000; const r2 = await imp(null, c1[0].t); ok('go back: exactly what was here, also what was not here then', r2 === true && ids() === 'newer' && localStorage.getItem('dp.habitcfg') === null && habitCfg().map(h => h.key).join() === shipped && canonJSON(DB.entries()) === canonJSON(day) && localStorage.getItem('dp.exercises') === null && DB.exercises().length === ex0, [r2, ids(), localStorage.getItem('dp.habitcfg')]);
+        if (exW !== null) localStorage.setItem('dp.exercises', exW); ok('…and that can be gone back from, too', D.copies().length === 2);
+        localStorage.setItem('dp.drive', JSON.stringify({ on: true, dev: 'devA', name: 'x' })); ok('go back waits while Drive is connected', await D.copyBack(c1[0].t) === 'drive' && ids() === 'newer'); localStorage.removeItem('dp.drive');
+        { const st = localStorage.getItem('dp.settings'); localStorage.setItem('dp.settings', JSON.stringify({ syncUrl: 'https://script.google.com/macros/s/T/exec' })); ok('…and while a Sheet is linked', await D.copyBack(c1[0].t) === 'sheet' && ids() === 'newer'); if (st == null) localStorage.removeItem('dp.settings'); else localStorage.setItem('dp.settings', st); }
+        { const idb2 = window.indexedDB; window.indexedDB = { open: () => ({}) }; D.T_COPY.wait = 60; asked = []; let n = 0; window.confirm = m => { asked.push(m); return ++n < 2; };
+          const r = await Promise.race([imp({ tasks: [{ id: 'x', text: 'x', done: false, created: T }] }), new Promise(f => setTimeout(() => f('never'), 1500))]); D.T_COPY.wait = 8000; window.indexedDB = idb2;
+          ok('restore: a database that never answers cannot hold it up: it asks', r === false && asked.length === 2 && /could not keep a copy/.test(asked[1]) && ids() === 'newer', [r, asked]); }
+        asked = []; let n = 0; window.confirm = m => { asked.push(m); return ++n < 2; }; shim.failNext = 'QuotaExceededError'; const r3 = await imp({ tasks: [{ id: 'x', text: 'x', done: false, created: T }] }); shim.failNext = null;
+        ok('restore: no room for the copy: it asks again, and "no" changes nothing', r3 === false && ids() === 'newer' && asked.length === 2 && /could not keep a copy/.test(asked[1]), [r3, ids(), asked]);
+        await Drive.copyForget();
+      } finally { window.confirm = confW; }
+      shim.failNext = 'QuotaExceededError'; let e1 = ''; try { await Drive.copyNow('drive'); } catch (e) { e1 = String(e && (e.why || e.name) || e); } shim.failNext = null; ok('drive copy: no room for it: it says so, and offers none', !!e1 && !D.copies().length, e1);
+    } catch (e) { fail++; R.push('FAIL the Drive copy tests threw: ' + (e && e.stack || e)); }
+    finally { Date.now = nowW; window.indexedDB = idb; window.saveFile = sF; window.toast = tS; KEYS.forEach((k, i) => { if (was[i] != null) localStorage.setItem(k, was[i]); else localStorage.removeItem(k); }); reloadCfg(); }
   }
 
   /* ---- Google Drive in the Play app: the pass from Google Play services (a mocked DriveAuth plugin) ---- */

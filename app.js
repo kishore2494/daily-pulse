@@ -5,7 +5,7 @@
 
 'use strict';
 
-const APP_VERSION = 'v309';   // shown in More ▸ About so you can confirm the build on each device
+const APP_VERSION = 'v310';   // shown in More ▸ About so you can confirm the build on each device
 
 /* Corruption-proof localStorage reads: one interrupted write (force-kill mid-save is a
    real Android failure mode) must degrade to defaults, never white-screen the boot. */
@@ -118,8 +118,7 @@ const DEFAULT_CORE_FIELDS = [
   { key: 'improve',       label: 'One thing to improve tomorrow 🎯', type: 'text' },
   { key: 'journal',       label: 'Journal entry',                    type: 'journal' },
 ];
-function coreCfg() {
-  const v0 = safeParse(localStorage.getItem('dp.corecfg'), null);
+function coreCfg(v0 = safeParse(localStorage.getItem('dp.corecfg'), null)) {   // coreCfg(null): as Daylog ships it
   const cfg = Array.isArray(v0) ? v0 : DEFAULT_CORE_FIELDS.map(f => Object.assign({}, f));
   DEFAULT_CORE_FIELDS.forEach(d => { if (!cfg.find(f => f.key === d.key)) cfg.push(Object.assign({}, d)); });
   // Backfill flags added in later versions onto older stored configs.
@@ -357,6 +356,24 @@ function listMetaSave(at, del) {
     safeSet(store, JSON.stringify(m));
   });
 }
+/* A device with data of its own starts to sync (a Sheet link, Google Drive). What it saved before items carried change
+   times has none, and mergeList then lets the side that saved last decide: everything such a phone alone had would go.
+   So every item without a time gets the oldest one there is. A real change or a delete still beats it; being missing on
+   the other side no longer does. `listOf(key)` gives each list, `at` is its dp.listAt. */
+function joinStamp(at, listOf) {
+  LIST_SYNC.forEach(key => {
+    const v = listOf(key); if (!Array.isArray(v)) return;
+    const a = objOf(at[key]), F = key === 'plans' ? (at.planFields = objOf(at.planFields)) : null, I = F ? (at.planItems = objOf(at.planItems)) : null;
+    v.forEach(x => {
+      const id = x && x.id != null ? String(x.id) : ''; if (!id || +a[id] > 0) return;
+      a[id] = 1;
+      if (F && !(id in F)) { F[id] = 1; const st = {}; planItemsOf(x).forEach(i => { if (i && i.id != null) st[i.id] = 1; }); if (Object.keys(st).length) I[id] = st; }
+    });
+    at[key] = a;
+  });
+  return at;
+}
+function joinStampHere() { listMetaSave(joinStamp(listMeta('dp.listAt'), key => safeParse(localStorage.getItem('dp.' + key), null)), listMeta('dp.listDel')); }
 /* What each list held when this session last saved it, item by item, so a keystroke in a note
    does not re-read and re-serialise the whole list to find what changed. Checked against the
    stored text first: a pull or a restore that wrote the list since makes it rebuild. */
@@ -1542,7 +1559,7 @@ async function syncEntry(date, data) {
 async function resyncAll() {
   const url = DB.settings().syncUrl;
   if (!url) { toast('Add your Sheet link in More first', true); return; }
-  localStorage.removeItem(PULL_FIRST);   // "Push all" is the person choosing this phone's copy
+  localStorage.removeItem(PULL_FIRST); _sheetFull = '';   // "Push all" is the person choosing this phone's copy
   const e = DB.entries(); const dates = Object.keys(e).sort();
   let ok = 0;
   for (const d of dates) { if (await syncEntry(d, e[d])) ok++; }
@@ -1616,7 +1633,7 @@ function syncOn() { return !!DB.settings().syncUrl || !!(window.Drive && Drive.o
    pushed its empty lists over the very data it came to restore (audit 3). Existing links never
    get the flag, so nothing changes for them. "Push all" is an explicit choice and clears it. */
 const PULL_FIRST = 'dp.pullFirst';
-function pullFirstSet(url) { if (url) safeSet(PULL_FIRST, url); else localStorage.removeItem(PULL_FIRST); }
+function pullFirstSet(url) { if (url) { joinStampHere(); safeSet(PULL_FIRST, url); } else localStorage.removeItem(PULL_FIRST); }
 /* Everything that syncs, as one object: what goes to the Sheet's _State tab and into this device's file in Drive. */
 function syncState(touched) {
   return { type: 'state', touched,
@@ -1638,9 +1655,14 @@ function syncState(touched) {
     awards: safeParse(localStorage.getItem('dp.awards'), {}),
     timelogDel: timelogDels(), listAt: listMeta('dp.listAt'), listDel: listMeta('dp.listDel'), gymAt: listMeta('dp.gymAt'), cfgAt: listMeta('dp.cfgAt') };
 }
+/* Saving to the Sheet replaces its copy whole. So a phone that has not taken in what the Sheet holds, because it was linked a moment ago
+   (PULL_FIRST) or because it does not fit (sheetFull), sends nothing until a read worked: that copy may be the only one. */
+let _sheetFull = '';   // in memory as well: on a full phone even the small mark may not fit
+const sheetHeld = url => localStorage.getItem(PULL_FIRST) === url || _sheetFull === url;
+function sheetFull(url) { _sheetFull = url; try { localStorage.setItem(PULL_FIRST, url); } catch (e) {} }
 function pushState(now) {
   const url = DB.settings().syncUrl, dr = !!(window.Drive && Drive.on()); if (!url && !dr) return;
-  if (url && localStorage.getItem(PULL_FIRST) === url) return;
+  if (url && sheetHeld(url)) return;
   if (dr && !url && !Drive.pulled()) return;   // the same rule for Drive: a new device reads before anything here counts as newer
   const touched = Date.now();
   localStorage.setItem('dp.touched', String(touched));
@@ -1648,7 +1670,8 @@ function pushState(now) {
   if (!url) return;
   clearTimeout(pushTimer);
   const send = () => {
-    const payload = syncState(touched);
+    if (sheetHeld(url)) { _pushPending = null; return; }   // held since: what the Sheet has did not fit here
+    const payload = syncState(touched); if (window.Drive) payload.has = Drive.sheetHas(url);
     _pushPending = null;
     fetch(url, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) }).catch(() => {});
   };
@@ -1675,6 +1698,49 @@ function sheetScriptOld(url) {
   const seen = safeParse(localStorage.getItem('dp.sheetScript'), null);
   return !!(url && seen && seen.url === url && seen.v < SHEET_SCRIPT);
 }
+/* A merge from the Sheet or from Drive is stored whole or not at all. Half of one is worse than none: a list that did not fit, beside
+   change times that did, made the old copy look like the newest and sent it to every other device; and a first read that took no
+   days then replaced the days in the Sheet. applyRemoteState calls mergeStored() when everything is written and before anything is sent. */
+const storageFull = () => Object.assign(new Error('the storage is full'), { full: true });
+let _merging = false;
+function mergeStored(fails) { if (_setFails !== fails) throw storageFull(); _merging = false; }
+function mergeWhole(run) {
+  flushAutosave(); flushGymSave();   // what was just typed stays, whatever happens to the merge
+  const was = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('dp.')) was[k] = localStorage.getItem(k); }
+  const fails = _setFails; _merging = true;
+  try { run(); if (_merging && _setFails !== fails) throw storageFull(); }
+  catch (e) {
+    const full = _merging && e && (e.full || /quota/i.test(e.name + ' ' + e.message)); _merging = false;
+    if (!full) throw e;
+    const warned = localStorage.getItem('dp.quotaWarn');   // when the "storage is full" message was last shown: once an hour is enough
+    Object.keys(localStorage).forEach(k => { if (k.startsWith('dp.') && !(k in was)) localStorage.removeItem(k); });
+    // what gets smaller goes first, so the rest fits: together it is what was here before
+    const d = k => was[k].length - (localStorage.getItem(k) || '').length;
+    Object.keys(was).filter(k => localStorage.getItem(k) !== was[k]).map(k => [d(k), k]).sort((a, b) => a[0] - b[0]).forEach(([, k]) => { try { localStorage.setItem(k, was[k]); } catch (x) { reportCrash('merge not undone: ' + k, 'mergeWhole'); } });
+    if (warned) try { localStorage.setItem('dp.quotaWarn', warned); } catch (x) {}
+    reloadCfg(); loadDraft(); renderNav();
+    throw e.full ? e : storageFull();
+  } finally { _merging = false; }
+}
+/* What the Sheet holds, merged into what is here. A device that was linked a moment ago may have a habit list, activities or
+   tabs of its own; those stores travel whole, so the two are put together first (sheetMeet in drive.js). */
+function sheetTake(url, remote) {
+  if (_wiped || DB.settings().syncUrl !== url) return;   // an answer that arrives after the link was changed or cleared has no say here
+  const real = !!window.Drive && !!remote && typeof remote === 'object' && !!remote.touched, there = real && Drive.setupIn(remote); let met = true;
+  if (real && localStorage.getItem(PULL_FIRST) === url) {   // the first read: what an older Daylog left there without change times or delete records must not count as deleted, on either side
+    remote.listAt = joinStamp(objOf(remote.listAt), k => remote[k]); remote.timelogDel = objOf(remote.timelogDel);
+  }
+  const held = _sheetFull;
+  try { mergeWhole(() => {
+    if (real) met = Drive.sheetMeet(url, remote);
+    if (!met) throw storageFull();
+    if (localStorage.getItem(PULL_FIRST) === url) localStorage.removeItem(PULL_FIRST);   // read once: pushes may go (apply's own included)
+    _sheetFull = '';
+    applyRemoteState(remote);
+  }); } catch (e) { _sheetFull = held; if (e && e.full) sheetFull(url); throw e; }
+  if (met === 'more') pushState(true);   // the merge found both sides equal and would not send it
+  else if (real) Drive.sheetSeen(url, there);
+}
 /* done(ok, why) runs exactly once. A failed pull says why, so nobody is told "Synced ✅" when
    nothing was reached:
      offline     the phone has no connection
@@ -1682,6 +1748,8 @@ function sheetScriptOld(url) {
      unreadable  it loaded but never called back: a reply that does not parse (a _State the
                  Sheet broke, a very old script), or a state the merge could not take
      timeout     no answer in PULL_WAIT; Apps Script can take seconds to wake, not this long
+     full        it does not fit on this phone, so nothing of it was taken (mergeWhole)
+     changed     the link was changed or cleared before the answer came
    Before, the last two never called done at all, so the restore screens sat on "Connecting…". */
 const PULL_WAIT = 30000;
 function pullState(done) {
@@ -1699,9 +1767,9 @@ function pullState(done) {
   window[cb] = (remote, meta) => {   // finish() swaps this out, so it never runs after settling
     sheetScriptSeen(url, meta);
     const first = localStorage.getItem(PULL_FIRST) === url;
-    if (first) localStorage.removeItem(PULL_FIRST);   // read once: pushes may go (apply's own included)
-    try { applyRemoteState(remote); }
-    catch (e) { if (first) pullFirstSet(url); reportCrash('sync pull: ' + (e && e.message || e), 'applyRemoteState'); finish(false, 'unreadable'); return; }
+    if (DB.settings().syncUrl !== url) { finish(false, 'changed'); return; }
+    try { sheetTake(url, remote); }
+    catch (e) { if (first) pullFirstSet(url); if (e && e.full) { finish(false, 'full'); return; } reportCrash('sync pull: ' + (e && e.message || e), 'applyRemoteState'); finish(false, 'unreadable'); return; }
     finish(true);
   };
   script.onerror = () => finish(false, navigator.onLine === false ? 'offline' : 'unreachable');
@@ -1714,6 +1782,8 @@ function pullState(done) {
 function syncFailMsg(why) {
   return why === 'offline' ? 'You are offline, so nothing synced. It will when you open Daylog online.'
     : why === 'timeout' ? 'Your Sheet did not answer in time. Try Sync now again in a minute.'
+    : why === 'full' ? 'Storage is full here, so this phone and your Sheet cannot sync. Free up space, then tap Sync now.'
+    : why === 'changed' ? 'The sync link changed, so the old Sheet’s answer was not used.'
     : why === 'unreadable' ? 'Your Sheet answered, but its copy could not be read. Update the Sheet script (see the setup page).'
     : 'Could not reach your Sheet. Check the link ends in /exec and the script is deployed for Anyone.';
 }
@@ -1742,9 +1812,14 @@ function syncFailMsg(why) {
 function remoteSectionOk(store, value) {
   if (value === null || typeof value !== 'object') return false;   // never adopt a primitive
   const cur = safeParse(localStorage.getItem(store), null);
+  // two stores are read field by field when the app starts, so one bad part inside them stops every screen
+  const obj = v => !!v && typeof v === 'object' && !Array.isArray(v), objs = v => v == null || (Array.isArray(v) && v.every(x => x && typeof x === 'object'));
+  if (store === 'dp.deepcfg' && !(Array.isArray(value) && value.every(s => !obj(s) || (objs(s.scales) && objs(s.nums) && objs(s.texts))))) return false;
+  if (store === 'dp.gymcfg' && !(['ex', 'custom'].every(k => value[k] === undefined || obj(value[k])) && Object.values(value.custom || {}).every(objs))) return false;
   if (cur === null || typeof cur !== 'object') return true;        // nothing local to compare with
   return Array.isArray(cur) === Array.isArray(value);              // a list must stay a list
 }
+const realItems = l => l.filter(x => x && typeof x === 'object' && !Array.isArray(x));   // a null or a word in a list breaks its screen at every open
 
 /* Habits merge per habit, newest change first. The old rule was a union ("never drop a tick from
    either side"), but clearing a habit deletes its key, so a habit un-ticked on one phone came back
@@ -1938,6 +2013,7 @@ function applyRemoteState(remote) {
   flushAutosave();   // merge what was just typed, rather than re-render it away
   flushGymSave();    // …in the Gym too: a late save would write back the day as it was before the pull
   if (!remote || !remote.touched) return;            // nothing in the cloud yet
+  const fails = _setFails;
   const localTouched = +(localStorage.getItem('dp.touched') || 0);
   const remoteNewer = remote.touched > localTouched; // the other device changed more recently
   let changed = false;
@@ -2046,9 +2122,9 @@ function applyRemoteState(remote) {
       if (!remote[key]) return;
       if (!Array.isArray(remote[key]) || !remoteSectionOk(store, remote[key])) { skippedSections.push(key); return; }
       const cur = safeParse(localStorage.getItem(store), null);
-      const local = Array.isArray(cur) ? cur : key === 'exercises' ? DB.exercises() : [];
-      const m = key === 'plans' ? mergePlans(local, remote[key], at, remote.listAt, del, rdel, remoteNewer)
-        : mergeList(local, remote[key], obj(at[key]), obj(remote.listAt[key]), obj(del[key]), obj(rdel[key]), remoteNewer);
+      const local = realItems(Array.isArray(cur) ? cur : key === 'exercises' ? DB.exercises() : []), theirs = realItems(remote[key]);
+      const m = key === 'plans' ? mergePlans(local, theirs, at, remote.listAt, del, rdel, remoteNewer)
+        : mergeList(local, theirs, obj(at[key]), obj(remote.listAt[key]), obj(del[key]), obj(rdel[key]), remoteNewer);
       if (key === 'timeacts') rememberActNames(remote[key]);   // deleted on the other phone
       const s = JSON.stringify(m.list);
       if (s !== (localStorage.getItem(store) || 'null')) { safeSet(store, s); changed = true; }
@@ -2093,7 +2169,8 @@ function applyRemoteState(remote) {
   if (remoteNewer && !itemwise) {
     LIST_SYNC.map(k => [k, 'dp.' + k]).forEach(([key, store]) => {
       if (!remote[key]) return;
-      if (!remoteSectionOk(store, remote[key])) { skippedSections.push(key); return; }
+      if (!Array.isArray(remote[key]) || !remoteSectionOk(store, remote[key])) { skippedSections.push(key); return; }
+      remote[key] = realItems(remote[key]);
       if (JSON.stringify(remote[key]) !== (localStorage.getItem(store) || 'null')) {
         if (key === 'timeacts' && Array.isArray(remote[key])) rememberActNames(remote[key]);   // deleted on the other phone
         if (LIST_SYNC.includes(key)) adoptList(store, remote[key], +remote.touched); else safeSet(store, JSON.stringify(remote[key]));
@@ -2130,6 +2207,8 @@ function applyRemoteState(remote) {
   }
 
 
+  if (_setFails !== fails) throw storageFull();
+  if (!changed) mergeStored(fails);
   if (changed) {
     localStorage.setItem('dp.touched', String(Date.now()));
     reloadCfg();                // custom habits/activities may have changed
@@ -2143,6 +2222,7 @@ function applyRemoteState(remote) {
     // so this settles instead of going back and forth.
     if (tlDays && tlDays.size && syncOn()) updateTimeSummaries(tlDays);
     if (gymDays.length) gymRederive(gymDays);   // the same for the gym's count and list
+    mergeStored(fails);
     renderNav(); applyTheme();
     pushState(true);            // push the merged superset back so all devices converge
     refreshStreak(); setupReminders();
@@ -2319,8 +2399,10 @@ function renderDeepSections() {
    Testers get silent web updates; this makes improvements visible so they keep
    giving feedback. Bump WHATS_NEW.v to re-show with new items. */
 const WHATS_NEW = {
-  v: 'w56',
+  v: 'w57',
   items: [
+    '🛟 <b>Restored the wrong backup?</b> Daylog now keeps what was here before, for 30 days. Settings ▸ Backup & restore ▸ <b>Go back to it</b>.',
+    '📷 <b>iPhone and Safari</b> — a photo or recording now keeps its file when you change its caption or name.',
     '🎬 <b>Videos are counted</b> — the Log, History and the day page now show how many videos a day has, next to its photos and voice notes. A day with only a video now comes back in On this day too.',
     '💻 <b>Daylog on your computer</b> — on Windows, Mac and Linux it now has a sidebar, cards side by side and keyboard shortcuts (press ?). Open it in your browser and pick <b>Install app</b> for its own window. Big tablets get the same layout.',
     '💭 <b>Recurring thoughts</b> — Stats ▸ Lens now shows the words that keep coming back in your journal, on which days, and your mood on them. No #tags needed. Found on your phone, no AI, nothing sent.',
@@ -12267,7 +12349,7 @@ function renderSettings() {
     widgets:   { t: 'Log screen',        sub: 'What shows on your Log tab',          html: C.widgets },
     reminders: { t: 'Reminders',         sub: 'Alarms and notifications',            html: C.alarmHealth + C.reminders + C.ntfy },
     tracking:  { t: 'Auto-tracking',     sub: 'Sleep, steps and screen time',        html: C.tracking },
-    data:      { t: 'Backup & restore',  sub: 'Keep a copy, move to a new phone',    html: C.backup + (settingsPage === 'data' ? csviCardHTML() : '') + C.sync + C.pis },
+    data:      { t: 'Backup & restore',  sub: 'Keep a copy, move to a new phone',    html: C.backup + (settingsPage === 'data' ? (window.Drive ? Drive.keptHTML() : '') + csviCardHTML() : '') + C.sync + C.pis },
     drive:     { t: 'Google Drive',      sub: 'Your Daylog in your own Drive',       html: settingsPage === 'drive' && window.Drive ? Drive.cardHTML() : '' },
     storage:   { t: 'Storage',           sub: 'What Daylog keeps on this phone',     html: settingsPage === 'storage' ? storagePageHTML() : '' },
     lock:      { t: 'App lock',          sub: 'A PIN to open Daylog',                html: settingsPage === 'lock' ? lockCardHTML() : '' },
@@ -12325,7 +12407,7 @@ document.addEventListener('click', async (ev) => {
   if (ev.target.id === 'save-sync') {
     const was = s.syncUrl;
     s.syncUrl = document.getElementById('sync-url').value.trim(); DB.saveSettings(s);
-    if (s.syncUrl !== was) pullFirstSet(s.syncUrl);
+    if (s.syncUrl !== was) { if (window.Drive) Drive.sheetLink(s.syncUrl, was); pullFirstSet(s.syncUrl); }
     if (s.syncUrl) { toast('Connected — loading your data…'); pullState((ok, why) => { renderSettings(); toast(ok ? 'Logged in & synced ✅' : syncFailMsg(why), !ok); }); }
     else { renderSettings(); toast('Link cleared'); }
   }
@@ -12496,7 +12578,7 @@ document.addEventListener('click', async (ev) => {
     // The photo database must really go too. A flag survives the reload so a delete that was
     // blocked or slow is finished at the next start; the time limit means the reload always comes.
     try { localStorage.setItem('dp.mediaWipe', '1'); } catch (e) {}
-    const wiped = Promise.all([mediaWipe(), recWipe(), tripWipe(), window.DriveMedia && DriveMedia.wipe ? DriveMedia.wipe() : true]).then(([ok, ok2]) => { if (ok && ok2) localStorage.removeItem('dp.mediaWipe'); });
+    const wiped = Promise.all([mediaWipe(), recWipe(), tripWipe(), window.DriveMedia && DriveMedia.wipe ? DriveMedia.wipe() : true, window.Drive ? Drive.copyForget() : true]).then(([ok, ok2]) => { if (ok && ok2) localStorage.removeItem('dp.mediaWipe'); });
     Promise.all([Promise.race([wiped, new Promise(r => setTimeout(r, 5000))]), new Promise(r => setTimeout(r, 900))])
       .then(() => location.reload());
     return;
@@ -12764,11 +12846,55 @@ async function mediaWrite(fn) {
     tx.onabort = () => rej(tx.error || new Error('aborted'));
   });
 }
+/* Saving a stored photo again (a caption, a new name) lost it in WebKit, the engine of Safari and of every browser on an iPhone:
+   a Blob read from IndexedDB is a handle to a file, and putting that handle back can leave the record without its file. The photo
+   was then gone for good, silently (39 of 40 in the test, 27 Dec 2026). So there the bytes are copied first; a fresh Blob is safe.
+   Blobs read from storage are remembered in _handles, so a new photo or a long new recording is not copied for nothing. */
+let _webkit = /AppleWebKit\//.test(navigator.userAgent || '') && !/Chrome\/|Chromium\/|jsdom/i.test(navigator.userAgent || '');
+const _handles = new WeakMap();                // a Blob from storage → its copy, once it has one (null before)
+const BLOB_KEYS = ['blob', 'thumb'];
+function stored(r) { if (_webkit && r) BLOB_KEYS.forEach(k => { if (r[k] instanceof Blob && !_handles.has(r[k])) _handles.set(r[k], null); }); return r; }
+function blobBytes(b) {
+  return b.arrayBuffer ? b.arrayBuffer() : new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = f.onabort = () => rej(f.error || new Error('read failed')); f.readAsArrayBuffer(b); });
+}
+async function blobCopy(b) { const c = _handles.get(b) || new Blob([await blobBytes(b)], { type: b.type }); _handles.set(b, c); return c; }
+/* What of `r` must be replaced before it is stored again: { blob, thumb }, or nothing. `rec`: a recording, not a photo. */
+async function ownBlobs(r, rec) {
+  const own = {}; let disk = null;
+  for (const k of BLOB_KEYS) {
+    if (!_webkit || !(r[k] instanceof Blob) || !_handles.has(r[k])) continue;
+    try { own[k] = await blobCopy(r[k]); }
+    catch (e) {   // saved again by another tab: this handle is dead, the stored one may not be
+      try {
+        disk = disk || (rec ? await recGetAll('recs') : await mediaReadAll()).find(x => x.id === r.id) || {};
+        own[k] = await blobCopy(disk[k]);
+      } catch (e2) { if (k !== 'thumb') throw e; own.thumb = undefined; }   // only the small picture is lost: the big one is shown instead
+    }
+  }
+  return own;
+}
+/* The record on the screens gets the same copies; its old handles die with the old file. URLs in use are left alone, new ones use the copy. */
+function useBlobs(r, own) {
+  const k = Object.keys(own); if (!k.length) return r;
+  Object.assign(r, own); k.forEach(x => { if (!r[x]) delete r[x]; });
+  ['t', 'f'].forEach(x => _mediaUrls.delete(r.id + ':' + x));
+  return r;
+}
+/* Stores a photo, video or voice note that is stored already. False: it was deleted in the meantime, and a put() would bring it back. */
+async function mediaResave(r) {
+  const own = await ownBlobs(r);
+  if (!_media.has(r.id)) return false;
+  useBlobs(r, own);
+  await mediaWrite(s => s.put(r));
+  // A delete that was queued before the put commits first, and leaves _media only then: check again.
+  if (!_media.has(r.id)) { await mediaWrite(s => s.delete(r.id)); return false; }
+  return true;
+}
 async function mediaReadAll() {
   const db = await mediaOpen();
   return new Promise((res, rej) => {
     const rq = db.transaction('media', 'readonly').objectStore('media').getAll();
-    rq.onsuccess = () => res(rq.result || []);
+    rq.onsuccess = () => { const l = rq.result || []; l.forEach(stored); res(l); };
     rq.onerror = () => rej(rq.error);
   });
 }
@@ -12987,11 +13113,9 @@ async function mediaShrinkAll(onStep) {
       const next = Object.assign({}, r, better ? p : {}, { enc: MEDIA_ENC });
       // Deleted while it was being re-encoded: a put() now would bring it back from the dead.
       if (!_media.has(r.id)) { res.done++; continue; }
-      try { await mediaWrite(s => s.put(next)); }
-      catch (e) { res.full = /quota/i.test(String(e && (e.name || '') + (e.message || ''))); res.failed = !res.full; break; }
-      // A delete already queued before the put commits first and the put then re-creates the
-      // photo. mediaDelete drops it from _media once its delete is done, so check again.
-      if (!_media.has(r.id)) { try { await mediaWrite(s => s.delete(r.id)); } catch (e) {} res.done++; continue; }
+      try { if (!(await mediaResave(next))) { res.done++; continue; } }
+      catch (e) { if (e && e.name === 'NotFoundError') { res.done++; continue; }   // this one cannot be read any more: the others still can
+        res.full = /quota/i.test(String(e && (e.name || '') + (e.message || ''))); res.failed = !res.full; break; }
       if (better) { mediaRevoke(r.id); res.changed++; res.saved += old - p.size; }
       if (_media.has(r.id)) _media.set(r.id, next);
       res.done++;
@@ -13397,7 +13521,7 @@ function mediaSaveCaption(id, text) {
     _capTimers.delete(id);
     // A put() for a photo deleted in the meantime would bring it back from the dead.
     if (!_media.has(id)) return;
-    mediaWrite(s => s.put(rec)).catch(e => toast(mediaQuotaMsg(e) + ' — caption not saved', true));
+    mediaResave(rec).catch(e => toast(mediaQuotaMsg(e) + ' — caption not saved', true));
   }, 400));
 }
 /* A thumbnail's type is not in the backup file, and since v252 it can be WebP. The first
@@ -13794,12 +13918,28 @@ async function recGetAll(store) {
   const db = await recDbOpen();
   return new Promise((res, rej) => {
     const rq = db.transaction(store, 'readonly').objectStore(store).getAll();
-    rq.onsuccess = () => res(rq.result || []);
+    rq.onsuccess = () => { const l = rq.result || []; if (store === 'recs') l.forEach(stored); res(l); };
     rq.onerror = () => rej(rq.error);
   });
 }
-async function recPut(r) { if (r.cloud) { _recs.set(r.id, r); return true; } await recTx('recs', s => s.put(r)); _recs.set(r.id, r); return true; }
-async function recForget(id) { await recTx('recs', s => s.delete(id)); _recs.delete(id); }
+let _recPutQ = Promise.resolve();
+async function recPut(r) {
+  if (r.cloud) { _recs.set(r.id, r); return true; }
+  if (!(r.blob instanceof Blob) || !_handles.has(r.blob)) { await recTx('recs', s => s.put(r)); _recs.set(r.id, r); return true; }
+  /* WebKit: the sound is copied first (see ownBlobs). That takes a moment, so the list has the change at once (a second change must
+     build on it), and one goes after the other. */
+  const was = _recs.get(r.id); _recs.set(r.id, r);
+  const run = _recPutQ.then(async () => {
+    const own = await ownBlobs(r, true);
+    if (!_recs.has(r.id)) return false;   // deleted in the meantime
+    useBlobs(r, own); await recTx('recs', s => s.put(r));
+    if (!_recs.has(r.id)) { await recTx('recs', s => s.delete(r.id)); return false; }   // its delete was on the way first, see mediaResave
+    return true;
+  });
+  _recPutQ = run.catch(() => {});
+  try { return await run; } catch (e) { if (was && _recs.get(r.id) === r) _recs.set(r.id, was); throw e; }
+}
+async function recForget(id) { await _recPutQ; await recTx('recs', s => s.delete(id)); _recs.delete(id); }
 async function recDropChunks(id) {
   let all = [];
   try { all = await recGetAll('chunks'); } catch (e) { return; }
@@ -14672,7 +14812,7 @@ const BACKUP_EXCLUDED = [
   'lastBackup',                        // when this device last exported; restoring it misreports
   'quotaWarn',                         // storage-pressure warning state
   'sampleMeta',                        // marks which rows are seeded demo data on this install
-  'drive', 'driveTok', 'driveClient', 'labsDrive',   // Google Drive sync: this device's connection and its one-hour pass (never in a file)
+  'drive', 'driveTok', 'driveClient', 'labsDrive', 'driveWas', 'copies', 'sheetHas', 'linkWas',   // Google Drive sync: this device's connection and its one-hour pass (never in a file)
   'touched', 'pausedAct', 'pausedPid', 'timelogDel', 'listAt', 'listDel', 'gymAt', 'cfgAt',
   'tlDirty',                           // days whose time summary waits for a re-sum on this install
   'sheetScript',                       // which script version this device's sync link answered with
@@ -14997,17 +15137,25 @@ function gymRestored(before, at0) {
 /* `after(restoredAnything)` lets a caller react to the OUTCOME — onboarding uses it to skip
    itself only when a restore really happened. It fires false on a bad file, a refused
    confirm, or an all-keys-failed write, so a caller can never mistake a no-op for success. */
-function importData(file, after) {
+/* `back`: the file is a kept copy (Drive.copyBack): { when: its date in words, none: the stores that were not there then }. */
+function importData(file, after, back) {
   const done = ok => { try { after && after(!!ok); } catch (e) {} };
   const r = new FileReader();
-  r.onload = () => {
+  r.onload = async () => {
     try { const d = JSON.parse(r.result);
       const check = validateBackup(d);
       if (!check.ok) { toast(check.reason, true); done(false); return; }
-      // Restoring REPLACES what is on this device. Ask first — this is destructive, it is not
-      // undoable, and the file picker cannot tell a backup from any other .json.
+      // Restoring REPLACES what is on this device. Ask first — this is destructive, and the file picker cannot tell this
+      // week's backup from last year's. What is here now is kept for 30 days (Settings ▸ Backup & restore ▸ Kept copies).
       const nMedia = Array.isArray(d._media) ? d._media.length : 0;
-      if (!confirm(`Restore ${check.keys.length} section(s)${nMedia ? ` and ${nMedia} photo(s)/voice note(s)` : ''} from this backup?\n\nThis replaces the matching data on this device and cannot be undone.${nMedia ? ' Photos and voice notes already on this phone are kept.' : ''}`)) { done(false); return; }
+      const have = !!window.Drive && Drive.hasData(), keeps = have ? ' A copy of what is here now is kept for 30 days, in case you want to go back.' : '';
+      if (!confirm(back ? `Go back to what was here on ${back.when}?\n\nWhat you wrote since then leaves this device.${keeps}`
+        : `Restore ${check.keys.length} section(s)${nMedia ? ` and ${nMedia} photo(s)/voice note(s)` : ''} from this backup?\n\nThis replaces the matching data on this device.${keeps}${nMedia ? ' Photos and voice notes already on this phone are kept.' : ''}`)) { done(false); return; }
+      if (have) {
+        let kept = 0; try { kept = await Drive.copyNow('restore'); } catch (e) {}
+        if (!kept && !confirm('Daylog could not keep a copy of what is here now (no free space, or an old browser).\n\nGo on anyway? What it replaces is then gone for good.')) { done(false); return; }
+        if (kept) Drive.copyTrim();
+      }
       // safeSet, not setItem: on a full phone a raw write throws per key and the restore
       // would still have said "Backup restored" over a half-loaded backup — the same
       // report-success-on-failure bug fixed for the SAVE paths in v223/v224, but on the
@@ -15018,6 +15166,7 @@ function importData(file, after) {
       clearSampleData();
       const listsBefore = listIds(check.keys), gymBefore = check.keys.includes('gym') ? DB.gym() : null, cfgBefore = cfgRaw();
       check.keys.forEach(k => { if (safeSet('dp.' + k, JSON.stringify(d[k])) === false) failed++; else wrote++; });
+      if (back) back.none.forEach(k => { if (BACKUP_KEYS.includes(k)) localStorage.removeItem('dp.' + k); });   // removed, not emptied: without a stored list the built-in one shows (exercises, money accounts)
       listRestored(listsBefore, backupTime(d._at, d.entries, d.timelog), d._stamps);
       if (check.keys.includes('timelog')) timelogRestored();
       if (gymBefore) gymRestored(gymBefore, backupTime(d._at, d.entries, d.timelog));
@@ -15043,7 +15192,7 @@ function importData(file, after) {
       refreshStreak(); setupReminders(); if (restoredUrl) pullState(); show('dash');
       if (!wrote) toast(`Nothing was restored — all ${failed} section(s) failed to write. Free up storage and try again.`, true);
       else if (failed) toast(`Restored ${wrote} section(s); ${failed} could not be written — free up storage and import again`, true);
-      else if (!nMedia) toast('Backup restored');
+      else if (!nMedia) toast(back ? `Back to ${back.when}` : have ? 'Backup restored. To go back: Settings ▸ Backup & restore' : 'Backup restored');
       done(wrote > 0 && !failed);   // a partial restore is not a restore: onboarding stays for another try
       // Pictures go after the sections, and report separately: they are big, slow on a cheap
       // phone, and the one part most likely to hit a full disk.
@@ -27134,8 +27283,7 @@ const NAV_DEF = [
   { k: 'history',  ico: 'history',  label: 'History', blurb: 'Every day you have logged, in one list.' },
   { k: 'settings', ico: 'settings', label: 'Settings' },
 ];
-function navCfg() {
-  const v0 = safeParse(localStorage.getItem('dp.navcfg'), null);
+function navCfg(v0 = safeParse(localStorage.getItem('dp.navcfg'), null)) {   // navCfg(null): as Daylog ships it
   /* Fresh install: advanced destinations start hidden. Saved config: left exactly alone —
      this must never take a screen away from someone already using it. */
   let cfg = Array.isArray(v0) ? v0
@@ -27857,7 +28005,7 @@ let obRestore = false;   // the welcome-back panel is open instead of the step
    than none), and an empty sheet is reported as empty, never as a restore. */
 function syncLinkRestore(raw, onOutcome) {
   if (!/^https:\/\/script\.google(usercontent)?\.com\/.+\/exec/.test(raw || '')) { onOutcome('bad-url', 0); return; }
-  const st = DB.settings(); st.syncUrl = raw; DB.saveSettings(st); pullFirstSet(raw);
+  const st = DB.settings(); st.syncUrl = raw; DB.saveSettings(st); if (window.Drive) Drive.sheetLink(raw); pullFirstSet(raw);
   pullState((ok, why) => {
     const days = ok ? contentDates().length : 0;
     if (ok && days) return onOutcome('restored', days);
@@ -28156,7 +28304,7 @@ refreshStreak();
 if (localStorage.getItem('dp.tlDirty')) syncTimelog();   // days a time-log change left un-summed when the app was killed
 // A delete-everything whose photo database did not finish going is finished first.
 if (localStorage.getItem('dp.mediaWipe') === '1' && mediaSupported()) {
-  Promise.race([Promise.all([mediaWipe(), recWipe(), window.DriveMedia && DriveMedia.wipe ? DriveMedia.wipe() : true]).then(([ok, ok2]) => { if (ok && ok2) localStorage.removeItem('dp.mediaWipe'); }), new Promise(r => setTimeout(r, 5000))])
+  Promise.race([Promise.all([mediaWipe(), recWipe(), window.DriveMedia && DriveMedia.wipe ? DriveMedia.wipe() : true, window.Drive ? Drive.copyForget() : true]).then(([ok, ok2]) => { if (ok && ok2) localStorage.removeItem('dp.mediaWipe'); }), new Promise(r => setTimeout(r, 5000))])
     .then(() => { mediaLoad(); recBoot(); });
 } else { mediaLoad(); recBoot(); }   // recBoot: reattach to a recording that kept going while the app was closed
 // Returning from the standalone How-to guide (index.html?go=settings) lands on Settings, not home.
@@ -28242,7 +28390,7 @@ setTimeout(() => {
 // Only now that ?go= and ?alarm= are gone from the URL: the guard entries copy the current URL,
 // and a guard still carrying ?alarm= would ring the alarm again on a reload.
 hbInit();
-pullState();   // multi-device: pull latest from your Sheet on open
+pullState((ok, why) => { if (why === 'full') toast(syncFailMsg(why), true); });   // multi-device: pull latest from your Sheet on open
 if (window.Drive) Drive.start();   // …or from Google Drive (drive.js)
 setTimeout(discMaybe, 6000);   // "Have you tried…": after the logo screen and the first look at the day
 if ('serviceWorker' in navigator) {
