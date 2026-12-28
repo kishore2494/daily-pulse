@@ -5939,6 +5939,160 @@
     } finally { load(was); }
   })();
 
+  // ---- hunt3: Undo of a CSV import takes out what it filled, so a sync cannot bring it back ----
+  (function () {
+    const snap = () => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('dp.')) o[k] = localStorage.getItem(k); } return o; };
+    const load = o => { Object.keys(snap()).forEach(k => localStorage.removeItem(k)); Object.keys(o).forEach(k => localStorage.setItem(k, o[k])); _roCache.clear(); };
+    const was = snap(), T = todayStr(), D1 = addDays(T, -3), D2 = addDays(T, -2);
+    const csv = 'date,mood,journal,workout\n' + D1 + ',3,imported note,yes\n' + D2 + ',8,new day,\n';
+    const run = (sync, between) => {
+      load({ 'dp.entries': JSON.stringify({ [D1]: { mood: 7, updatedAt: '2026-01-01T00:00:00.000Z' } }) });
+      if (sync) { const st = DB.settings(); st.syncUrl = 'https://example.invalid/exec'; DB.saveSettings(st); }
+      _csvImp = Object.assign({ name: 'x.csv', text: csv, opts: {} }, entriesFromCSV(csv));
+      const b = document.createElement('button'); b.id = 'csvi-go'; document.body.appendChild(b); b.click(); b.remove();
+      const remote = JSON.parse(JSON.stringify(syncState(Date.now() + 5)));   // what the push sent
+      if (between) between();
+      const u = document.querySelector('#toast .toast-undo'); if (u) u.click();
+      return remote;
+    };
+    try {
+      run(false);
+      let e = DB.entries();
+      ok('import undo: the day it filled has its own mood back and no note or tick', e[D1] && e[D1].mood === 7 && !e[D1].journal && !(e[D1].habits && e[D1].habits.workout), e[D1]);
+      ok('import undo: the day it made is gone', !(D2 in e), e[D2]);
+      const remote = run(true);
+      applyRemoteState(remote);
+      e = DB.entries();
+      ok('import undo with sync on: the next pull does not bring the note back', e[D1].mood === 7 && !e[D1].journal && !(e[D1].habits && e[D1].habits.workout), e[D1]);
+      ok('import undo with sync on: …nor the day it made', !entryHasContent(e[D2]), e[D2]);
+      // the workout count and its list carry other stamps than the rest: the cloud copy must not put them back either
+      load({ 'dp.entries': JSON.stringify({ [D1]: { mood: 7, updatedAt: '2026-01-01T00:00:00.000Z' } }) });
+      { const st = DB.settings(); st.syncUrl = 'https://example.invalid/exec'; DB.saveSettings(st); }
+      { const f = csviApply(entriesFromCSV('date,workoutsDone,workoutDetail\n' + D1 + ',2,Squat; Bench\n' + D2 + ',1,Run\n').days).filled;
+        const cloud = JSON.parse(JSON.stringify(syncState(Date.now() + 5))); const had = DB.entry(D1).workoutsDone;
+        csviUndo(f); applyRemoteState(cloud); e = DB.entries();
+        ok('import undo with sync on: a workout count and its list stay out as well', had === 2 && e[D1].mood === 7 && !e[D1].workoutsDone && !e[D1].workoutDetail && !entryHasContent(e[D2]), [had, e[D1], e[D2]]); }
+      run(false, () => { const x = DB.entries(); x[D2].journal = 'typed after the import'; DB.putEntry(D2, x[D2]); });
+      e = DB.entries();
+      ok('import undo: a note changed in those seconds stays', e[D2] && e[D2].journal === 'typed after the import' && e[D2].mood == null, e[D2]);
+      // a day that held only an intention, a habit note, a workout or tasks is not an empty day: Undo must not take it away
+      load({ 'dp.entries': JSON.stringify({ [D1]: { intent: 'Call mum', updatedAt: '2026-01-01T00:00:00.000Z' }, [D2]: { habits: {}, hnotes: { workout: 'knee hurts' }, workoutDetail: 'Push day', tasks: 'a, b', updatedAt: '2026-01-01T00:00:00.000Z' } }) });
+      csviUndo(csviApply(entriesFromCSV(csv).days).filled); e = DB.entries();
+      ok('import undo: a day that held only an intention stays', e[D1] && e[D1].intent === 'Call mum' && e[D1].mood == null, e[D1]);
+      ok('import undo: …so does one with only a habit note, a workout and tasks', e[D2] && objOf(e[D2].hnotes).workout === 'knee hurts' && e[D2].workoutDetail === 'Push day' && e[D2].tasks === 'a, b' && e[D2].mood == null, e[D2]);
+    } finally { load(was); }
+  })();
+
+  // ---- hunt3: Daylog's own CSV, exported and imported again, comes back whole ----
+  (function () {
+    const eSnap = localStorage.getItem('dp.entries'), hSnap = localStorage.getItem('dp.habitcfg'), sf = window.saveFile;
+    const T = todayStr(), D1 = addDays(T, -2), D2 = addDays(T, -3), U = '2026-01-01T00:00:00.000Z';
+    try {
+      localStorage.setItem('dp.habitcfg', JSON.stringify(habitCfg().concat([{ key: 'h_ta1', emoji: '🧘', label: 'தியானம்' }, { key: 'h_sl', emoji: '😴', label: 'Sleep' }])));
+      localStorage.setItem('dp.entries', JSON.stringify({
+        [D1]: { mood: 3, journal: 'He said "hi", then\nleft, தமிழ் 😀', habits: { workout: true, h_ta1: true, h_sl: true }, stress: 6, updatedAt: U },
+        [D2]: { mood: 5, wentWell: 'a, b', habits: { reading: true }, updatedAt: U } }));
+      let out = ''; window.saveFile = (n, c) => { out = c; };
+      exportCSV(); window.saveFile = sf;
+      localStorage.setItem('dp.entries', '{}');
+      const p = entriesFromCSV(out); csviApply(p.days);
+      const e = DB.entries(), a = e[D1] || {}, b = e[D2] || {};
+      ok('csv round trip: moods out of 10 stay as they were (3 stays 3, not 6)', a.mood === 3 && b.mood === 5 && !p.canSpread, [a.mood, b.mood]);
+      ok('csv round trip: every habit tick comes back, a Tamil name and a habit called Sleep too', JSON.stringify(a.habits) === JSON.stringify({ workout: true, h_ta1: true, h_sl: true }) && JSON.stringify(b.habits) === JSON.stringify({ reading: true }), [a.habits, b.habits]);
+      ok('csv round trip: text with quotes, commas, line breaks and Tamil, and a daily field', a.journal === 'He said "hi", then\nleft, தமிழ் 😀' && b.wentWell === 'a, b' && a.stress === 6 && a.sleepHours == null, a);
+    } finally {
+      window.saveFile = sf;
+      if (eSnap != null) localStorage.setItem('dp.entries', eSnap); else localStorage.removeItem('dp.entries');
+      if (hSnap != null) localStorage.setItem('dp.habitcfg', hSnap); else localStorage.removeItem('dp.habitcfg');
+    }
+  })();
+
+  // ---- hunt3: a habit named like a daily field keeps out of that field's column in Daylog's own CSV ----
+  (function () {
+    const eSnap = localStorage.getItem('dp.entries'), hSnap = localStorage.getItem('dp.habitcfg'), sf = window.saveFile;
+    const D1 = addDays(todayStr(), -2), D2 = addDays(todayStr(), -3), U = '2026-01-01T00:00:00.000Z';
+    try {
+      localStorage.setItem('dp.habitcfg', JSON.stringify(habitCfg().concat([{ key: 'ch1700000000000', emoji: '💧', label: 'Water' }])));
+      localStorage.setItem('dp.entries', JSON.stringify({ [D1]: { mood: 6, water: 8, habits: { ch1700000000000: true }, updatedAt: U }, [D2]: { mood: 6, water: 1, habits: { workout: true }, updatedAt: U } }));
+      let out = ''; window.saveFile = (n, c) => { out = c; }; exportCSV(); window.saveFile = sf;
+      const d = entriesFromCSV(out).days, a = d[D1] || {}, b = d[D2] || {};
+      ok('own CSV: 8 glasses of water and the habit "Water" both come back', a.water === 8 && objOf(a.habits).ch1700000000000 === true, a);
+      ok('own CSV: …and 1 glass is not a tick of that habit', b.water === 1 && !objOf(b.habits).ch1700000000000 && objOf(b.habits).workout === true, b);
+    } finally {
+      window.saveFile = sf;
+      if (eSnap != null) localStorage.setItem('dp.entries', eSnap); else localStorage.removeItem('dp.entries');
+      if (hSnap != null) localStorage.setItem('dp.habitcfg', hSnap); else localStorage.removeItem('dp.habitcfg');
+    }
+  })();
+
+  // ---- hunt3: two tabs on the Gym: a tick or a note in one does not take away what the other saved ----
+  (function () {
+    const gSnap = localStorage.getItem('dp.gym'), aSnap = localStorage.getItem('dp.gymAt'), eSnap = localStorage.getItem('dp.entries');
+    try {
+      localStorage.setItem('dp.gym', '{}'); localStorage.removeItem('dp.gymAt');
+      navigateTo('gym'); gymDayId = 'day1'; gymView = 'day'; renderGym();
+      const T = gymDate, btn = [...document.querySelectorAll('#s-gym [data-ex-toggle]')];
+      if (btn.length < 2) { ok('gym two tabs: the day has two exercises to tick', false, btn.length); return; }
+      const k0 = dkey('day1', btn[0].dataset.exToggle), k1 = dkey('day1', btn[1].dataset.exToggle);
+      // the other tab ticks the first exercise and writes a note on it (this tab's screen does not know)
+      const g = DB.gym(); g[T] = { done: { [k0]: true }, log: { [k0]: '3 x 10' } }; DB.saveGym(g);
+      btn[1].click();
+      const day = DB.gymDay(T);
+      ok('gym two tabs: a tick here keeps the tick and note made in the other tab', day.done[k0] === true && day.done[k1] === true && day.log[k0] === '3 x 10', day);
+      ok('gym two tabs: …and the day counts both', (DB.entry(T) || {}).workoutsDone === 2, DB.entry(T));
+      document.querySelector('#s-gym [data-ex-toggle="' + btn[1].dataset.exToggle + '"]').click();
+      ok('gym two tabs: unticking here still unticks', DB.gymDay(T).done[k1] === false && DB.gymDay(T).done[k0] === true, DB.gymDay(T));
+    } finally {
+      if (gSnap != null) localStorage.setItem('dp.gym', gSnap); else localStorage.removeItem('dp.gym');
+      if (aSnap != null) localStorage.setItem('dp.gymAt', aSnap); else localStorage.removeItem('dp.gymAt');
+      if (eSnap != null) localStorage.setItem('dp.entries', eSnap); else localStorage.removeItem('dp.entries');
+      gymView = 'home'; navigateTo('today');
+    }
+  })();
+
+  // ---- hunt3: Search finds words in every text field of a day, and Tamil or Hindi typed either way ----
+  (function () {
+    const eSnap = localStorage.getItem('dp.entries'), qSnap = searchQ;
+    const T = todayStr(), D = addDays(T, -5);
+    try {
+      localStorage.setItem('dp.entries', JSON.stringify({ [D]: { mood: 6, journal: 'நான் கொஞ்சம் படித்தேன்', gratitude: 'grateful for mangoes', keyInsight: 'मुझे \u0958लम मिली', intent: 'call grandmother', hnotes: { workout: 'knee felt sore' }, habits: { workout: true }, updatedAt: new Date().toISOString() } }));
+      const found = q => (runSearch(q).match(/data-sr="log"/g) || []).length;
+      ok('search: a daily field like "Grateful for" is found', found('mangoes') === 1, found('mangoes'));
+      ok('search: …a key insight in Hindi, and a habit note', found('मुझे') === 1 && found('knee sore') === 1, [found('मुझे'), found('knee sore')]);
+      ok('search: …and the morning intention', found('grandmother') === 1, found('grandmother'));
+      // the same Tamil word, typed with the vowel sign as one character or as two (keyboards differ)
+      ok('search: Tamil typed with the other form of a vowel sign still matches', found('\u0B95\u0BC6\u0BBE\u0B9E\u0BCD\u0B9A\u0BAE\u0BCD') === 1, found('\u0B95\u0BC6\u0BBE\u0B9E\u0BCD\u0B9A\u0BAE\u0BCD'));
+      ok('search: Hindi with the dot typed apart (क + ़) matches क़', found('\u0915\u093C\u0932\u092E') === 1, found('\u0915\u093C\u0932\u092E'));
+      ok('search: the snippet shows the field that matched', /mangoes/.test(runSearch('mangoes')), runSearch('mangoes').slice(0, 300));
+    } finally {
+      searchQ = qSnap;
+      if (eSnap != null) localStorage.setItem('dp.entries', eSnap); else localStorage.removeItem('dp.entries');
+    }
+  })();
+
+  // ---- hunt3: a letter already opened stays readable when a flight west puts the date back a day ----
+  (function () {
+    const lSnap = localStorage.getItem('dp.letters'), tsSnap = window.todayStr, ltSnap = _lt;
+    const T = todayStr(), Y = addDays(T, -1);
+    try {
+      localStorage.setItem('dp.letters', JSON.stringify([{ id: 'Lh3', created: addDays(T, -40), at: 1, openOn: T, text: 'Dear me, தமிழ்', sealed: true, sealedAt: 1, openedAt: Date.now() - 3600000 }]));
+      window.todayStr = x => (x ? tsSnap(x) : Y);   // the same moment, in a zone where it is still yesterday
+      navigateTo('letters'); _lt = { mode: 'read', id: 'Lh3' }; renderLetters();
+      const html = document.getElementById('s-letters').innerHTML;
+      ok('letters: an opened letter is still readable after the date goes back', /Dear me, தமிழ்/.test(html) && !!_lt, html.slice(0, 200));
+      _lt = null; renderLetters();
+      const list = document.getElementById('s-letters').innerHTML;
+      ok('letters: …and is listed once, under Opened, not again as sealed', !/Opens tomorrow/.test(list) && /data-lt-read="Lh3"/.test(list), list.length);
+      localStorage.setItem('dp.letters', JSON.stringify([{ id: 'Lh4', created: addDays(T, -40), at: 1, openOn: T, text: 'not yet', sealed: true, sealedAt: 1, openedAt: null }]));
+      _lt = { mode: 'read', id: 'Lh4' }; renderLetters();
+      ok('letters: one not opened yet stays sealed on that earlier date', !/not yet/.test(document.getElementById('s-letters').innerHTML) && !_lt);
+    } finally {
+      window.todayStr = tsSnap; _lt = ltSnap;
+      if (lSnap != null) localStorage.setItem('dp.letters', lSnap); else localStorage.removeItem('dp.letters');
+      navigateTo('today');
+    }
+  })();
+
   // ---- v253: the Log's save path (independent review: lost typing, wrong day) ----
   (function () {
     const T0 = todayStr(), dA = addDays(T0, -2), dB = addDays(T0, -3);

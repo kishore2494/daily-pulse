@@ -5,7 +5,7 @@
 
 'use strict';
 
-const APP_VERSION = 'v319';   // shown in More ▸ About so you can confirm the build on each device
+const APP_VERSION = 'v320';   // shown in More ▸ About so you can confirm the build on each device
 
 /* Corruption-proof localStorage reads: one interrupted write (force-kill mid-save is a
    real Android failure mode) must degrade to defaults, never white-screen the boot. */
@@ -2406,8 +2406,11 @@ function renderDeepSections() {
    Testers get silent web updates; this makes improvements visible so they keep
    giving feedback. Bump WHATS_NEW.v to re-show with new items. */
 const WHATS_NEW = {
-  v: 'w62',
+  v: 'w63',
   items: [
+    '🔎 <b>Search finds more</b> — every text you write on a day is searched now, also "Grateful for", key insights, your morning intention and habit notes. Tamil and Hindi words are found whichever way your keyboard types them.',
+    '📥 <b>Export and import a CSV without losing days</b> — the export now carries your habits and daily numbers too, moods come back as you wrote them, and Undo after an import takes out only what the import added.',
+    '🧩 <b>Small repairs</b> — two open tabs no longer undo each other in the Gym, long words stay clear of the delete button, and an opened letter stays open when you travel across time zones.',
     '💪 <b>Rest days keep your gym streak</b> — one rest day between two workouts no longer sets it back to zero. It now counts your workouts, so training every other day builds a streak too.',
     '🧠 <b>Brain games keep your score</b> — leave a game in the middle, or close the app, and the score you had stays.',
     '👁️ <b>Easier to read and use</b> — stronger colours on chips and small text, nothing cut off when your phone uses large text, and screen readers and keyboards can now reach the habit ticks, the mood squares and every pop-up.',
@@ -4850,6 +4853,7 @@ document.addEventListener('input', (ev) => {
    ============================================================ */
 let gymDate = todayStr();
 let gymDraft = { done: {}, log: {} };
+const _gymBase = new WeakMap();   // hunt3: the stored day each gym draft was opened from (see gymRebase)
 let gymDayId = 'day1';
 let gymView = 'home';
 let openExr = new Set();
@@ -4910,6 +4914,7 @@ function openGym() {
   flushGymSave();   // typing for the day being left, before its draft is replaced
   const d = DB.gymDay(gymDate);
   gymDraft = { done: Object.assign({}, d.done), log: Object.assign({}, d.log) };
+  _gymBase.set(gymDraft, JSON.parse(JSON.stringify(gymDraft)));
   gymView = 'home'; _gyPick = null; _bmSel = null; _bmFaced = null;   // the plan opens on the day up next, the body turned to it
   renderGym();
 }
@@ -5122,9 +5127,25 @@ document.addEventListener('click', async (ev) => {
 // Save the gym day to storage + mirror the count/detail into the log entry. Returns the entry.
 // date/draft default to the globals, but the debounced save passes captured values so a
 // day-switch mid-debounce can't persist the typed note to the wrong day (or lose it).
+/* hunt3: the stored gym day each draft was opened from. With Daylog open in two tabs, a tick in one wrote
+   its whole draft, and took away (stamped as an untick, so on every device) what the other had ticked or
+   written since. As draftRebase does for the Log: what this draft has not changed follows the stored day. */
+function gymRebase(date, draft) {
+  const base = _gymBase.get(draft); if (!base) return;
+  const cur = DB.gymDay(date);
+  GYM_PARTS.forEach(f => {
+    const b = objOf(base[f]), c = objOf(cur[f]), d = draft[f] = objOf(draft[f]);
+    new Set([...Object.keys(b), ...Object.keys(c), ...Object.keys(d)]).forEach(k => {
+      if (d[k] !== b[k]) return;   // changed here
+      if (k in c) d[k] = c[k]; else delete d[k];
+    });
+  });
+}
 function persistGym(silent, date, draft) {
   date = date || gymDate; draft = draft || gymDraft;
+  gymRebase(date, draft);
   DB.putGymDay(date, draft);
+  if (_gymBase.has(draft)) _gymBase.set(draft, JSON.parse(JSON.stringify({ done: draft.done, log: draft.log })));
   const entry = DB.entry(date) || { habits: {} };
   entryAutoSet(entry, gymEntryVals(draft));   // not updatedAt: see ENTRY_AUTO
   DB.putEntry(date, entry);
@@ -6926,8 +6947,14 @@ function exportCSV() {
   // A lone \r is a row break to Excel, so it is quoted too. Seeded sample days are not the
   // person's data and stay out, as they do of a backup.
   const esc = v => { v = String(v == null ? '' : v).replace(/"/g, '""'); return /[",\n\r]/.test(v) ? `"${v}"` : v; };
-  let csv = cols.join(',') + '\n';
-  dates.filter(d => !(e[d] && e[d].sample)).forEach(d => csv += cols.map(c => esc(c === 'date' ? d : c === 'habitNotes' ? hnoteLine(e[d]) : e[d][c])).join(',') + '\n');
+  // hunt3: habits and the other daily fields (stress, weight…) go out too, a column each, named so the import
+  // reads them back; without them a file exported and imported again lost every habit tick.
+  const used = new Set(cols.concat(...Object.values(CSVI_COLS)).map(csviKey)), hx = csviHabitIndex(), fx = csviFieldIndex(), more = [];
+  const name = (label, key) => { const k = csviKey(label); const n = k && !used.has(k) && (hx[k] === key || !(k in hx)) && !(k in fx) ? label : key; used.add(csviKey(n)); return n; };
+  habitCfg().forEach(h => { if (dates.some(d => e[d] && e[d].habits && e[d].habits[h.key] === true)) more.push([name(h.label, h.key), d => e[d].habits && e[d].habits[h.key] === true ? 'yes' : '']); });
+  [...new Set(Object.values(fx).map(f => f.key))].forEach(k => { if (!used.has(csviKey(k)) && dates.some(d => e[d] && e[d][k] != null && e[d][k] !== '')) { used.add(csviKey(k)); more.push([k, d => e[d][k]]); } });
+  let csv = cols.concat(more.map(m => m[0])).map(esc).join(',') + '\n';
+  dates.filter(d => !(e[d] && e[d].sample)).forEach(d => csv += cols.map(c => esc(c === 'date' ? d : c === 'habitNotes' ? hnoteLine(e[d]) : e[d][c])).concat(more.map(m => esc(m[1](d)))).join(',') + '\n');
   saveFile('daylog-' + todayStr() + '.csv', csv, 'text/csv');
 }
 /* ---------- v274: import days from a CSV — Daylio's export, or any sheet with a date column ----------
@@ -6997,6 +7024,7 @@ function entriesFromCSV(text, opts) {
   const head = rows[0].map(csviKey), col = {};
   Object.keys(CSVI_COLS).forEach(f => { const i = head.findIndex(h => CSVI_COLS[f].includes(h)); if (i >= 0) col[f] = i; });
   const daylio = head.includes('fulldate') && head.includes('activities');
+  const own = head.includes('tasksplanned') && head.includes('timesummary');   // Daylog's own export: its moods are out of 10, never a 1–5 scale
   if (daylio) col.date = head.indexOf('fulldate');
   else {
     // audit 4: a sheet with "Day" (Monday, Tuesday…) before "Date" took the weekday column and read
@@ -7018,9 +7046,10 @@ function entriesFromCSV(text, opts) {
     const o = csvDateOrder(rows.slice(1).map(r => r[col.date]));
     order = o.order; dateAsk = o.ask;
   }
-  const hx = csviHabitIndex(), habitCols = {};
-  if (!daylio) head.forEach((h, i) => { if (h in hx && !Object.values(col).includes(i)) habitCols[i] = hx[h]; });
-  const fx = csviFieldIndex(), fieldCols = {}, fieldTaken = new Set();
+  const hx = csviHabitIndex(), fx = csviFieldIndex(), habitCols = {}, fieldCols = {}, fieldTaken = new Set();
+  // In Daylog's own file a column named like a daily field is that field (exportCSV names such a habit by its key):
+  // with a habit called "Water", water = 8 was lost and water = 1 became a tick.
+  if (!daylio) head.forEach((h, i) => { if (h in hx && !Object.values(col).includes(i) && !(own && h in fx && csviKey(hx[h]) !== h)) habitCols[i] = hx[h]; });
   if (!daylio) head.forEach((h, i) => { const f = fx[h]; if (f && !fieldTaken.has(f.key) && !Object.values(col).includes(i) && !(i in habitCols)) { fieldCols[i] = f; fieldTaken.add(f.key); } });
   const titleI = head.indexOf('notetitle'), actI = head.indexOf('activities');
   const acc = {}, moodsUnknown = new Set(), matched = {}, unmatched = new Set();
@@ -7063,7 +7092,7 @@ function entriesFromCSV(text, opts) {
     });
   });
   // A 1–5 number scale (every number in the file ≤ 5) is spread over Daylog's 1–10: 1, 3, 6, 8, 10.
-  const canSpread = nums.length > 0 && nums.every(n => n <= 5), fiveScale = canSpread && !opts.noSpread;   // v281: said in the preview, with a switch
+  const canSpread = !own && nums.length > 0 && nums.every(n => n <= 5), fiveScale = canSpread && !opts.noSpread;   // v281: said in the preview, with a switch
   const days = {};
   Object.keys(acc).sort().forEach(d => {
     const a = acc[d], o = {};
@@ -7100,21 +7129,23 @@ function csviPlan(days, ents) {
 /* Write it: fill-only, one save, each changed day stamped for the sync merge. Returns the days changed. */
 function csviApply(days) {
   try { flushAutosave(); } catch (e) {}
-  const ents = DB.entries(), before = JSON.stringify(ents), now = new Date().toISOString(), t = Date.now();
+  const ents = DB.entries(), now = new Date().toISOString(), t = Date.now(), filled = {};
   let changed = 0;
   Object.keys(days).forEach(d => {
     const prev = ents[d] ? JSON.parse(JSON.stringify(ents[d])) : null, next = prev ? JSON.parse(JSON.stringify(prev)) : {}, n = days[d];
     let did = false;
+    const fd = { f: {}, h: {}, made: !prev };   // what this import put in, for its Undo (csviUndo)
     Object.keys(n).forEach(f => {
       if (f === 'habits') {
         next.habits = next.habits || {};
         Object.keys(n.habits).forEach(k => {
           if (k in next.habits) return;
-          next.habits[k] = n.habits[k]; next.habitsAt = next.habitsAt || {}; next.habitsAt[k] = Math.max(t, (+next.habitsAt[k] || 0) + 1); did = true;
+          next.habits[k] = n.habits[k]; next.habitsAt = next.habitsAt || {}; next.habitsAt[k] = fd.h[k] = Math.max(t, (+next.habitsAt[k] || 0) + 1); did = true;
         });
-      } else if (next[f] == null || next[f] === '') { next[f] = n[f]; did = true; }
+      } else if (next[f] == null || next[f] === '') { next[f] = fd.f[f] = n[f]; csviAutoStamp(next, f, t); did = true; }
     });
     if (!did) return;
+    filled[d] = fd;
     next.updatedAt = now;
     entryFieldStamp(prev, next);
     ents[d] = next; changed++;
@@ -7123,7 +7154,42 @@ function csviApply(days) {
   if (!DB.saveEntries(ents)) return { changed: 0, failed: true };
   try { loadDraft(); } catch (e) {}
   try { refreshStreak(); } catch (e) {}
-  return { changed, before };
+  return { changed, filled };
+}
+/* Undo an import (hunt 3). It put the whole entries back as they were, unstamped: with sync on, the
+   import had already gone to the Sheet or Drive, and the next pull brought every imported day back;
+   and an edit made in those seconds was lost. Now what the import filled is taken out as an edit, so
+   the removal is stamped and travels; a field changed since, here or on another device, stays. */
+/* The workout count and its list have their own stamps (ENTRY_AUTO): without one, the copy in the cloud put them back after an Undo. */
+function csviAutoStamp(en, k, t) { if (ENTRY_AUTO.includes(k)) en.autoAt = Object.assign({}, objOf(en.autoAt), { [k]: Math.max(t, (+objOf(en.autoAt)[k] || 0) + 1) }); }
+const CSVI_STAMPS = ['updatedAt', 'habitsAt', 'autoAt', 'fieldAt', 'hnotesAt'];
+function csviUndo(filled) {
+  try { flushAutosave(); } catch (e) {}
+  const ents = DB.entries(), now = new Date().toISOString(), t = Date.now(), sync = syncOn();
+  let n = 0;
+  Object.keys(filled || {}).forEach(d => {
+    const cur = ents[d]; if (!cur) return;
+    const fd = filled[d], next = JSON.parse(JSON.stringify(cur));
+    let did = false;
+    Object.keys(fd.f).forEach(k => { if (canonJSON(next[k]) === canonJSON(fd.f[k])) { delete next[k]; csviAutoStamp(next, k, t); did = true; } });
+    Object.keys(fd.h).forEach(k => {
+      const at = objOf(next.habitsAt);
+      if (!next.habits || !(k in next.habits) || +at[k] !== fd.h[k]) return;   // ticked or unticked since: that stays
+      delete next.habits[k]; next.habitsAt = Object.assign({}, at, { [k]: Math.max(t, fd.h[k] + 1) }); did = true;
+    });
+    if (!did) return;
+    next.updatedAt = now;
+    entryFieldStamp(cur, next);
+    // a day the import made, now empty, goes; with sync on it stays empty, so its stamps take it off the other devices.
+    // Only stamps may be left on it: a day that holds an intention, tasks, a workout or a habit note is not empty.
+    if (!sync && fd.made && Object.keys(next).every(k => CSVI_STAMPS.includes(k) || (k === 'habits' && !Object.keys(next.habits).length))) delete ents[d];
+    else ents[d] = next;
+    n++;
+  });
+  if (n) DB.saveEntries(ents);
+  try { loadDraft(); } catch (e) {}
+  try { refreshStreak(); } catch (e) {}
+  return n;
 }
 function csviCardHTML() {
   const p = _csvImp;
@@ -7177,11 +7243,8 @@ document.addEventListener('click', ev => {
     const r = csviApply(_csvImp.days); _csvImp = null; renderSettingsIfShown();
     if (r.failed) { toast('Phone storage is full, so nothing was imported. Free up space and try again.', true); return; }
     if (!r.changed) { toast('Nothing new to import: those days are already filled in'); return; }
-    const before = r.before;
     undoToast(`📥 Imported ${r.changed} day${r.changed === 1 ? '' : 's'}`, () => {
-      try { flushAutosave(); } catch (e) {}
-      DB.saveEntries(JSON.parse(before)); try { loadDraft(); } catch (e) {} try { refreshStreak(); } catch (e) {}
-      renderSettingsIfShown(); toast('Import undone');
+      csviUndo(r.filled); renderSettingsIfShown(); toast('Import undone');
     }, 'Undo');
   }
 });
@@ -7912,9 +7975,19 @@ function renderSearch() {
 }
 /* Search matches every WORD of the query, anywhere in the field: "landlord deposit" found
    nothing in "Argued with landlord about the deposit" when the whole phrase had to match. */
-function searchWords(q) { return String(q || '').toLowerCase().split(/\s+/).filter(Boolean); }
+/* hunt3: NFC on both sides. Tamil and Hindi have letters a keyboard can type as one character or as two
+   (கொ, क़); the same word typed the other way found nothing. */
+function searchWords(q) { return String(q || '').normalize('NFC').toLowerCase().split(/\s+/).filter(Boolean); }
+/* hunt3: every field of a day that holds words. Search read five of them, so a "Grateful for…", a key
+   insight, the morning intention or a habit note was never found. */
+function searchDayFields() {
+  const out = ['journal', 'wentWell', 'improve', 'weekWins', 'weekFocus', 'intent', 'intentNote', 'workoutDetail'];
+  coreCfg().forEach(f => { if (f.type === 'text' && !out.includes(f.key)) out.push(f.key); });
+  deepCfg().forEach(s => (s.texts || []).forEach(x => { if (x && x.key && !out.includes(x.key)) out.push(x.key); }));
+  return out.concat('hnotes');
+}
 function snippet(text, q) {
-  text = String(text || '');
+  text = String(text || '').normalize('NFC');
   const words = searchWords(q), low = text.toLowerCase();
   let i = -1; words.forEach(w => { const j = low.indexOf(w); if (j >= 0 && (i < 0 || j < i)) i = j; });
   if (i < 0) return escapeHtml(text.slice(0, 80));
@@ -7932,15 +8005,15 @@ function snippet(text, q) {
 }
 function runSearch(q) {
   q = q.trim(); if (q.length < 2) return '<div class="empty">Type at least 2 characters.</div>';
-  const words = searchWords(q); const hit = s => { if (!s) return false; const l = String(s).toLowerCase(); return words.every(w => l.includes(w)); };
+  const words = searchWords(q); const hit = s => { if (!s) return false; const l = String(s).normalize('NFC').toLowerCase(); return words.every(w => l.includes(w)); };
   const groups = [];
   // Log entries — journal + all text fields
-  const e = DB.entries();
+  const e = DB.entries(), fields = searchDayFields();
   const logRows = Object.keys(e).sort().reverse().map(d => {
     const en = e[d];
-    const fields = ['journal', 'wentWell', 'improve', 'weekWins', 'weekFocus'];
-    const f = fields.find(k => hit(en[k]));
-    return f ? `<div class="sr-row" data-sr="log" data-d="${d}"><span class="sr-when">${prettyDate(d).replace(/, \d{4}$/, '')}</span><span class="sr-snip">${snippet(en[f], q)}</span></div>` : '';
+    const val = k => k === 'hnotes' ? hnoteLine(en) : typeof en[k] === 'string' ? en[k] : '';
+    const f = fields.find(k => hit(val(k)));
+    return f ? `<div class="sr-row" data-sr="log" data-d="${d}"><span class="sr-when">${prettyDate(d).replace(/, \d{4}$/, '')}</span><span class="sr-snip">${snippet(val(f), q)}</span></div>` : '';
   }).filter(Boolean);
   if (logRows.length) groups.push(['📝 Log entries', logRows]);
   const taskRows = DB.tasks().filter(t => hit(t.text)).map(t =>
@@ -8057,7 +8130,7 @@ function renderHistory() {
     const y = d.slice(0, 4), yh = y === ry ? '' : `<h2 class="hist-year">${y}</h2>`; ry = y;
     return yh + `<div class="hist-item" data-hday="${d}" role="button" tabindex="0">
       <div><div class="hist-date">${prettyDate(d)}</div>
-        <div class="hist-meta">${en.journal ? escapeHtml(en.journal.slice(0,46)) + (en.journal.length>46?'…':'') : '—'}</div></div>
+        <div class="hist-meta">${en.journal ? escapeHtml(en.journal.slice(0,46).replace(/[\uD800-\uDBFF]$/, '')) + (en.journal.length>46?'…':'') : '—'}</div></div>
       <div class="hist-moods"><span class="pill">${moodFace(en.mood) || '😶'} ${en.mood||'–'}</span><span class="pill">⚡ ${en.energy||'–'}</span><span class="pill">✅ ${hc}/${HABITS.length}</span>${(() => { const c = mediaDayCount(d); return c.p + c.v ? `<span class="pill">${c.p ? '📷 ' + c.p : ''}${c.p && c.v ? ' ' : ''}${c.v ? '🎙 ' + c.v : ''}</span>` : ''; })()}</div>
       <span class="hist-go" aria-hidden="true">›</span>
     </div>`;
@@ -18295,7 +18368,7 @@ function letterPatch(id, patch) {
   all[i] = Object.assign({}, all[i], patch);
   return lettersSave(all);
 }
-function letterLocked(l, t) { return !!(l && l.sealed && l.openOn > (t || todayStr())); }
+function letterLocked(l, t) { return !!(l && l.sealed && !l.openedAt && l.openOn > (t || todayStr())); }   // hunt3: once opened, a flight west (the date back a day) does not seal it again
 function letterReady(l, t) { return !!(l && l.sealed && !l.openedAt && l.openOn <= (t || todayStr())); }
 function letterEmpty(l) {
   if (!l) return true;
