@@ -9375,7 +9375,7 @@
     ok('desk: one click when the browser offers it; nothing when installed or in the Play app', K(UA.win, { offer: true }) === 'prompt' && K(UA.win, { offer: true, standalone: true }) === 'installed' && K(UA.droid, { native: true, offer: true }) === 'none');
     ok('desk: only a computer says "this computer"', T.isComputer(UA.win) && T.isComputer(UA.safari) && T.isComputer(UA.fflin) && !T.isComputer(UA.droid) && !T.isComputer(navigator.userAgent) && T.device('kept on this phone. This phone only') === 'kept on this computer. This computer only');
     { const was = window.DaylogDesktop, ds = localStorage.getItem('dp.drive'); localStorage.removeItem('dp.drive');
-      const labs = o => { if (o) window.DaylogDesktop = o; else delete window.DaylogDesktop; return Drive.labsRow() !== ''; };
+      const labs = o => { if (o) window.DaylogDesktop = o; else delete window.DaylogDesktop; return Drive.rowHTML(() => 'ROW') === 'ROW'; };
       ok('desk: Drive is offered in a browser and in a program that can sign in, not in one built without the key', labs(null) && labs({ signIn: true, token: () => {} }) && !labs({ signIn: false }));
       if (was) window.DaylogDesktop = was; else delete window.DaylogDesktop; if (ds != null) localStorage.setItem('dp.drive', ds); }
     { const hit = (p, s) => p.left < s.right && s.left < p.left + 380 && p.top < s.bottom && s.top < p.top + 180, R = (l, t, w, h) => ({ left: l, top: t, right: l + w, bottom: t + h });
@@ -9388,6 +9388,19 @@
     ok('desk: the browser note about a resize loop is not a crash', (() => { const n = (safeParse(localStorage.getItem('dp.errlog'), []) || []).length; window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop completed with undelivered notifications.' })); return (safeParse(localStorage.getItem('dp.errlog'), []) || []).length === n && !document.getElementById('crash-reload'); })());
   })();
 
+
+  /* ---------- An article with more than one block opens (broken on 9 November, found on 28 December 2026) ---------- */
+  (function () {
+    const was = localStorage.getItem('dp.docs'), cur = curDoc;
+    try {
+      DB.saveDocs([{ id: 'dq', title: 'Three', blocks: [{ id: 'q1', t: 'h', text: 'One' }, { id: 'q2', t: 'p', text: '' }, { id: 'q3', t: 'c', text: 'Do <it>', done: true }], created: todayStr(), updated: new Date().toISOString() }]);
+      curDoc = 'dq'; renderWrite(); const f = [...document.querySelectorAll('#s-write [data-blk]')];
+      ok('write: an article shows all its blocks', f.map(x => x.value).join('|') === 'One||Do <it>', f.map(x => x.value));
+      ok('write: every empty block has its own hint, not a number', /^Write/.test(f[1] && f[1].placeholder), f[1] && f[1].placeholder);
+      ok('escapeHtml takes a number', escapeHtml(5) === '5' && escapeHtml(0) === '' && escapeHtml(null) === '' && escapeHtml('<a>') === '&lt;a&gt;');
+    } finally { if (was == null) localStorage.removeItem('dp.docs'); else localStorage.setItem('dp.docs', was); curDoc = cur; renderWrite(); }
+  })();
+
   /* ---------- Google Drive sync (drive.js). The merge itself is proved by tools/check-sync-fuzz.mjs; here: the rules around it ---------- */
   (function () {
     const T = Drive._t, KEYS = ['dp.drive', 'dp.driveTok', 'dp.driveClient', 'dp.labsDrive', 'dp.touched'], was = KEYS.map(k => localStorage.getItem(k));
@@ -9395,12 +9408,13 @@
     const row = () => 'ROW', keep = (o) => T.toRead(o.files, o.seen || {}).read.map(x => x.dev + x.t).join();
     try {
       KEYS.forEach(k => localStorage.removeItem(k));
-      ok('drive: nothing about it shows until the person asks for it', !Drive.on() && !Drive.offered() && Drive.rowHTML(row) === '' && Drive.state() === 'off');
-      ok('drive: with the switch off there is only the switch, and nothing of Google is loaded', /aria-checked="false"|aria-pressed="false"/.test(Drive.labsRow()) && !document.querySelector('script[src*="google"]'), Drive.labsRow().slice(0, 200));
-      localStorage.setItem('dp.driveClient', 'test'); localStorage.setItem('dp.labsDrive', '1');
-      ok('drive: the Labs switch adds the row under Your data', Drive.offered() && Drive.rowHTML(row) === 'ROW' && /set-labs-drive/.test(Drive.labsRow()));
+      ok('drive: everybody has its row in Settings, and it is off until they connect', !Drive.on() && Drive.offered() && Drive.rowHTML(row) === 'ROW' && Drive.state() === 'off');
+      { const sp = settingsPage, G = () => [...document.querySelectorAll('script[src*="google"]')].map(x => x.src), had = G().join(); settingsPage = null; renderSettings(); const el = document.getElementById('s-settings');   // tests above leave script tags behind (the Sheet, the sign-in): only what drawing Settings adds counts
+        const got = [!!el.querySelector('[data-set-page="drive"]'), !el.querySelector('#set-labs-drive'), G().join() === had];
+        ok('drive: the row is under Your data on the first Settings screen, with no switch before it, and nothing of Google is loaded', got.every(Boolean), got); settingsPage = sp; }
+      localStorage.setItem('dp.driveClient', 'test');
       window.Capacitor = Object.assign({}, window.Capacitor, { isNativePlatform: () => true }); const plug = window.Capacitor.Plugins; window.Capacitor.Plugins = {};
-      ok('drive: the Play app shows nothing before a build that has Google’s Android sign-in', !Drive.offered() && Drive.labsRow() === '');
+      ok('drive: the Play app shows nothing before a build that has Google’s Android sign-in', !Drive.offered() && Drive.rowHTML(row) === '');
       window.Capacitor.Plugins = plug; delete window.Capacitor.isNativePlatform; if (!plug) delete window.Capacitor;
 
       // which files to read

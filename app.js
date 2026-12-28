@@ -5,7 +5,7 @@
 
 'use strict';
 
-const APP_VERSION = 'v320';   // shown in More ▸ About so you can confirm the build on each device
+const APP_VERSION = 'v321';   // shown in More ▸ About so you can confirm the build on each device
 
 /* Corruption-proof localStorage reads: one interrupted write (force-kill mid-save is a
    real Android failure mode) must degrade to defaults, never white-screen the boot. */
@@ -289,6 +289,7 @@ document.addEventListener('click', (ev) => {
    of silently losing the save. */
 let _setFails = 0;   // writes that did not fit (drive.js: a merge that was not stored in full must not count as read)
 function safeSet(key, value) {
+  if (_wiped) return true;   // everything was just erased, here or in another tab: nothing old is written back before the reload
   try { localStorage.setItem(key, value); return true; }
   catch (e) {
     _setFails++;
@@ -2246,6 +2247,81 @@ function applyRemoteState(remote) {
   }
 }
 
+/* ---------- Another tab or window of Daylog saved something (v321) ----------
+   Saves were already safe (draftRebase, gymRebase, the stamps of the lists), but an open tab kept showing
+   what it had drawn, and a timer started elsewhere was stopped by the tap meant to see it. Now the tab reads
+   the stores again and draws the screen it shows anew, in place. Only stores the person fills in count
+   (TAB_KEYS): a screen being drawn notes things for itself (dp.scrSeen …), and two open tabs would wake each
+   other for ever. It waits while a redraw would cut something off here (tabBusy). On a phone there is one page,
+   so nothing of this ever runs. */
+const TAB_KEYS = new Set([...LIST_SYNC.map(k => 'dp.' + k), ...CFG_SYNC.map(x => x[1]), 'dp.entries', 'dp.gym', 'dp.timelog', 'dp.pomo', 'dp.letters', 'dp.brain', 'dp.trips', 'dp.settings', 'dp.logsec']);
+const _tabKeys = new Set();
+let _tabT = 0, _tabTouch = 0, _tabIme = false;
+['pointerdown', 'pointerup', 'touchmove', 'wheel', 'keydown', 'input'].forEach(t => document.addEventListener(t, () => { _tabTouch = Date.now(); }, { capture: true, passive: true }));
+document.addEventListener('compositionstart', () => { _tabIme = true; }, true);
+document.addEventListener('compositionend', () => { _tabIme = false; }, true);
+window.addEventListener('storage', ev => {
+  if (ev.storageArea && ev.storageArea !== localStorage) return;
+  if (ev.key === 'dp.mediaWipe' && ev.newValue === '1') { tabWiped(); return; }
+  if (_wiped || (ev.key !== null && !TAB_KEYS.has(ev.key))) return;
+  _tabKeys.add(ev.key || 'dp.entries'); _lsRev++;   // _lsRev: the Log would keep its drawn page (openToday)
+  clearTimeout(_tabT); _tabT = setTimeout(tabCatchUp, 200);
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && _tabKeys.size) { clearTimeout(_tabT); _tabT = setTimeout(tabCatchUp, 0); } });
+window.addEventListener('pageshow', ev => { if (ev.persisted) { _tabKeys.add('dp.entries'); _lsRev++; tabCatchUp(); } });   // a page the browser had put to sleep heard nothing
+/* "Delete everything" ran in another tab. What this one still holds must not be written back. */
+function tabWiped() {
+  if (_wiped) return;
+  _wiped = true; clearTimeout(pushTimer); _pushPending = null; _pendingSave = null; _gymPending = null; _tabKeys.clear();
+  setTimeout(() => location.reload(), 300);
+}
+/* A field whose text is stored nowhere yet: half a new task, a search, a form being filled in. Every changed field
+   counts, except those that save with each letter (the first four are saved by the flush in tabCatchUp). Looking the
+   text up in the stores instead lost a new task that was named like an old one. A field added to this list must have
+   an 'input' handler that saves it. */
+const TAB_SAVES = ['num', 'txt', 'numtime', 'ex-log', 'note', 'planname', 'blk', 'doctitle', 'memprop', 'cfg-emoji', 'cfg-name', 'cfg-cue', 'dsec-title', 'dfield-label', 'dchecks-opts',
+  'gx-name', 'gx-sets', 'core-label', 'nav-label', 'day-name', 'rem-time', 'rem-label'].map(k => `[data-${k}]`).join() + ', #ntfy-topic, #dd-journal';
+function tabUnsaved(sec) { return [...sec.querySelectorAll('input, textarea')].some(f => isTypingField(f) && f.value !== f.defaultValue && !f.matches(TAB_SAVES)); }
+function tabBusy(sec) {
+  if (Date.now() - _tabTouch < 1200 || _tabIme) return true;
+  if (popOpenEl() || _lk || _mediaBusy || _film || (_br && _br.phase === 'play') || (_lr && sec.id === 's-recordings') || (_trip && sec.id === 's-trips')) return true;
+  const a = document.activeElement;
+  if (a && a.isContentEditable) return true;
+  return tabUnsaved(sec);
+}
+function tabCatchUp() {
+  clearTimeout(_tabT);
+  if (!_tabKeys.size || _wiped || document.hidden) return;   // hidden: when it comes back to the front
+  const sec = document.querySelector('.screen.on'); if (!sec) return;
+  if (tabBusy(sec)) { _tabT = setTimeout(tabCatchUp, 1500); return; }
+  const keys = new Set(_tabKeys); _tabKeys.clear();
+  reloadCfg(); loadDraft(); flushGymSave();   // loadDraft saves what is still waiting here first
+  renderNav(); applyTheme(); refreshStreak();
+  if (keys.has('dp.reminders') || keys.has('dp.events')) setupReminders();
+  tabRedraw(sec);
+}
+/* The same screen, drawn again where it is: scroll positions, open folds, the focus and the caret stay. */
+function tabRedraw(sec) {
+  const name = sec.id.slice(2); if (name === 'focus') return;   // the Focus page reads its state as it ticks
+  const y = window.scrollY, all = () => [...sec.getElementsByTagName('*')], cls = e => e.getAttribute('class') || '';
+  const kept = []; all().forEach((e, i) => { if (e.scrollLeft || e.scrollTop) kept.push([i, cls(e), e.scrollLeft, e.scrollTop]); });
+  const a = document.activeElement, inside = a && a !== document.body && sec.contains(a), id = inside && a.id, typing = inside && isTypingField(a);
+  const car = typing && typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null, at = inside && !id ? all().indexOf(a) : -1, atCls = inside ? cls(a) : '';
+  sec.classList.add('whole');   // Stats and History lay a card out only when it comes near the screen: until then the page is short, and the place in it was lost
+  if (name === 'today') renderToday();
+  else if (name === 'time') renderTime();   // openTime would go back to today
+  else if (name === 'gym') { const v = [gymView, _gyPick, _bmSel, _bmFaced]; openGym(); [gymView, _gyPick, _bmSel, _bmFaced] = v; if (gymView !== 'home') renderGym(); }
+  else (RENDER[name] || (() => {}))();
+  decorateHeaders(sec); if (dialOn()) Dial.enter(name, sec, false);
+  try { homeGreetSync(name); nowPillRefresh(); } catch (e) {}
+  if (kept.length) { const now = all(); kept.forEach(([i, c, l, t]) => { const e = now[i]; if (e && cls(e) === c) { e.scrollLeft = l; e.scrollTop = t; } }); }
+  if (inside && !document.contains(a)) {
+    const n = id ? document.getElementById(id) : all()[at];
+    if (n && cls(n) === atCls && n.focus) { n.focus({ preventScroll: true }); if (car) try { n.setSelectionRange(Math.min(car[0], n.value.length), Math.min(car[1], n.value.length)); } catch (e) {} }
+  }
+  window.scrollTo({ top: y, behavior: 'instant' });   // the page's own scrolling is smooth: it would ride down from the top
+}
+
 /* ============================================================
    SCREEN: TODAY / LOG
    ============================================================ */
@@ -2406,8 +2482,12 @@ function renderDeepSections() {
    Testers get silent web updates; this makes improvements visible so they keep
    giving feedback. Bump WHATS_NEW.v to re-show with new items. */
 const WHATS_NEW = {
-  v: 'w63',
+  v: 'w64',
   items: [
+    '☁️ <b>Google Drive, now for everyone</b> — keep a copy of your Daylog in your own Google Drive and use it on your phone and your computer. Settings ▸ Your data ▸ <b>Google Drive</b>. It stays off until you connect it, and Daylog sees only the files it made itself.',
+    '✍️ <b>Articles open again</b> — an article with more than one block could not be opened or continued. Fixed, and nothing you wrote was lost.',
+    '📄 <b>The PDF report speaks your language</b> — habits and names in Tamil, Hindi, Arabic or with an emoji now show as you wrote them, and long names no longer run into the numbers.',
+    '🗂️ <b>Two tabs, one Daylog</b> — what you save in one tab or window shows in the other by itself. Something half-typed stays where it is.',
     '🔎 <b>Search finds more</b> — every text you write on a day is searched now, also "Grateful for", key insights, your morning intention and habit notes. Tamil and Hindi words are found whichever way your keyboard types them.',
     '📥 <b>Export and import a CSV without losing days</b> — the export now carries your habits and daily numbers too, moods come back as you wrote them, and Undo after an import takes out only what the import added.',
     '🧩 <b>Small repairs</b> — two open tabs no longer undo each other in the Gym, long words stay clear of the delete button, and an opened letter stays open when you travel across time zones.',
@@ -8520,7 +8600,7 @@ function renderWrite() {
     <button class="back-btn" id="doc-back">← All articles</button>
     <div class="card">
       <input type="text" class="doc-title-input" data-doctitle="${d.id}" value="${escapeHtml(d.title || '')}" placeholder="Article title…">
-      <div id="blk-list" data-mset="doc" style="margin-top:10px">${(d.blocks || []).map(blockRow).join('') || '<div class="empty">Empty — add a block below 👇</div>'}</div>
+      <div id="blk-list" data-mset="doc" style="margin-top:10px">${(d.blocks || []).map(b => blockRow(b)).join('') || '<div class="empty">Empty — add a block below 👇</div>'}</div>
       <div class="blk-toolbar">
         <button data-addblk="h">H Heading</button>
         <button data-addblk="p">¶ Text</button>
@@ -12587,7 +12667,7 @@ function renderSettings() {
     ${group('Support',
       row('id="open-invite"', 'share', 'Tell a friend', 'A card or a link · how people find Daylog') +
       (tipPlugin() ? row('id="open-tip"', 'heart', 'Support Daylog', 'An optional tip · unlocks nothing', 'set-tip') : ''))}
-    ${group('Labs', labsRowHTML() + (window.Drive ? Drive.labsRow() : '') + (window.Mind ? Mind.labsRow() : ''))}
+    ${group('Labs', labsRowHTML() + (window.Mind ? Mind.labsRow() : ''))}
     <p class="set-about">Daylog ${APP_VERSION} · Your data stays on this phone${s.syncUrl ? ' and your Google Sheet' : window.Drive && Drive.on() ? ' and in your own Google Drive' : ''} · <a href="privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>`;
   if (settingsPage === 'storage') storageMeasure();
 }
@@ -12816,6 +12896,38 @@ const FEEDBACK_EMAIL = 'akishorekumar2494@gmail.com';   // fallback: opens the u
    "Save as PDF"; on desktop the browser print dialog does. Fully offline. */
 // Real PDF via jsPDF (works in the WebView, unlike window.print). Saves via share sheet /
 // download, toast + a native notification. (#menu-8)
+/* The PDF's built-in letters are Western European only: a habit named in Tamil or Hindi, or with an emoji, came out as
+   wrong signs. Such a line is drawn by the phone, which has the letters and knows how they join, and goes in as a small
+   picture. Long text wraps at `max` instead of running into the number on the right. Returns how many lines it took.
+   `place(lines)` may start a new page first; it returns the height to write at. */
+const PDF_OWN = /^[\x20-\x7e\xa0-\xff\u20ac\u2013\u2014\u2018\u2019\u201c\u201d\u2022\u2026]*$/;
+function pdfWrap(text, max, wide) {
+  const out = []; let line = '';
+  const parts = w => { try { return [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(w)].map(x => x.segment); } catch (e) { return Array.from(w); } };
+  String(text).split(/\s+/).filter(Boolean).forEach(w => {
+    if (line && wide(line + ' ' + w) <= max) { line += ' ' + w; return; }
+    if (line) { out.push(line); line = ''; }
+    if (wide(w) <= max) { line = w; return; }
+    parts(w).forEach(c => { if (line && wide(line + c) > max) { out.push(line); line = ''; } line += c; });   // one word wider than the line: cut between letters, never inside one
+  });
+  if (line) out.push(line);
+  return out.length ? out : [''];
+}
+function pdfText(doc, text, x, y, max, step, place) {
+  const s = String(text), size = doc.getFontSize();
+  let ctx = null; const own = PDF_OWN.test(s), cv = own ? null : document.createElement('canvas');
+  if (cv) { try { ctx = cv.getContext('2d'); } catch (e) {} }
+  if (own || !ctx) { const lines = pdfWrap(own ? s : s.replace(/[^\x20-\x7e\xa0-\xff]/g, '?'), max, t => doc.getTextWidth(t)); if (place) y = place(lines.length); lines.forEach((l, i) => doc.text(l, x, y + i * step)); return lines.length; }
+  const Z = 4, font = `${size * Z}px system-ui, sans-serif`; ctx.font = font;
+  const lines = pdfWrap(s, max * Z, t => ctx.measureText(t).width); if (place) y = place(lines.length);
+  lines.forEach((l, i) => {
+    ctx.font = font; const w = Math.min(Math.ceil(ctx.measureText(l).width) + 2 * Z, Math.ceil(max * Z) + 2 * Z), up = Math.ceil(size * Z * 1.15), h = Math.ceil(size * Z * 1.6);
+    cv.width = Math.max(w, 1); cv.height = h; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, h);
+    ctx.font = font; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = doc.getTextColor(); ctx.fillText(l, 0, up);
+    doc.addImage(cv.toDataURL('image/png'), 'PNG', x, y + i * step - up / Z, cv.width / Z, h / Z, undefined, 'FAST');
+  });
+  return lines.length;
+}
 async function generatePdfReport() {
   if (!(window.jspdf && window.jspdf.jsPDF)) { toast('PDF engine still loading — try once more', true); return; }
   const e = DB.entries(); const dates = Object.keys(e).sort();
@@ -12827,7 +12939,8 @@ async function generatePdfReport() {
   const num = k => { const v = dates.map(d => e[d][k]).filter(x => x != null && x !== '' && !isNaN(+x)); return v.length ? v.reduce((a, b) => a + +b, 0) / v.length : null; };
   const fmt = (v, d = 1) => v == null ? '–' : (+v).toFixed(d);
   const heading = t => { ensure(34); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(70, 90, 210); doc.text(t, M, y); y += 6; doc.setDrawColor(222, 226, 238); doc.line(M, y, W - M, y); y += 15; };
-  const row = (l, r) => { ensure(18); doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.setTextColor(45, 45, 60); doc.text(String(l), M, y); doc.text(String(r), W - M, y, { align: 'right' }); y += 18; };
+  const row = (l, r) => { doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.setTextColor(45, 45, 60);
+    const n = pdfText(doc, l, M, y, W - 2 * M - doc.getTextWidth(String(r)) - 16, 14, k => { ensure(18 + (k - 1) * 14); return y; }); doc.text(String(r), W - M, y, { align: 'right' }); y += 18 + (n - 1) * 14; };
   doc.setFont('helvetica', 'bold'); doc.setFontSize(22); doc.setTextColor(22, 22, 34); doc.text('Daylog — Report', M, y); y += 22;
   // A report built while the sample preview is active is computed over seeded Math.random()
   // days, because nothing filters `sample: true` out of the analytics. Saying so on the page
@@ -12840,7 +12953,7 @@ async function generatePdfReport() {
   }
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(120, 120, 142);
   const name = (DB.settings().name || '').trim();
-  doc.text((name ? name + ' · ' : '') + prettyDate(todayStr()) + ' · ' + dates.length + ' days logged', M, y); y += 26;
+  y += 26 + 13 * (pdfText(doc, (name ? name + ' · ' : '') + prettyDate(todayStr()) + ' · ' + dates.length + ' days logged', M, y, W - 2 * M, 13) - 1);
   const last30 = []; for (let i = 29; i >= 0; i--) last30.push(addDays(todayStr(), -i));
   const pm30 = last30.map(d => e[d] ? polymath(e[d], d) : null).filter(Boolean);
   const pmAvg = pm30.length ? Math.round(pm30.reduce((a, p) => a + p.total, 0) / pm30.length) : null;
@@ -28294,7 +28407,7 @@ function show(name) {
   if (leaving) { voiceSaveIfRecording(); voiceHalt(); recPlayHalt(); }   // a long recording itself keeps going
   if (name !== 'focus') try { fsClose(); } catch (e) {}   // the Focus space is the Focus tab's page: away go its canvas, sounds and wake lock
   mediaViewClose();
-  document.querySelectorAll('.screen').forEach(s => s.classList.remove('on'));
+  document.querySelectorAll('.screen').forEach(s => s.classList.remove('on', 'whole'));
   const sec = document.getElementById('s-' + name);
   if (sec) sec.classList.add('on');
   scrSeenMark(name);   // "Have you tried…" never suggests a screen you use
@@ -28386,7 +28499,7 @@ function refreshStreak() {
   const foot = document.querySelector('#s-today .lh-foot'); if (foot) foot.innerHTML = logHeroFootHTML();
 }
 function emojiSplit(raw){ raw=(raw||'').trim(); const m=raw.match(/^(\p{Extended_Pictographic}[\u{fe0f}\u{200d}\p{Extended_Pictographic}]*)\s*(.*)$/u); return (m&&m[2])?{emoji:m[1],name:m[2]}:{emoji:'⭐',name:raw}; }
-function escapeHtml(s) { return (s||'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function escapeHtml(s) { return (typeof s === 'string' ? s : s ? String(s) : '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 /* Clean line-icon set (Lucide-style) for app CHROME — nav, menu, headers, buttons.
    Inline SVG, stroke=currentColor so it themes automatically. Emoji stays only for
    user-chosen content (custom habits/activities). icon() falls back to the raw string
