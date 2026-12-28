@@ -2686,8 +2686,11 @@
     if (typeof captured === 'string') {
       const sent = JSON.parse(captured);
       ok('Health Connect data is NOT in the sync payload', !('health' in sent));
-      ok('and no health reading leaks into it', !/9999|"hr"\s*:\s*61/.test(captured));
-      ok('band data (build 127) stays out of it too', !/83\.5|96\.4|"rhr"|"hrv"|"spo2"|"slDeep"/.test(captured));
+      /* The value 9999, not the digits: a time stamp such as 1798465999912 holds them by chance (failed one CI zone on 28 Dec 2026). */
+      const leakRe = /(?<![\d.])9999(?![\d.])|"hr"\s*:\s*61(?!\d)/, leakAt = captured.search(leakRe);
+      ok('the leak check knows a reading from a time stamp', leakRe.test('{"steps":9999}') && leakRe.test('{"note":"9999 steps"}') && leakRe.test('{"hr": 61}') && !leakRe.test('{"upd":1798465999912}'));
+      ok('and no health reading leaks into it' + (leakAt < 0 ? '' : ': …' + captured.slice(Math.max(0, leakAt - 60), leakAt + 20)), leakAt < 0);
+      ok('band data (build 127) stays out of it too', !/(?<![\d.])(83\.5|96\.4)(?!\d)|"rhr"|"hrv"|"spo2"|"slDeep"/.test(captured));
       ok('the per-device card shape is not synced', !('cardratio' in sent));
       ok('projects are synced', 'projects' in sent);
       ok('project name tombstones are synced', 'projectnames' in sent);
@@ -5909,6 +5912,31 @@
       if (eSnap != null) localStorage.setItem('dp.entries', eSnap); else localStorage.removeItem('dp.entries');
       histDay = null; navigateTo('today');
     }
+  })();
+
+  // ---- hunt2: the sample preview must not travel to another device, or "Clear sample" cannot clear it ----
+  (function () {
+    const snap = () => { const o = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('dp.')) o[k] = localStorage.getItem(k); } return o; };
+    const load = o => { Object.keys(snap()).forEach(k => localStorage.removeItem(k)); Object.keys(o).forEach(k => localStorage.setItem(k, o[k])); _roCache.clear(); };
+    const was = snap(), smp = () => Object.values(DB.entries()).filter(x => x && x.sample).length;
+    try {
+      load({}); DB.saveEntries({ [todayStr()]: { mood: 7, journal: 'real', updatedAt: new Date().toISOString() } }); seedSampleData();
+      const stA = JSON.parse(JSON.stringify(syncState(Date.now()))), A = snap();
+      ok('sample days are not in what a sync sends', !Object.values(stA.entries).some(x => x.sample) && !stA.timelog.some(s => s.sample) && !!stA.entries[todayStr()], Object.keys(stA.entries).length);
+      load({}); applyRemoteState(stA); const onB = smp();
+      const stB = JSON.parse(JSON.stringify(syncState(Date.now() + 5)));
+      load(A); clearSampleData(); applyRemoteState(stB);
+      ok('…so the other device has none, and after "Clear sample" none come back', onB === 0 && smp() === 0 && DB.entries()[todayStr()].journal === 'real', [onB, smp()]);
+      load({}); applyRemoteState(Object.assign({}, stA, { entries: Object.assign({ [addDays(todayStr(), -4)]: { mood: 3, sample: true } }, stA.entries) }));
+      ok('…and a sample day sent by an older Daylog is not taken in', smp() === 0 && !!DB.entries()[todayStr()], Object.keys(DB.entries()));
+      const d4 = addDays(todayStr(), -4), real = { mood: 9, journal: 'mine', updatedAt: '2020-01-01T00:00:00.000Z' }, prev = { mood: 3, journal: 'made up', sample: true, updatedAt: new Date().toISOString() };
+      load({}); DB.saveEntries({ [d4]: real }); applyRemoteState(Object.assign({}, stA, { entries: { [d4]: prev } }));
+      ok('…nor mixed into a real day here, which would then count as a preview', JSON.stringify(DB.entries()[d4]) === JSON.stringify(real), DB.entries()[d4]);
+      load({}); DB.saveEntries({ [d4]: prev }); applyRemoteState(Object.assign({}, stA, { entries: { [d4]: real } }));
+      ok('…and a real day from another device takes the place of a preview here', JSON.stringify(DB.entries()[d4]) === JSON.stringify(real), DB.entries()[d4]);
+      load({}); applyRemoteState(Object.assign({}, stA, { timelog: [{ id: 'smpx', act: 'work', start: 1, end: 2, upd: 3, sample: true }, { id: 'realx', act: 'work', start: 1, end: 2, upd: 3 }] }));
+      ok('…and of the time blocks only the real one is taken in', DB.timelog().map(x => x.id).join() === 'realx', DB.timelog().map(x => x.id));
+    } finally { load(was); }
   })();
 
   // ---- v253: the Log's save path (independent review: lost typing, wrong day) ----
