@@ -5,7 +5,7 @@
 
 'use strict';
 
-const APP_VERSION = 'v316';   // shown in More ▸ About so you can confirm the build on each device
+const APP_VERSION = 'v317';   // shown in More ▸ About so you can confirm the build on each device
 
 /* Corruption-proof localStorage reads: one interrupted write (force-kill mid-save is a
    real Android failure mode) must degrade to defaults, never white-screen the boot. */
@@ -2400,8 +2400,10 @@ function renderDeepSections() {
    Testers get silent web updates; this makes improvements visible so they keep
    giving feedback. Bump WHATS_NEW.v to re-show with new items. */
 const WHATS_NEW = {
-  v: 'w59',
+  v: 'w60',
   items: [
+    '🟩 <b>Your year, one square a day</b> — Year in pixels now stands near the top of Stats, from your very first square. It was hidden under More stats.',
+    '📅 <b>A fairer weekly review</b> — each habit is now counted against its own plan: a three-days-a-week habit done three times reads 3/3, not 3/7. The review also opens with the focus you wrote last week.',
     '🟩 <b>Your year as a picture</b> — Year in pixels and the streak pop-up now have a <b>Share</b> button: twelve small calendars in your mood colours, nothing you wrote on it. The month film ends with the Daylog logo.',
     '📱 <b>Friends with an iPhone</b> — Daylog now shows them the exact taps to put it on their Home Screen: kishore2494.github.io/daily-pulse/iphone.html',
     '💭 <b>Thoughts that come back</b> — tap one in Stats ▸ Lens to see what was around it: apps, habits, people, the weekday. Mark it <b>Not me</b> if it does not fit, and write what helped: Daylog shows you your own words the next time it comes up.',
@@ -3104,6 +3106,14 @@ function ypYears() {
   ys.add(new Date().getFullYear());
   return [...ys].sort((a, b) => a - b);
 }
+/* The year shown when none is picked: the running one, but last year's picture stays until the new one has something to show
+   (last year needs 10 moods to count as a picture). Stats asks for one mood, so the first square of January shows at once;
+   a share card asks for 10, nobody shares an almost empty year. › always goes to the new year. */
+function ypDefault(min = 1) {
+  const y = +todayStr().slice(0, 4), e = DB.entriesRO(), n = { [y]: 0, [y - 1]: 0 };
+  for (const d in e) { const k = +d.slice(0, 4), en = e[d]; if (k in n && en && en.mood != null && en.mood !== '') n[k]++; }
+  return n[y] < min && n[y - 1] >= 10 ? y - 1 : y;
+}
 function ypNavHTML(y) {
   const ys = ypYears(), i = ys.indexOf(y), prev = i > 0 ? ys[i - 1] : null, next = i >= 0 && i < ys.length - 1 ? ys[i + 1] : null;
   if (ys.length < 2) return '';
@@ -3112,9 +3122,9 @@ function ypNavHTML(y) {
 function yearPixelsHTML(year) {
   const e = DB.entriesRO();
   if (!year && ypYear && !ypYears().includes(ypYear)) ypYear = null;   // audit 4: its moods went (a restore, a wipe): back to this year, not a card with both arrows off
-  const y = year || ypYear || new Date().getFullYear();
+  const y = year || ypYear || ypDefault();
   const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  let logged = 0, sum = 0, rows = '';
+  let logged = 0, sum = 0, rows = ''; const now = todayStr();
   // 31 columns (days) x 12 rows (months) — reads like a calendar and stays compact.
   // The other way round (12 x 31) is 700px tall on a phone, which swamps the screen.
   for (let mon = 0; mon < 12; mon++) {
@@ -3127,17 +3137,19 @@ function yearPixelsHTML(year) {
       const m = en && en.mood != null && en.mood !== '' ? +en.mood : null;
       if (m != null) { logged++; sum += m; }
       const col = moodColor(m);
-      cells += `<i class="yp${m != null ? ' yp-on' : ''}" data-yp="${ds}"
+      cells += `<i class="yp${m != null ? ' yp-on' : ''}${ds === now ? ' yp-now' : ''}" data-yp="${ds}"
         style="${col ? `background:${col}` : ''}" title="${ds}${m != null ? ' · mood ' + m : ''}"></i>`;
     }
     rows += `<div class="yp-row"><span class="yp-mon">${MON[mon]}</span><div class="yp-days">${cells}</div></div>`;
   }
   const avgM = logged ? (sum / logged).toFixed(1) : '–';
-  // a mostly-empty mosaic is a bad first impression; wait until it has something to show
+  // One square a day is what the store page and the first minute promise, so the picture is there from the first square
+  // (until 28 Dec 2026 it said "Log 9 more days"). No average and no Share button before 10 days.
   if (logged < 10) {
     return `<div class="card yp-card">
       <h2 class="h2-icon">${hicon('calendar')}<span>${y} in pixels</span>${ypNavHTML(y)}</h2>
-      <div class="hint">Log ${10 - logged} more day${10 - logged === 1 ? '' : 's'} and your whole year appears here as one picture — every day a colour, from your mood.</div>
+      <div class="hint yp-sub">${logged ? `${logged} square${logged === 1 ? '' : 's'} so far. One a day, in the colour of your mood.` : 'Give today a mood on the Log, and its square gets a colour.'}</div>
+      <div class="yp-grid">${rows}</div>
     </div>`;
   }
   return `<div class="card yp-card">
@@ -3563,6 +3575,13 @@ function logRollover() {
   if (sc && sc.classList.contains('on')) openToday(); else _logTodayAt = null;
 }
 setInterval(logRollover, 60000);
+/* The "Focus for next week" written in the week before the one `day` is in (the latest, if more
+   than one day has one), or ''. The weekly review shows it again so the week can be held to it. */
+function lastWeekFocus(day) {
+  const e = DB.entriesRO(), ws = weekStart(day);
+  for (let i = 1; i <= 7; i++) { const en = e[addDays(ws, -i)], f = en && typeof en.weekFocus === 'string' ? en.weekFocus.trim() : ''; if (f) return f; }
+  return '';
+}
 function renderToday() {
   // The recording bar belongs to the day it started on; switching day would hide its Save
   // button while the mic kept running.
@@ -3663,6 +3682,7 @@ function renderToday() {
     deep: () => `<h2 style="margin:22px 4px 10px;font-size:13px;color:var(--text-dim);font-weight:600;letter-spacing:.3px;text-transform:uppercase">Deep log <span class="hint" style="text-transform:none">optional · the polymath metrics</span></h2>
       ${renderDeepSections()}`,
     weekly: () => (isWeekEnd(logDate) ? `<div class="card"><h2>📅 ${weekFirst() ? 'Sunday' : 'Saturday'} weekly review</h2>
+      ${(() => { const f = lastWeekFocus(logDate); return f ? `<p class="hint" style="margin:0 0 10px">Last week’s focus: ${escapeHtml(f)}</p>` : ''; })()}
       <div class="field"><label>Wins this week</label><textarea data-txt="weekWins" placeholder="Write a line or two…">${escapeHtml(draft.weekWins||'')}</textarea></div>
       <div class="field"><label>Focus for next week</label><textarea data-txt="weekFocus" placeholder="Write a line or two…">${escapeHtml(draft.weekFocus||'')}</textarea></div></div>` : ''),
   };
@@ -6725,7 +6745,7 @@ function polymath(e, day) {
   const learning = mean([hb('reading'), hb('english'), hb('consumed'), hb('projectAI'), hb('projectSpace'), s10(e.retention), topicsN, tgt(e.codeLines, 100)]);
   let discipline = null;
   if (e.habits && HABITS.length) {
-    const counted = HABITS.filter(h => hVal(e, h.key, day) !== H_SKIP);   // a skipped habit (or a rest day) is neither
+    const counted = HABITS.filter(h => !(day && h.added && day < h.added) && hVal(e, h.key, day) !== H_SKIP);   // a skipped habit (or a rest day) is neither; nor a habit not yet added on that day
     if (counted.length) discipline = cl(counted.filter(h => hVal(e, h.key, day) === H_DONE).length / counted.length * 100);
   }
 
@@ -6753,15 +6773,23 @@ function coachReview() {
   if (best) lines.push({ t: `Best day: <b>${prettyDate(best.d)}</b> (${best.s}/100)`, k: 'ok' });
   const sl = avgOf(thisW, 'sleepHours');
   if (sl != null) lines.push({ t: `😴 Sleep averaged <b>${sl.toFixed(1)}h</b>${sl < 7 ? ' — aim for 7h+' : ' — solid'}`, k: sl < 7 ? 'warn' : 'ok' });
-  const wo = thisW.filter(d => e[d] && e[d].workoutsDone > 0).length;
+  const woDay = d => !!e[d] && (e[d].workoutsDone > 0 || hVal(e[d], 'workout') === H_DONE);   // the Gym log or the Workout habit, as Month in review counts
+  const wo = thisW.filter(woDay).length;
   lines.push({ t: `💪 Worked out <b>${wo}/7</b> days`, k: wo >= 3 ? 'ok' : 'warn' });
+  /* Each habit against its own plan: done out of the days it was planned for (rest days, tapped
+     skips, days not logged, days before it was added and today while still open are left out). */
   let strong = null, weak = null;
-  HABITS.forEach(h => { const c = thisW.filter(d => hVal(e[d], h.key) === H_DONE).length;
-    if (!strong || c > strong.c) strong = { h, c }; if (!weak || c < weak.c) weak = { h, c }; });
-  if (strong && strong.c > 0) lines.push({ t: `Most consistent: <b>${strong.h.emoji} ${escapeHtml(strong.h.label)}</b> (${strong.c}/7)`, k: 'ok' });
-  if (weak && weak.c < logged) lines.push({ t: `Needs love: <b>${weak.h.emoji} ${escapeHtml(weak.h.label)}</b> (${weak.c}/7)`, k: 'warn' });
-  const mWo = avgOf(thisW.filter(d => e[d] && e[d].workoutsDone > 0), 'mood');
-  const mNo = avgOf(thisW.filter(d => e[d] && !(e[d].workoutsDone > 0)), 'mood');
+  HABITS.forEach(h => {
+    let c = 0, p = 0;
+    thisW.forEach(d => { if (h.added && d < h.added) return; const v = hVal(e[d], h.key, d, e);
+      if (v === H_DONE) { c++; p++; } else if (v === H_MISS && d !== todayStr() && entryHasContent(e[d])) p++; });
+    if (!p) return;
+    const r = (c + 1) / (p + 2);   // the share, held back while there are few days: 1 of 1 is less sure than 6 of 7
+    if (!strong || r > strong.r) strong = { h, c, p, r }; if (c < p && (!weak || r < weak.r)) weak = { h, c, p, r }; });
+  if (strong && strong.c > 0) lines.push({ t: `Most consistent: <b>${strong.h.emoji} ${escapeHtml(strong.h.label)}</b> (${strong.c}/${strong.p})`, k: 'ok' });
+  if (weak && weak.h !== strong.h) lines.push({ t: `Needs love: <b>${weak.h.emoji} ${escapeHtml(weak.h.label)}</b> (${weak.c}/${weak.p})`, k: 'warn' });
+  const mWo = avgOf(thisW.filter(woDay), 'mood');
+  const mNo = avgOf(thisW.filter(d => e[d] && !woDay(d)), 'mood');
   if (mWo != null && mNo != null && mWo - mNo >= 0.5) lines.push({ t: `💡 Your mood is <b>+${(mWo - mNo).toFixed(1)}</b> higher on workout days — keep moving.`, k: 'tip' });
   return lines;
 }
@@ -6955,7 +6983,7 @@ function entriesFromCSV(text, opts) {
   // 11 May in the US: a first part above 12 anywhere means day/month, a second part above 12 means
   // month/day. With neither, day/month (as before) and the preview says so, with a switch.
   let order = opts.order || 'dmy', dateAsk = false;
-  if (!daylio && !opts.order) {
+  if (!opts.order) {   // a Daylio file a spreadsheet saved again can carry 3/9/2026 too
     const o = csvDateOrder(rows.slice(1).map(r => r[col.date]));
     order = o.order; dateAsk = o.ask;
   }
@@ -6986,9 +7014,9 @@ function entriesFromCSV(text, opts) {
     CSVI_TEXT.forEach(f => {
       if (col[f] == null) return;
       const t = csviNote(r[col[f]], daylio);
+      if (f === 'journal') { const tt = titleI >= 0 ? csviNote(r[titleI], daylio) : ''; if (t || tt) a.notes.push(tt && t ? tt + '\n' + t : tt || t); return; }   // a title with no note is kept too
       if (!t) return;
-      if (f === 'journal') { const tt = titleI >= 0 ? csviNote(r[titleI], daylio) : ''; a.notes.push(tt ? tt + '\n' + t : t); }
-      else a[f] = a[f] ? a[f] + '\n' + t : t;
+      a[f] = a[f] ? a[f] + '\n' + t : t;
     });
     if (col.journal == null && titleI >= 0) { const tt = csviNote(r[titleI], daylio); if (tt) a.notes.push(tt); }
     Object.keys(habitCols).forEach(i => { if (csviYes(r[i])) a.habits[habitCols[i]] = true; });
@@ -7023,7 +7051,7 @@ function entriesFromCSV(text, opts) {
   if (!Object.keys(days).length) return { error: future && !Object.keys(acc).length ? 'Every date in the file is after today, and Daylog only logs days that have happened'
     : bad && !Object.keys(acc).length ? 'No row had a date Daylog could read' : 'The file has dates but nothing Daylog can use next to them' };
   return { kind: daylio ? 'daylio' : 'table', days, rows: rows.length - 1, bad, future, moodsUnknown: [...moodsUnknown], matched, unmatched: [...unmatched], cols, labels,
-    canSpread, fiveScale, dateOrder: order, dateAsk: dateAsk || !!opts.order && !daylio };
+    canSpread, fiveScale, dateOrder: order, dateAsk: dateAsk || !!opts.order };
 }
 /* What importing would do to the days already here: new days, days that gain something, days that
    gain nothing (everything in the file is already filled in). */
@@ -7561,7 +7589,7 @@ function renderDash() {
         ${patterns.map(p => `<div class="pat-row"><span class="pat-ico">${icon(p.ico, 18)}</span><div class="pat-txt"><div class="pat-head">${p.head}</div>${p.sub ? `<div class="pat-sub">${p.sub}</div>` : ''}</div></div>`).join('')}
       </div>`
     : `<div class="card" id="patterns-card"><h2 class="h2-icon">${hicon('lightbulb')}<span>Your patterns</span></h2>
-        <div class="hint">${labsNew() ? nvPatternsEmpty() : 'Log about a week of days and your personal patterns appear here — your sleep sweet spot, which habits go with your better days, your peak focus hours. Computed on your phone, never uploaded.'}</div></div>`;   // NEW VERSION: honest after a week
+        <div class="hint">${nvPatternsEmpty()}</div></div>`;   // honest after a week, for everybody since v317
 
   const overviewHTML = `
     ${(() => {
@@ -7603,6 +7631,8 @@ function renderDash() {
         <div class="hint st-note">Averages for the last 14 days · the arrow compares this week with the one before · Polymath is your day scored out of 100, explained below.</div>
       </div>`;
     })()}
+
+    ${yearPixelsHTML()}
 
     ${patternsCard}
 
@@ -7659,19 +7689,18 @@ function renderDash() {
 
     ${(() => {
       /* Overview ran to ~5,700px on a phone. These four are the reference end of it — the
-         Insights card repeats what Your patterns says better, and the graph, records and year
-         mosaic are things you visit, not read daily — so they fold behind one toggle instead
+         Insights card repeats what Your patterns says better, and the graph and the records
+         are things you visit, not read daily — so they fold behind one toggle instead
          of being cut. The summary names what is inside, so nothing is hidden by surprise. */
       const moreItems = () => [
         ['quick insights', insights.length ? `<div class="card"><h2>💡 Insights <span class="hint">all time</span></h2>
       ${insights.map(t=>`<div style="font-size:13.5px;color:var(--text-dim);padding:7px 0;border-bottom:1px solid var(--border);line-height:1.5">${t}</div>`).join('')}</div>` : ''],
         ['journal graph', `<div class="card"><h2>🕸️ Connections <span class="hint">your journal graph</span></h2><div id="graph-wrap">${graphSVG()}</div></div>`],
         ['best ever', bestEfforts()],
-        ['year in pixels', yearPixelsHTML()],
       ].filter(([, h]) => h);
-      // Speed (12 Dec): the fold's four cards (graph layout, 365 pixels) are built only when it is open.
+      // Speed (12 Dec): the fold's cards (graph layout) are built only when it is open.
       _dashMoreBody = () => moreItems().map(m => m[1]).join('');
-      const names = (insights.length ? ['quick insights'] : []).concat(['journal graph', 'best ever', 'year in pixels']);
+      const names = (insights.length ? ['quick insights'] : []).concat(['journal graph', 'best ever']);
       return `<details class="dash-more" id="dash-more"${dashMore ? ' open' : ''}>
         <summary><span class="dash-more-t">More stats</span><span class="hint">${names.join(' · ')}</span></summary>
         <div id="dash-more-body">${dashMore ? _dashMoreBody() : ''}</div>
@@ -7973,10 +8002,12 @@ function renderHistory() {
   }
   document.getElementById('screen-sub').textContent = `${dates.length} entries`;
   if (!dates.length) { document.getElementById('s-history').innerHTML = tabs + '<div class="empty">No entries yet. Log your first day on the Log tab.</div>'; return; }
+  let ry = todayStr().slice(0, 4);   // a heading where another year begins: from 1 January last December read as this one (the year in every row broke it into two lines)
   const items = dates.map(d => {
     const en = e[d];
     const hc = HABITS.filter(h => hVal(en, h.key, d, e) === H_DONE).length;   // v281: a counter below its goal or a removed habit is not done
-    return `<div class="hist-item" data-hday="${d}" role="button" tabindex="0">
+    const y = d.slice(0, 4), yh = y === ry ? '' : `<h2 class="hist-year">${y}</h2>`; ry = y;
+    return yh + `<div class="hist-item" data-hday="${d}" role="button" tabindex="0">
       <div><div class="hist-date">${prettyDate(d)}</div>
         <div class="hist-meta">${en.journal ? escapeHtml(en.journal.slice(0,46)) + (en.journal.length>46?'…':'') : '—'}</div></div>
       <div class="hist-moods"><span class="pill">${moodFace(en.mood) || '😶'} ${en.mood||'–'}</span><span class="pill">⚡ ${en.energy||'–'}</span><span class="pill">✅ ${hc}/${HABITS.length}</span>${(() => { const c = mediaDayCount(d); return c.p + c.v ? `<span class="pill">${c.p ? '📷 ' + c.p : ''}${c.p && c.v ? ' ' : ''}${c.v ? '🎙 ' + c.v : ''}</span>` : ''; })()}</div>
@@ -16262,7 +16293,8 @@ function lensExtraDefs() {
 /* Per-day totals from the app's other stores, keyed by day. Read-only. */
 function lensExtStores(today, n) {
   const from = addDays(today, -(n || 365)), x = { time: {}, focus: {}, tasks: {}, gym: {}, trip: {}, spend: {}, bmath: {}, brecall: {}, bclash: {} }, add = (m, d, v) => { if (d && d >= from && d <= today && isFinite(v)) m[d] = (m[d] || 0) + v; };
-  try { DB.timelog().forEach(s => { if (s && s.end != null && s.start) add(x.time, todayStr(new Date(s.start)), Math.max(0, (s.end - s.start) / 60000)); }); } catch (e) {}
+  // a block across midnight counts on each day it covers, as on the Time tab (it all went on the day it started)
+  try { DB.timelog().forEach(s => { if (s && s.end != null && s.start) for (let a = s.start, k = 0; a < s.end && k < 400; k++) { const d = todayStr(new Date(a)), b = Math.min(s.end, dayEndMs(d)); add(x.time, d, (b - a) / 60000); a = b; } }); } catch (e) {}
   try { const ph = safeParse(localStorage.getItem('dp.pomohist'), {}) || {}; Object.keys(ph).forEach(d => add(x.focus, d, +ph[d] || 0)); } catch (e) {}
   try { (DB.tasks() || []).forEach(t => { if (t && t.done && t.doneDate) add(x.tasks, t.doneDate, 1); }); } catch (e) {}
   try { const g = DB.gym() || {}; Object.keys(g).forEach(d => { const dn = g[d] && g[d].done; if (dn && typeof dn === 'object') add(x.gym, d, Object.keys(dn).filter(k => dn[k]).length); }); } catch (e) {}
@@ -17926,8 +17958,11 @@ function nvBeatsNoise(effect, se) { return se != null && isFinite(se) && isFinit
 /* With the noise check a week-old log often has no pattern yet, and the empty card's "Log about a
    week of days" would then be wrong (persona 3 had logged 7). */
 function nvPatternsEmpty() {
-  const n = contentDates(DB.entriesRO()).length;
+  const E = DB.entriesRO(), D = contentDates(E), n = D.length, H = safeParse(localStorage.getItem('dp.health'), {}) || {};
+  // one mood a day is a whole log, but a pattern needs something to hold next to it
+  const more = D.filter(d => { const x = E[d] || {}, h = H[d] || {}; return x.sleepHours || x.deepWorkHours || h.sleepMin || h.steps || h.screenMin || HABITS.some(k => hVal(x, k.key) === H_DONE); }).length;
   return n < 7 ? 'Log about a week of days and your personal patterns appear here — your sleep sweet spot, which habits go with a better mood, your peak focus hours. Computed on your phone, never uploaded.'
+    : more < 7 ? `${n} days logged. To show what goes with your better days, Daylog needs one more thing next to the mood, on about a week of days: your sleep, a habit or your phone time. Computed on your phone, never uploaded.`
     : `${n} days logged, and nothing stands out from the everyday ups and downs yet. A pattern shows here once a difference is bigger than chance alone would make it, often after two or three weeks. Computed on your phone, never uploaded.`;
 }
 /* Settings ▸ Labs */
@@ -22968,7 +23003,7 @@ function drawStreak(g, H) {
    your Stats page. A tall card has room for twelve small calendars, the way people draw it on paper; the
    shorter post keeps the grid of the app: one row a month, 31 days across. */
 function drawPixels(g, H, arg) {
-  const now = new Date().getFullYear(), yr = /^\d{4}$/.test(String(arg)) ? +arg : now;   // the year on the card it was opened from
+  const now = new Date().getFullYear(), yr = /^\d{4}$/.test(String(arg)) ? +arg : ypDefault(10);   // the year on the card it was opened from, else the one Stats shows
   const e = DB.entries(), tall = H - CARD_BODY >= 500;
   const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   let logged = 0, sum = 0, moodDays = 0;
@@ -25638,9 +25673,15 @@ function mnImportHTML() {
 }
 
 /* ---- CSV: a real parser, because bank statements contain commas inside quotes ---- */
+/* Which sign stands between the columns. Spreadsheets in countries that write 7,5 save with ";", some programs with a tab.
+   Only when the first two lines both have it and the first has no comma outside quotes; else it is a comma, as before. */
+function csvSep(s) {
+  const L = s.split('\n').filter(x => x.trim()).slice(0, 2).map(x => x.replace(/"(?:[^"]|"")*"/g, ''));
+  return L.length < 2 || L[0].includes(',') ? ',' : [';', '\t'].find(c => L.every(x => x.includes(c))) || ',';
+}
 function csvParse(text) {
   const rows = []; let row = [], cell = '', q = false, fresh = true;
-  const s = String(text).replace(/\r\n?/g, '\n');
+  const s = String(text).replace(/\r\n?/g, '\n'), sep = csvSep(s);
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (q) {
@@ -25648,7 +25689,7 @@ function csvParse(text) {
       else cell += c;
     } else if (c === '"' && fresh) { q = true; fresh = false; }   // only a cell's FIRST character opens quotes (audit 4):
     // a lone " mid-cell (`my 5" screen`) used to open a quoted cell that swallowed the rest of the file
-    else if (c === ',') { row.push(cell); cell = ''; fresh = true; }
+    else if (c === sep) { row.push(cell); cell = ''; fresh = true; }
     else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; fresh = true; }
     else { cell += c; fresh = false; }
   }
@@ -28357,7 +28398,7 @@ const OB_LAST = 1;   // index of the last onboarding step (two steps: 0 and 1)
 /* The first tap of a new person is the app itself (28 Dec 2026): one mood, one square of the year. Before this the first screen
    was a flame, a slogan and a warning, and the first log ended with "10%". The mood is only kept in memory until the last step
    is done: an entry saved here would make the next open skip onboarding for good (needsOnboard). */
-let obMood = 0;
+let obMood = 0, obDay = '';   // obDay: the day the mood was tapped, so a setup finished after midnight keeps it on that day
 const OB_MOODS = [[1, 'Rough'], [3, 'Low'], [5, 'Okay'], [7, 'Good'], [9, 'Great']];   // the values the widget's faces save
 function obYearSVG() {
   const now = new Date(), y = now.getFullYear(), tm = now.getMonth(), td = now.getDate(), s = 9, g = 11; let out = '';
@@ -28462,7 +28503,7 @@ document.addEventListener('click', (ev) => {
   /* The add-your-own rows (habits, activities) left onboarding on 2026-11-21: the Log's checklist has
      its own add row and ideas, and Settings ▸ Customize covers both. */
   const om = ev.target.closest('[data-ob-mood]');
-  if (om) { obMood = +om.dataset.obMood; buzz(12); renderOnboard(); const f = el.querySelector('.ob-mood.on'); if (f) f.focus({ preventScroll: true }); return; }
+  if (om) { obMood = +om.dataset.obMood; obDay = todayStr(); buzz(12); renderOnboard(); const f = el.querySelector('.ob-mood.on'); if (f) f.focus({ preventScroll: true }); return; }
   if (ev.target.closest('[data-ob-restore]')) { obRestore = true; obMood = 0; renderOnboard(); return; }   // the old phone's today wins
   if (ev.target.closest('[data-ob-restore-back]')) { obRestore = false; renderOnboard(); return; }
   if (ev.target.id === 'ob-restore-file-btn') { const f = document.getElementById('ob-restore-file'); if (f) f.click(); return; }
@@ -28501,7 +28542,7 @@ document.addEventListener('click', (ev) => {
       if (!nativeShell() && 'Notification' in window && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (_) {} }
     }
     if (obMood) {   // the square tapped on the first screen becomes today's log
-      const d = todayStr(), cur = DB.entry(d), nd = cur ? JSON.parse(JSON.stringify(cur)) : { habits: {} };
+      const d = obDay || todayStr(), cur = DB.entry(d), nd = cur ? JSON.parse(JSON.stringify(cur)) : { habits: {} };
       if (nd.mood == null || nd.mood === '') { nd.mood = obMood; saveDraftNow(d, nd); }
       obMood = 0;
     }

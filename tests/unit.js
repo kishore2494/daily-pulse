@@ -273,6 +273,7 @@
     const ovT = dashOf('overview', 1);
     ok('a one-day range reads "today", not "last 1 days"', /Mood <span class="hint">today</.test(ovT) && !/last 1 days/.test(ovT));
     ok('"More stats" folds the reference cards, closed by default', /<details class="dash-more" id="dash-more">/.test(ovT) && /id="dash-more-body"><\/div>/.test(ovT) && !/id="graph-wrap"/.test(ovT) && /journal graph/.test(ovT));
+    { const ho = ovT.indexOf('ov-hero-card'), yp = ovT.indexOf('yp-card'), pa = ovT.indexOf('patterns-card'); ok('Year in pixels stands between the streak and the patterns, not in the fold', ho >= 0 && yp > ho && pa > yp && !/yp-card/.test(_dashMoreBody()), [ho, yp, pa]); }
     ok('"More stats" builds its cards only when opened', typeof _dashMoreBody === 'function' && /id="graph-wrap"/.test(_dashMoreBody()));
     dashMore = true;
     ok('…and stays open across a re-render once opened', /id="dash-more" open/.test(dashOf('overview', 7)));
@@ -1284,6 +1285,21 @@
       ok('v281 csv: an ambiguous file reads day/month and asks', AMB.dateAsk && AMB.days['2026-11-05'], AMB);
       const AMB2 = entriesFromCSV('date,mood\n05/11/2026,7\n', { order: 'mdy' });
       ok('v281 csv: …and month/day when switched', AMB2.days['2026-05-11'] && AMB2.dateOrder === 'mdy' && AMB2.dateAsk, Object.keys(AMB2.days));
+      // A Daylio export opened and saved again in a US spreadsheet: full_date becomes month/day/year.
+      const DUS = entriesFromCSV('full_date,date,weekday,time,mood,activities,note_title,note\n3/25/2026,March 25,Wednesday,21:10,good,,,late\n3/9/2026,March 9,Monday,20:00,bad,,,early\n');
+      ok('csv: a Daylio file saved again as month/day keeps its days (9 March stays 9 March)', DUS.dateOrder === 'mdy' && DUS.days['2026-03-25'] && DUS.days['2026-03-09'] && !DUS.days['2026-09-03'] && DUS.bad === 0, Object.keys(DUS.days));
+      const DAMB = entriesFromCSV('full_date,date,weekday,time,mood,activities,note_title,note\n3/9/2026,March 9,Monday,20:00,bad,,,x\n');
+      const DAMB2 = entriesFromCSV('full_date,date,weekday,time,mood,activities,note_title,note\n3/9/2026,March 9,Monday,20:00,bad,,,x\n', { order: 'mdy' });
+      ok('csv: …an unclear Daylio date asks, and the switch stays after use', DAMB.dateAsk && DAMB2.dateAsk && DAMB2.days['2026-03-09'], [DAMB.dateAsk, DAMB2.dateAsk, Object.keys(DAMB2.days)]);
+      const DT = entriesFromCSV('full_date,date,weekday,time,mood,activities,note_title,note\n2026-07-04,Jul 4,Saturday,21:10,good,,Trip to the sea 🌊,\n2026-07-05,Jul 5,Sunday,20:00,meh,,"நல்ல நாள், வீடு",""\n');
+      ok('csv: a Daylio entry with a title and no note keeps the title', DT.days['2026-07-04'] && DT.days['2026-07-04'].journal === 'Trip to the sea 🌊' && DT.days['2026-07-05'] && DT.days['2026-07-05'].journal === 'நல்ல நாள், வீடு', DT.days);
+      const SEMI = entriesFromCSV('date;mood;sleep;notes\r\n01.07.2026;7;7,5;"hello; world, again"\r\n14.07.2026;6;8;"line one\nline two"\r\n');
+      ok('csv: a file with ; between the columns and 7,5 as a number is read', SEMI.days && SEMI.days['2026-07-01'] && SEMI.days['2026-07-01'].sleepHours === 7.5 && SEMI.days['2026-07-01'].journal === 'hello; world, again' && SEMI.days['2026-07-14'].journal === 'line one\nline two', SEMI);
+      const DSEMI = entriesFromCSV('full_date;date;weekday;time;mood;activities;note_title;note\n2026-07-04;Jul 4;Saturday;21:10;good;family | walking;;"a, b"\n');
+      ok('csv: …a Daylio file saved that way too', DSEMI.kind === 'daylio' && DSEMI.days['2026-07-04'].mood === 7 && /^a, b/.test(DSEMI.days['2026-07-04'].journal), DSEMI);
+      const TAB = entriesFromCSV('date\tmood\n2026-07-04\t8\n2026-07-05\t6\n');
+      ok('csv: …and one with tabs', TAB.days && TAB.days['2026-07-04'].mood === 8, TAB);
+      ok('csv: a comma file with ; in its text stays a comma file', csvParse('date,notes\n2026-07-04,a; b; c\n')[1].join('|') === '2026-07-04|a; b; c' && csvParse('notes; more\nplain line, with comma\n')[1].length === 2, [csvParse('notes; more\nplain line, with comma\n')]);
       const LOW = entriesFromCSV('date,mood\n2026-07-01,3\n2026-07-02,5\n');
       ok('v281 csv: an all-1-to-5 mood column is spread, and says so', LOW.canSpread && LOW.fiveScale && LOW.days['2026-07-02'].mood === 10, LOW);
       const LOW2 = entriesFromCSV('date,mood\n2026-07-01,3\n2026-07-02,5\n', { noSpread: true });
@@ -1485,6 +1501,42 @@
       ok('yp: ‹ shows 2024 with its days', /2024 in pixels/.test(host.textContent) && /15 days/.test(host.textContent) && ypYear === 2024, host.textContent.slice(0, 120));
       host.remove(); ypYear = null;
     } finally { if (eSnap == null) localStorage.removeItem('dp.entries'); else localStorage.setItem('dp.entries', eSnap); }
+  }
+
+  // ---- New year: the first days of January show last year's picture, not an empty one ----
+  {
+    const eSnap = localStorage.getItem('dp.entries'), RealDate = window.Date;
+    const clock = iso => { const ms = new RealDate(iso).getTime(); window.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(ms); } static now() { return ms; } }; };   // the clock, set to that day
+    try {
+      const e = {}; for (let i = 1; i <= 25; i++) e['2026-12-' + String(i).padStart(2, '0')] = { mood: 6 };
+      DB.saveEntries(e); ypYear = null;
+      clock('2027-01-01T12:00:00');
+      let t = (() => { const h = document.createElement('div'); h.innerHTML = yearPixelsHTML(); return h.textContent.replace(/\s+/g, ' '); })();
+      ok('new year: on 1 January Stats shows 2026 in pixels, not an empty 2027', /2026 in pixels/.test(t) && /25 days/.test(t), t.slice(0, 160));
+      e['2027-01-01'] = { mood: 8 }; DB.saveEntries(e);
+      const y1 = document.createElement('div'); y1.innerHTML = yearPixelsHTML();
+      ok('new year: the first mood of January brings up 2027 with its one square, and today is marked', /2027 in pixels/.test(y1.textContent) && /1 square so far/.test(y1.textContent) && y1.querySelectorAll('.yp-on').length === 1 && y1.querySelector('.yp-on.yp-now').dataset.yp === '2027-01-01' && !y1.querySelector('.yp-share'), y1.textContent.slice(0, 160));
+      const texts = [], g = new Proxy({}, { get: (o, k) => k === 'fillText' ? (s => texts.push(String(s))) : k === 'measureText' ? (s => ({ width: String(s).length * 10 })) : (k in o ? o[k] : () => ({ addColorStop() {} })), set: (o, k, v) => { o[k] = v; return true; } });
+      drawPixels(g, 1350);
+      ok('new year: the 🎨 Year share card opened without a year draws 2026 too', texts.includes('My 2026 in pixels'), texts.filter(s => /My \d{4}/.test(s)));
+      for (let i = 1; i <= 10; i++) e['2027-01-' + String(i).padStart(2, '0')] = { mood: 7 };
+      DB.saveEntries(e); clock('2027-01-10T12:00:00');
+      t = (() => { const h = document.createElement('div'); h.innerHTML = yearPixelsHTML(); return h.textContent; })();
+      ok('new year: once 2027 has ten days, 2027 is shown again', /2027 in pixels/.test(t), t.slice(0, 120));
+      // History's list: a heading where last year begins, and none over this year's days
+      e['2027-01-01'].journal = 'first'; e['2026-01-01'] = { mood: 5, journal: 'a year back' }; e['2025-12-31'] = { mood: 5 }; DB.saveEntries(e);
+      histDay = null; renderHistory();
+      const order = [...document.querySelectorAll('#s-history .hist-year, #s-history .hist-item')].map(x => x.dataset.hday || x.textContent), hy = order.filter(x => x.length === 4);
+      ok('new year: History has a heading for each earlier year, none for the running one', hy.join() === '2026,2025', hy);
+      ok('new year: …each stands above the first day of its year', order[order.indexOf('2026') + 1] === '2026-12-25' && order[order.indexOf('2025') + 1] === '2025-12-31' && order[0] === '2027-01-10', order.slice(0, 13));
+      // Lens "Time tracked": a block across midnight counts on both days, as on the Time tab and in the Sheet
+      const tlSnap = localStorage.getItem('dp.timelog');
+      try {
+        DB.saveTimelog([{ id: 'nyT', act: 'work', start: new RealDate('2026-12-31T23:30:00').getTime(), end: new RealDate('2027-01-01T00:45:00').getTime() }]);
+        const x = lensExtStores('2027-01-01', 30).time;
+        ok('new year: Lens time — 23:30 to 00:45 is 30 min on 31 Dec and 45 on 1 Jan', Math.round(x['2026-12-31']) === 30 && Math.round(x['2027-01-01']) === 45, x);
+      } finally { if (tlSnap == null) localStorage.removeItem('dp.timelog'); else localStorage.setItem('dp.timelog', tlSnap); }
+    } finally { window.Date = RealDate; ypYear = null; if (eSnap == null) localStorage.removeItem('dp.entries'); else localStorage.setItem('dp.entries', eSnap); }
   }
 
   // ---- v281: Rediscover ----
@@ -8554,6 +8606,8 @@
       ok('nv: …but a clear one (+5 on 4 days against 4) still shows', /mood runs 5\.0 higher on Workout/.test(h2), h2);
       const W7 = {}; for (let i = 1; i <= 7; i++) W7[ago(i)] = { mood: 6, habits: {} };
       localStorage.setItem('dp.entries', JSON.stringify(W7));
+      ok('patterns: a week of moods and nothing else: the card says what is missing, and does not ask for a week again', /^7 days logged\. To show what goes with/.test(nvPatternsEmpty()) && !/Log about a week/.test(nvPatternsEmpty()), nvPatternsEmpty());
+      Object.keys(W7).forEach(d => { W7[d].sleepHours = 7; }); localStorage.setItem('dp.entries', JSON.stringify(W7));
       ok('nv: a week logged and no pattern: the empty card says why, not "log about a week"', /^7 days logged, and nothing stands out/.test(nvPatternsEmpty()) && !/Log about a week/.test(nvPatternsEmpty()));
       delete W7[ago(1)]; delete W7[ago(2)]; localStorage.setItem('dp.entries', JSON.stringify(W7));
       ok('nv: …under a week it still asks for about a week', /^Log about a week/.test(nvPatternsEmpty()));
@@ -9640,6 +9694,96 @@
       ok('mind: on without a model changes nothing yet', Mind.on() && !Mind.ready());
     } finally { if (was != null) localStorage.setItem('dp.thoughts', was); else localStorage.removeItem('dp.thoughts'); if (wm != null) localStorage.setItem('dp.mind', wm); else localStorage.removeItem('dp.mind'); }
     ok('mind: which model a phone has is never in a backup', !BACKUP_KEYS.includes('mind'));
+  })();
+
+  /* ---------- Weekly review against each habit's own plan, and last week's focus ---------- */
+  (() => {
+    const keys = ['dp.habitcfg', 'dp.entries', 'dp.settings', 'dp.logsec', 'dp.timelog', 'dp.health'];
+    const snap = {}; keys.forEach(k => { snap[k] = localStorage.getItem(k); });
+    const realToday = todayStr, snapLog = logDate, snapDraft = draft;
+    const T = '2026-11-26';                                   // a Thursday; the review's window is Fri 20 – Thu 26 Nov
+    window.todayStr = x => (x ? realToday(x) : T);
+    const setCfg = cfg => { localStorage.setItem('dp.habitcfg', JSON.stringify(cfg)); reloadCfg(); };
+    const rv = () => (coachReview() || []).map(l => l.t).join(' | ');
+    try {
+      localStorage.setItem('dp.timelog', '[]'); localStorage.setItem('dp.health', '{}');
+      const s0 = DB.settings(); delete s0.weekStart; DB.saveSettings(s0);
+      setCfg([{ key: 'run', emoji: '🏃', label: 'Run', sched: { days: [1, 3, 5] } },   // Mon, Wed, Fri
+              { key: 'read', emoji: '📖', label: 'Read' }]);
+      const E = {};
+      const day = (d, h) => { E[d] = { mood: 6, habits: h }; };
+      day('2026-11-20', { run: true, read: true }); day('2026-11-21', { read: true }); day('2026-11-22', { read: true });
+      day('2026-11-23', { run: true, read: true }); day('2026-11-24', {}); day('2026-11-25', { run: true, read: true });
+      localStorage.setItem('dp.entries', JSON.stringify(E));
+      let r = rv();
+      ok('weekly review: a Mon/Wed/Fri habit done on all three is judged out of 3, not 7', /Run<\/b> \(3\/3\)/.test(r) && !/Run<\/b> \(3\/7\)/.test(r), r);
+      ok('weekly review: …so it is the most consistent, and the daily habit missed twice needs love', /Most consistent: <b>🏃 Run<\/b>/.test(r) && /Needs love: <b>📖 Read<\/b> \(5\/6\)/.test(r), r);
+      ok('weekly review: today, not ticked yet, is not held against a habit', !/\(\d\/7\)/.test(r), r);
+      // N a week: 2 of 3 done this week, the week still open; last week done in full
+      setCfg([{ key: 'gym', emoji: '💪', label: 'Gym', sched: { week: 3 } }, { key: 'read', emoji: '📖', label: 'Read' }]);
+      const G = {};
+      ['2026-11-16', '2026-11-18', '2026-11-20'].forEach(d => { G[d] = { mood: 6, habits: { gym: true, read: true } }; });
+      ['2026-11-21', '2026-11-22', '2026-11-25'].forEach(d => { G[d] = { mood: 6, habits: { read: true } }; });
+      ['2026-11-23', '2026-11-24'].forEach(d => { G[d] = { mood: 6, habits: { gym: true, read: true } }; });
+      localStorage.setItem('dp.entries', JSON.stringify(G));
+      r = rv();
+      ok('weekly review: a 3-a-week habit on track is not "needs love" for its rest days', !/Needs love/.test(r) && /Most consistent: <b>📖 Read<\/b> \(6\/6\)/.test(r), r);
+      // a habit added yesterday is judged from that day; a hidden one not at all
+      setCfg([{ key: 'read', emoji: '📖', label: 'Read' }, { key: 'new', emoji: '🌱', label: 'New', added: '2026-11-24' },
+              { key: 'old', emoji: '🗃', label: 'Old', hidden: true }]);
+      const N = {}; ['2026-11-20', '2026-11-21', '2026-11-22', '2026-11-23', '2026-11-24'].forEach(d => { N[d] = { mood: 6, habits: { read: true } }; });
+      N['2026-11-25'] = { mood: 6, habits: { read: true, new: true } };
+      localStorage.setItem('dp.entries', JSON.stringify(N));
+      r = rv();
+      ok('weekly review: a habit added mid-week counts from the day it was added', /Needs love: <b>🌱 New<\/b> \(1\/2\)/.test(r), r);
+      ok('weekly review: …and a hidden habit is never named', !/Old/.test(r), r);
+      ok('Polymath: a habit added later does not lower the days before it', polymath(N['2026-11-21'], '2026-11-21').discipline === 100 && polymath(N['2026-11-24'], '2026-11-24').discipline === 50, [polymath(N['2026-11-21'], '2026-11-21'), polymath(N['2026-11-24'], '2026-11-24')]);
+      // one good day is not yet "most consistent", and a habit done every planned day never hides one that was missed
+      setCfg([{ key: 'new', emoji: '🌱', label: 'New', added: '2026-11-25' }, { key: 'read', emoji: '📖', label: 'Read' }, { key: 'walk', emoji: '🚶', label: 'Walk' }]);
+      const O = {}; ['2026-11-20', '2026-11-21', '2026-11-22', '2026-11-23', '2026-11-24', '2026-11-25'].forEach((d, i) => { O[d] = { mood: 6, habits: { read: true, walk: i > 1, new: d === '2026-11-25' } }; });
+      localStorage.setItem('dp.entries', JSON.stringify(O));
+      r = rv();
+      ok('weekly review: a habit done on its only day does not beat one done six times', /Most consistent: <b>📖 Read<\/b> \(6\/6\)/.test(r) && /Needs love: <b>🚶 Walk<\/b> \(4\/6\)/.test(r), r);
+      setCfg([{ key: 'read', emoji: '📖', label: 'Read' }]);
+      localStorage.setItem('dp.entries', JSON.stringify({ '2026-11-24': { mood: 6, habits: { read: true } }, '2026-11-25': { mood: 6, habits: { read: true } } }));
+      r = rv();
+      ok('weekly review: days not logged are not held against a habit', !/Needs love/.test(r) && /Read<\/b> \(2\/2\)/.test(r), r);
+      ok('weekly review: one habit is not both most consistent and needs love', !(/Most consistent: <b>📖 Read/.test(r) && /Needs love: <b>📖 Read/.test(r)), r);
+
+      // a workout ticked as the Workout habit (no Gym log) is a workout day too, as Month in review counts it
+      setCfg([{ key: 'workout', emoji: '💪', label: 'Workout' }]);
+      localStorage.setItem('dp.entries', JSON.stringify({ '2026-11-23': { mood: 7, habits: { workout: true } }, '2026-11-24': { mood: 7, habits: { workout: true } },
+        '2026-11-25': { mood: 5, habits: { workout: false } }, '2026-11-22': { mood: 6, habits: {}, workoutsDone: 3 } }));
+      r = rv();
+      ok('weekly review: Worked out counts the Workout habit and the Gym log', /Worked out <b>3\/7<\/b>/.test(r), r);
+      // ---- last week's focus, at the top of this week's review ----
+      localStorage.setItem('dp.logsec', JSON.stringify(LOG_SECTIONS_DEF.map(d => ({ id: d.id, hidden: d.id !== 'weekly' && d.id !== 'core' }))));
+      const F = { '2026-11-22': { mood: 6, habits: {}, weekWins: 'a long walk', weekFocus: 'Sleep by 11 <b>' } };
+      localStorage.setItem('dp.entries', JSON.stringify(F));
+      window.todayStr = x => (x ? realToday(x) : '2026-11-29');
+      logDate = '2026-11-29'; loadDraft(); renderToday();
+      let txt = (document.getElementById('s-today') || {}).innerHTML || '';
+      ok('focus: Sunday\'s review shows the focus picked last Sunday', /Last week’s focus/.test(txt) && txt.includes('Sleep by 11 &lt;b&gt;'), (txt.match(/Last week[\s\S]{0,120}/) || [''])[0]);
+      window.todayStr = x => (x ? realToday(x) : '2026-11-28');
+      logDate = '2026-11-28'; loadDraft(); renderToday();
+      txt = (document.getElementById('s-today') || {}).innerHTML || '';
+      ok('focus: …not on other days', !/Last week’s focus/.test(txt));
+      window.todayStr = x => (x ? realToday(x) : '2026-12-06');
+      logDate = '2026-12-06'; loadDraft(); renderToday();
+      txt = (document.getElementById('s-today') || {}).innerHTML || '';
+      ok('focus: …and not a focus from two weeks back', !/Last week’s focus/.test(txt));
+      const s1 = DB.settings(); s1.weekStart = 0; DB.saveSettings(s1);   // weeks Sunday to Saturday: the review is on Saturday
+      window.todayStr = x => (x ? realToday(x) : '2026-11-28');
+      localStorage.setItem('dp.entries', JSON.stringify({ '2026-11-21': { mood: 6, habits: {}, weekFocus: 'Call mum' } }));
+      logDate = '2026-11-28'; loadDraft(); renderToday();
+      txt = (document.getElementById('s-today') || {}).innerHTML || '';
+      ok('focus: weeks from Sunday, Saturday\'s review shows last Saturday\'s focus', /Last week’s focus/.test(txt) && txt.includes('Call mum'));
+    } finally {
+      window.todayStr = realToday; logDate = snapLog; draft = snapDraft;
+      keys.forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); });
+      try { DB.saveSettings(DB.settings()); } catch (e) {}
+      reloadCfg();
+    }
   })();
 
   if (snapshot != null) localStorage.setItem('dp.tasks', snapshot); else localStorage.removeItem('dp.tasks');
