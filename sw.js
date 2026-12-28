@@ -2,15 +2,17 @@
    Strategy: NETWORK-FIRST for the app's own files (so you ALWAYS get the latest
    when online), with cache fallback so it still works fully offline, and a time limit
    (NET_WAIT_MS) so a silent network never leaves a white screen. */
-const CACHE = 'daily-pulse-v315';
+const CACHE = 'daily-pulse-v316';
 const ASSETS = [
   './', './index.html', './styles.css', './app.js',
   './workout-anims.js', './workout-plan.js',
   './body3d.js',   // the 3D figure of the Gym muscle map: app.js loads it on first use, offline too
   './dial.js', './dial.css', './fonts/self/unbounded.woff2',   // test design no. 2 (Settings ▸ Labs)
   './desk.js', './desk.css', './deskday.js',   // the computer layout
+  './addhome.js',   // iPhone: the install guide and what an iPhone can do
   './devices.js', './drive.js', './drive-media.js',   // Google Drive sync (Labs)
-  './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png',
+  './mind.js', './words.js', './words-worker.js',   // Understand meaning (Labs); the model file itself is not here
+  './manifest.webmanifest', './icons/icon-192.png', './icons/icon-180.png', './icons/icon-512.png',
   './fonts/twemoji.woff2',
   './fonts/self/dm-sans.woff2', './fonts/self/sora.woff2',
   // v256 UI styles: Paper, Luxe, Aurora, Bloom — precached so a style looks the same offline
@@ -31,12 +33,13 @@ self.addEventListener('install', (e) => {
    so they are NOT in ASSETS. Each is cached the first time it is fetched, cache-first, in a cache
    of its own that a release keeps. Change the name only if a file there is replaced. */
 const MEDIA_CACHE = 'daylog-focus-media-1';
+const MODEL_CACHE = 'daylog-model-1';   // the language model (mind.js fetches, checks and deletes it; a release keeps it)
 const NET_WAIT_MS = 3500;   // how long a launch waits on a silent network before using the cached copy
 const NET_WAIT_SLOW_MS = 300;   // …and, once one request went silent, how long the next ones wait (30 s)
 let netSlowUntil = 0;
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== MEDIA_CACHE).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => k !== CACHE && k !== MEDIA_CACHE && k !== MODEL_CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 // Tapping a scheduled reminder notification focuses (or opens) the app.
@@ -51,6 +54,7 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;                         // never cache POST (sync calls)
   const url = new URL(e.request.url);
   if (url.origin !== location.origin) return;                     // skip fonts API / Sheet sync
+  if (url.pathname.includes('/daylog-models/')) return;           // mind.js keeps these itself: 20 MB must not land in this version's cache too
   if (url.pathname.includes('/site/focus/')) {                    // Focus space media: cache-first
     e.respondWith(caches.open(MEDIA_CACHE).then(c => c.match(e.request).then(hit => hit || fetch(e.request).then(res => {
       if (res && res.status === 200) c.put(e.request, res.clone());

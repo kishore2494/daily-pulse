@@ -5,7 +5,7 @@
 
 'use strict';
 
-const APP_VERSION = 'v315';   // shown in More ▸ About so you can confirm the build on each device
+const APP_VERSION = 'v316';   // shown in More ▸ About so you can confirm the build on each device
 
 /* Corruption-proof localStorage reads: one interrupted write (force-kill mid-save is a
    real Android failure mode) must degrade to defaults, never white-screen the boot. */
@@ -1137,7 +1137,7 @@ function stopDictation() {
     _recogOn = false; _natSR = false; if (_recogBtn) _recogBtn.classList.remove('rec'); }
   else { try { _recog && _recog.stop(); } catch (_) {} }
 }
-async function dictateInto(sel, btn) {
+async function dictateInto(sel, btn) {   // hidden on an iPhone (html.apple): there it works once and then not again until Daylog is closed (WebKit 331739); the keyboard has its own microphone
   const ta = document.querySelector(sel); if (!ta) return;
   if (_recogOn) { stopDictation(); return; }   // tap again = stop
   if (_lr || _lrStarting) { toast('A recording is going — stop it in Recordings first', true); return; }   // one microphone
@@ -2400,8 +2400,10 @@ function renderDeepSections() {
    Testers get silent web updates; this makes improvements visible so they keep
    giving feedback. Bump WHATS_NEW.v to re-show with new items. */
 const WHATS_NEW = {
-  v: 'w58',
+  v: 'w59',
   items: [
+    '🟩 <b>Your year as a picture</b> — Year in pixels and the streak pop-up now have a <b>Share</b> button: twelve small calendars in your mood colours, nothing you wrote on it. The month film ends with the Daylog logo.',
+    '📱 <b>Friends with an iPhone</b> — Daylog now shows them the exact taps to put it on their Home Screen: kishore2494.github.io/daily-pulse/iphone.html',
     '💭 <b>Thoughts that come back</b> — tap one in Stats ▸ Lens to see what was around it: apps, habits, people, the weekday. Mark it <b>Not me</b> if it does not fit, and write what helped: Daylog shows you your own words the next time it comes up.',
     '🛟 <b>Restored the wrong backup?</b> Daylog now keeps what was here before, for 30 days. Settings ▸ Backup & restore ▸ <b>Go back to it</b>.',
     '📷 <b>iPhone and Safari</b> — a photo or recording now keeps its file when you change its caption or name.',
@@ -2529,6 +2531,35 @@ function whatsNewHTML() { return ''; }   // replaced by the popup (showWhatsNewP
    "Get it" is forever. Data does not follow them across (the app's WebView has its own
    storage), so anyone with entries is told how to carry them over before they go. */
 const PLAY_NUDGE_SNOOZE = 30 * 86400000;
+/* An iPhone or iPad (28 Dec 2026). There Daylog is a web app on the Home Screen: no alarms, no Health, no app usage, and
+   Safari keeps a separate, empty diary. addhome.js knows the device and holds the install guide; APPLE is false everywhere else. */
+const APPLE = !!(window.AddHome && !window.Capacitor && AddHome.now().ios);
+const appleIcon = () => APPLE && AddHome.now().installed;   // opened from the Home Screen icon
+if (APPLE) { document.documentElement.classList.add('apple'); AddHome.style(); }
+const micOffMsg = () => APPLE ? 'The microphone was not allowed. Close Daylog, open it again and tap Allow' : 'Microphone is off for Daylog — allow it in your phone’s Settings ▸ Apps ▸ Daylog ▸ Permissions';
+/* Log card. In a Safari tab: get the diary to safety. On the icon, once: how to keep it. */
+function appleCardHTML() {
+  if (!APPLE) return '';
+  const st = safeParse(localStorage.getItem('dp.appleCard'), null) || {}, n = contentDates().length, days = `${n} logged day${n === 1 ? '' : 's'}`;
+  if (!n) return '';
+  if (appleIcon()) return st.kept ? '' : `<div class="card play-nudge" id="apple-card">
+    <div class="pn-h">${hicon('phone')}<b>This icon holds your diary</b></div>
+    <p>Removing Daylog from your Home Screen <b>deletes what you wrote</b>, and iOS does not say so. A backup file keeps it safe: save one to Files now and then.</p>
+    <div class="pn-btns"><button class="btn btn-primary" data-set-page="data" id="ap-backup">Save a backup</button><button class="btn btn-ghost" id="ap-kept">Got it</button></div></div>`;
+  if (st.snoozed && Date.now() - st.snoozed < 3 * 86400000) return '';   // Safari may erase after 7 days away: ask again well before
+  return `<div class="card play-nudge" id="apple-card">
+    <div class="pn-h">${hicon('phone')}<b>Your ${days} ${n === 1 ? 'is' : 'are'} only in Safari</b></div>
+    <p>Safari may erase a website’s data after 7 days without a visit. On the Home Screen, Daylog keeps it.</p>
+    <p class="pn-dim">They do not move by themselves. First <b>Save a backup</b>. Then add Daylog to your Home Screen, open it there, tap <b>Already used Daylog?</b> and choose the file.</p>
+    <div class="pn-btns"><button class="btn btn-primary" data-set-page="data" id="ap-backup">Save a backup</button><button class="btn btn-ghost" id="ap-how">How?</button></div>
+    <button class="ob-restore-link" id="ap-later">Not now</button></div>`;
+}
+document.addEventListener('click', (ev) => {
+  const id = ev.target.closest && (ev.target.closest('#apple-card button') || {}).id; if (!id) return;
+  if (id === 'ap-how') { Desk.install(); return; }
+  if (id === 'ap-backup') { navigateTo('settings'); return; }   // the page itself: data-set-page
+  safeSet('dp.appleCard', JSON.stringify(id === 'ap-kept' ? { kept: 1 } : { snoozed: Date.now() })); const el = document.getElementById('apple-card'); if (el) el.remove();
+});
 function playNudgeDue() {
   if (window.Capacitor || !/Android/i.test(navigator.userAgent || '')) return false;
   const st = safeParse(localStorage.getItem('dp.playNudge'), null) || {};
@@ -3004,7 +3035,7 @@ function todayRingHTML() {
     </svg></div>
     <div class="ring-side">
       <div class="ring-head">${head}</div>
-      <div class="ring-cap"><b>${c.done}</b> of ${c.total} logged${full && !past ? ' — nice.' : ''}</div>
+      <div class="ring-cap">${!full && !past && nvLogged(draft, logDate) ? `<b>Logged ✓</b> ${c.done} of ${c.total}` : `<b>${c.done}</b> of ${c.total} logged${full && !past ? ' — nice.' : ''}`}</div>
     </div>
   </div>`;
 }
@@ -3116,7 +3147,8 @@ function yearPixelsHTML(year) {
     <div class="yp-grid">${rows}</div>
     <div class="yp-legend"><span class="hint">low</span>
       ${MOOD_SCALE.map(c => `<i style="background:${c}"></i>`).join('')}
-      <span class="hint">high</span></div>
+      <span class="hint">high</span>
+      <button type="button" class="btn btn-ghost btn-sm yp-share" data-share-card="pixels" data-share-arg="${y}">${icon('share', 15)} Share</button></div>
   </div>`;
 }
 document.addEventListener('click', (ev) => {
@@ -3575,7 +3607,7 @@ function renderToday() {
         <button type="button" class="jt-chip" data-jt="idea">💡 Idea</button>
       </div>
       <textarea data-txt="journal" placeholder="How was your day?" style="min-height:110px">${escapeHtml(draft.journal || '')}</textarea>
-      <div class="jr-acts"><button type="button" class="mic-btn" data-mic="[data-txt=journal]">🎤 Speak</button>${recLogBtnHTML()}</div><div data-rt-back="${logDate}">${rtBackHTML(draft.journal, logDate)}</div></div>` : '';
+      <div class="jr-acts"><button type="button" class="mic-btn" data-mic="[data-txt=journal]">🎤 Speak</button>${recLogBtnHTML()}</div><div data-rt-back="${logDate}">${rtBackHTML(draft.journal, logDate)}</div><div data-mind-line>${window.Mind ? Mind.line(draft.journal || '') : ''}</div></div>` : '';
 
   // Each Log card is a named section; the user controls order and visibility
   // (Customize ▸ Log screen sections). Build them as a map, then emit in their order.
@@ -3622,7 +3654,7 @@ function renderToday() {
     </div>`,
     health: () => (logDate === todayStr() ? healthCardHTML() : ''),
     trips: () => tripLogCardHTML(logDate),
-    reflection: () => ((reflect || journalHtml) ? `<div class="card">
+    reflection: () => (window.Mind && logDate === todayStr() ? Mind.askHTML() : '') + ((reflect || journalHtml) ? `<div class="card">
       <h2>Reflection</h2>
       ${reflect}
       ${journalHtml}
@@ -3638,7 +3670,7 @@ function renderToday() {
     const on = id => logSecCfg().some(x => x.id === id && !x.hidden);
     const more = core.filter(f => f.type === 'scale' && f.key !== 'mood' && f.key !== 'energy').map(f => scaleField(f.key, f.label, f.req)).join('') + simpleRows;   // mood and energy are its rails
     SEC.core = () => (more ? `<div class="card glance core-more">${more}</div>` : '');
-    Dial.today({ wide: wideNums, cell: numCell, html: id => (SEC[id] && on(id) ? SEC[id]() || '' : ''), extra: whatsNewHTML() + playNudgeHTML() + intentSlotHTML() });
+    Dial.today({ wide: wideNums, cell: numCell, html: id => (SEC[id] && on(id) ? SEC[id]() || '' : ''), extra: whatsNewHTML() + playNudgeHTML() + appleCardHTML() + intentSlotHTML() });
     logHeroWatch(); return;
   }
   const secHTML = logSecCfg()
@@ -3650,7 +3682,7 @@ function renderToday() {
     ${logHeroHTML(wideNums)}
     ${glOpen ? `<div class="card gl-edit" data-gl-for="${glOpen.key}">${numCell(glOpen)}</div>` : ''}${labsNew() ? nvStoryHTML() : ''}
     ${whatsNewHTML()}
-    ${playNudgeHTML()}
+    ${playNudgeHTML()}${appleCardHTML()}
     ${intentSlotHTML()}
     ${secHTML}
 
@@ -4165,6 +4197,7 @@ function showMilestone(n) {
       <div class="ms-title">day streak!</div>
       <div class="ms-msg">${msg}</div>
       <button class="btn btn-primary" id="ms-close">Keep going →</button>
+      <button class="btn btn-ghost btn-sm" data-share-card="streak" style="margin-top:8px">Make a share card</button>
     </div>`;
   m.classList.add('on');
   buzzPattern([80, 60, 80, 60, 160]);
@@ -6408,7 +6441,7 @@ function computePatterns() {
       nextDay.push({ h, lift: avg(after) - avg(other), n, conf });
     } });
   nextDay.sort((a, b) => Math.abs(b.lift) - Math.abs(a.lift));
-  /* One habit must not show up as both "→ mood +1.8 tomorrow" and "drags your mood by 2.0":
+  /* One habit must not show up as both "1.8 higher the day after" and "drags your mood by 2.0":
      when the same-day and next-day effects disagree, neither line is shown for it. */
   const liftsOk = lifts.filter(x => nvBeatsNoise(x.lift, x.se));   // honest patterns for everyone (2026-12-08): bigger than its noise
   const L0 = liftsOk.length && Math.abs(liftsOk[0].lift) >= 0.5 ? liftsOk[0] : null;
@@ -6417,12 +6450,12 @@ function computePatterns() {
   if (N0 && !mixed) {
     const N = N0;
     out.push({ ico: 'trending', w: 5,
-      head: `${escapeHtml(N.h.label)} today → mood ${N.lift > 0 ? '+' : '−'}${Math.abs(N.lift).toFixed(1)} tomorrow`,
-      sub: `The day <i>after</i> ${escapeHtml(N.h.label)}, your mood averages <b>${N.lift > 0 ? '+' : '−'}${Math.abs(N.lift).toFixed(1)}</b> vs other days (${N.n} days · ${N.conf.toLowerCase()} confidence). Next-day effects can't be explained by mood causing the habit.` });
+      head: `Your mood runs ${Math.abs(N.lift).toFixed(1)} ${N.lift > 0 ? 'higher' : 'lower'} the day after ${escapeHtml(N.h.label)}`,
+      sub: `The day <i>after</i> ${escapeHtml(N.h.label)}, your mood averages <b>${N.lift > 0 ? '+' : '−'}${Math.abs(N.lift).toFixed(1)}</b> vs other days (${N.n} days · ${N.conf.toLowerCase()} confidence). It comes before the mood, so it is a better hint than the same day, but still not proof.` });
   }
   if (L0 && !mixed) { const L = L0;
-    out.push({ ico: 'flame', w: 5, head: L.lift > 0 ? `${escapeHtml(L.h.label)} lifts your mood by ${Math.abs(L.lift).toFixed(1)}` : `Your mood runs ${Math.abs(L.lift).toFixed(1)} lower on ${escapeHtml(L.h.label)} days`,
-      sub: `Across ${L.n} days, your mood runs <b>${L.lift > 0 ? '+' : '−'}${Math.abs(L.lift).toFixed(1)}</b> on ${escapeHtml(L.h.label)} days. ${L.lift > 0 ? 'Protect this habit.' : 'That can mean the habit lands on harder days, not that it causes them.'}` }); }
+    out.push({ ico: 'flame', w: 5, head: `Your mood runs ${Math.abs(L.lift).toFixed(1)} ${L.lift > 0 ? 'higher' : 'lower'} on ${escapeHtml(L.h.label)} days`,   // what the days show, never what causes it (28 Dec 2026)
+      sub: `Across ${L.n} days, your mood runs <b>${L.lift > 0 ? '+' : '−'}${Math.abs(L.lift).toFixed(1)}</b> on ${escapeHtml(L.h.label)} days. ${L.lift > 0 ? 'Worth protecting, even if it may also be that good days make it easier.' : 'That can mean the habit lands on harder days, not that it causes them.'}` }); }
 
   // 3 — mood momentum (least-squares trend over the last 14 logged days)
   /* Per real DAY, not per entry: the last 14 logged days of someone who logs twice a week span
@@ -6490,7 +6523,7 @@ function computePatterns() {
         const diff = avg(act) - avg(quiet);
         if (Math.abs(diff) >= 12) {
           out.push({ ico: 'moon', w: 6,
-            head: `Active days buy you ${Math.abs(Math.round(diff))} min ${diff > 0 ? 'more' : 'less'} sleep`,
+            head: `${Math.abs(Math.round(diff))} min ${diff > 0 ? 'more' : 'less'} sleep after active days`,
             sub: `After your more active days (over ${Math.round(stepMed).toLocaleString()} steps) you sleep <b>${fmtMin(Math.round(avg(act)))}</b>, versus <b>${fmtMin(Math.round(avg(quiet)))}</b> after quieter days (${act.length}+${quiet.length} nights).` });
         }
       }
@@ -6513,7 +6546,7 @@ function computePatterns() {
         const diff = avg(light) - avg(heavy);
         if (diff >= 12) {
           out.push({ ico: 'phone', w: 6,
-            head: `Heavy screen days cost you ${Math.round(diff)} min of sleep`,
+            head: `${Math.round(diff)} min less sleep after heavy screen days`,
             sub: `After a heavier-screen day (over <b>${fmtMin(Math.round(med))}</b>) you sleep <b>${fmtMin(Math.round(avg(heavy)))}</b>, against <b>${fmtMin(Math.round(avg(light)))}</b> after lighter ones (${heavy.length}+${light.length} nights).` });
         }
       }
@@ -6554,7 +6587,7 @@ function computePatterns() {
                    : (after.length + other.length >= 14 ? 'medium' : 'low');
         if (Math.abs(diff) >= 0.4 && conf !== 'low') {
           out.push({ ico: 'trending', w: 6,
-            head: `Walking today → mood ${diff > 0 ? '+' : '−'}${Math.abs(diff).toFixed(1)} tomorrow`,
+            head: `Your mood runs ${Math.abs(diff).toFixed(1)} ${diff > 0 ? 'higher' : 'lower'} the day after more walking`,
             sub: `The day after your more active days (over ${Math.round(stepMed).toLocaleString()} steps) your mood averages <b>${diff > 0 ? '+' : '−'}${Math.abs(diff).toFixed(1)}</b> versus other days (${after.length + other.length} days · ${conf} confidence).` });
         }
       }
@@ -6584,7 +6617,7 @@ function computePatterns() {
     if (lo.length >= 5 && hi.length >= 5) { const dlt = avg(lo.map(p => p[1])) - avg(hi.map(p => p[1]));
       const sd = dpStd(lo.concat(hi).map(p => p[1])) || 1, n = scrPairs.length;
       const conf = (n >= 30 && dlt / sd >= 0.5) ? 'high' : (dlt / sd >= 0.3 ? 'medium' : 'low');
-      if (dlt >= 0.7 && conf !== 'low') out.push({ ico: 'phone', w: 4, head: `Heavy screen days cost you −${dlt.toFixed(1)} mood`,
+      if (dlt >= 0.7 && conf !== 'low') out.push({ ico: 'phone', w: 4, head: `Your mood runs ${dlt.toFixed(1)} lower on heavy screen days`,
         sub: `Your heaviest screen days (~${fmtMin(Math.round(dpMedian(hi.map(p => p[0]))))}) average mood <b>${avg(hi.map(p => p[1])).toFixed(1)}</b> vs <b>${avg(lo.map(p => p[1])).toFixed(1)}</b> on the lightest (${n} days · ${conf} confidence).` }); } }
 
   // 7 — your logging blind spot (weekday you most often miss, last 28 days)
@@ -7438,7 +7471,7 @@ function renderDash() {
   const deepInsightsCard = corrRows.length ? `<div class="card">
       <h2>🔗 Connected insights <span class="hint">all time · what rises and falls together</span></h2>
       ${corrRows.join('')}
-    </div>` : (allDates.length < 5 ? '<div class="card"><h2>🔗 Connected insights</h2><div class="hint">Log ~5 days and this unlocks: how sleep drives your mood, workout effects, and what your screen time costs you.</div></div>' : '');
+    </div>` : (allDates.length < 5 ? '<div class="card"><h2>🔗 Connected insights</h2><div class="hint">Log ~5 days and this unlocks: how your mood moves with your sleep, your workouts and your screen time.</div></div>' : '');
 
   const woSeries = days.map(d => ({ x: d, y: e[d] && e[d].workoutsDone!=null && e[d].workoutsDone!=='' ? +e[d].workoutsDone : null }));
 
@@ -7528,7 +7561,7 @@ function renderDash() {
         ${patterns.map(p => `<div class="pat-row"><span class="pat-ico">${icon(p.ico, 18)}</span><div class="pat-txt"><div class="pat-head">${p.head}</div>${p.sub ? `<div class="pat-sub">${p.sub}</div>` : ''}</div></div>`).join('')}
       </div>`
     : `<div class="card" id="patterns-card"><h2 class="h2-icon">${hicon('lightbulb')}<span>Your patterns</span></h2>
-        <div class="hint">${labsNew() ? nvPatternsEmpty() : 'Log about a week of days and your personal patterns appear here — your sleep sweet spot, which habits actually lift your mood, your peak focus hours. Computed on your phone, never uploaded.'}</div></div>`;   // NEW VERSION: honest after a week
+        <div class="hint">${labsNew() ? nvPatternsEmpty() : 'Log about a week of days and your personal patterns appear here — your sleep sweet spot, which habits go with your better days, your peak focus hours. Computed on your phone, never uploaded.'}</div></div>`;   // NEW VERSION: honest after a week
 
   const overviewHTML = `
     ${(() => {
@@ -7737,7 +7770,7 @@ function renderDash() {
     ? '<div class="card"><h2>❤️ Health</h2><div class="hint">Auto-tracking is switched off. Turn it on in <b>Settings ▸ Auto-tracking</b>.</div></div>'
     : (hDays === 0
       ? `<div class="card"><h2>❤️ Health <span class="hint">nothing synced yet</span></h2>
-          <div class="hint">Steps, screen time, calories, sleep and active minutes from your phone will appear here — <b>coming in a Play update</b>. Pick what to track in <b>Settings ▸ Auto-tracking</b>.</div>
+          <div class="hint">${APPLE ? 'Steps, sleep and screen time cannot come from an iPhone by themselves: Apple gives them only to apps from its App Store. Sleep and screen time you type in on the Log are in the other charts.' : hcPlugin() ? 'Steps, screen time, calories, sleep and active minutes from your phone appear here after the first sync. Pick what to track in <b>Settings ▸ Auto-tracking</b>.' : 'Steps, screen time, calories, sleep and active minutes appear here in the Daylog app from Google Play, which reads them from your Android phone.'}</div>
           <button class="btn btn-primary btn-sm" id="hc-sample" style="margin-top:10px">👀 Preview with sample data</button></div>`
       : sampleBar + `
     <div class="card"><div class="stat-grid">
@@ -7798,6 +7831,7 @@ function renderSearch() {
     <div id="search-results">${searchQ ? runSearch(searchQ) : '<div class="empty">Type at least 2 characters. Tip: search a <b>#tag</b> to see every day you mentioned it.</div>'}</div>`;
   const inp = document.getElementById('search-q');
   if (inp && !searchQ) setTimeout(() => inp.focus(), 50);
+  if (window.Mind) Mind.onSearch(searchQ);
 }
 /* Search matches every WORD of the query, anywhere in the field: "landlord deposit" found
    nothing in "Argued with landlord about the deposit" when the whole phrase had to match. */
@@ -7880,7 +7914,7 @@ document.addEventListener('input', (ev) => {
   searchQ = ev.target.value;
   const sx = document.getElementById('search-clear'); if (sx) sx.hidden = !searchQ;
   clearTimeout(_searchTimer);
-  _searchTimer = setTimeout(() => { const r = document.getElementById('search-results'); if (r) r.innerHTML = searchQ.trim().length >= 2 ? runSearch(searchQ) : '<div class="empty">Type at least 2 characters.</div>'; }, 220);
+  _searchTimer = setTimeout(() => { const r = document.getElementById('search-results'); if (r && window.Mind) Mind.onSearch(searchQ); if (r) r.innerHTML = searchQ.trim().length >= 2 ? runSearch(searchQ) : '<div class="empty">Type at least 2 characters.</div>'; }, 220);
 });
 document.addEventListener('click', (ev) => {
   // tag chips in Stats → search that tag
@@ -9151,7 +9185,7 @@ function cfgSectionHTML(page) {
   if (page === 'sound') {
     const FS = fullScreenPlugin();
     if (!nativeShell() || !FS || !FS.getAlarmSound) {
-      return `<div class="card">
+      return APPLE ? `<div class="card"><h2>🔔 Alarm sound</h2><div class="hint">On an iPhone, Daylog cannot ring by itself, so there is no tone to choose. Use <b>Reminders ▸ Add to calendar</b>: your iPhone then rings.</div></div>` : `<div class="card">
         <h2>🔔 Alarm sound</h2>
         <div class="hint">Choosing a tone needs the installed Android app — in a browser tab the alarm uses a built-in beep. Update Daylog in the Play Store, then come back here.</div>
       </div>`;
@@ -12191,7 +12225,7 @@ function renderSettings() {
         <div class="at-txt"><div class="at-lbl">${label}</div>${sub ? `<div class="at-sub">${sub}</div>` : ''}</div>
         <button class="at-tog ${at[k] ? 'on' : ''}" ${togAria(at[k], label)} data-at-toggle="${k}" ${!at.on && k !== 'on' ? 'disabled' : ''}><span class="at-knob"></span></button>
       </div>`;
-      return `<div class="card">
+      return APPLE ? `<div class="card"><h2>📈 Auto-tracking</h2><div class="hint">Apple gives steps, sleep, heart rate and screen time only to apps from its App Store, not to web apps like this one. Type them in on the <b>Log</b> instead: the charts and patterns work the same.</div></div>` : `<div class="card">
       <h2>📈 Auto-tracking <span class="hint">${hcPlugin() ? 'from your phone' : 'needs the Play Store app'}</span></h2>
       ${hcPlugin() ? `<div class="hint" style="margin-bottom:8px">📱 <b>Screen time</b> uses Android's Usage access. 👟 <b>Steps, sleep, calories, workouts and heart rate</b> come from <b>Health Connect</b> — a separate one-time permission. Tap <b>Sync now</b> and Daylog will ask for whichever it needs.</div>
         ${(hcPlugin() && hcPlugin().requestHealthPermissions) ? '<button class="btn btn-ghost btn-sm" id="hc-connect" style="margin-bottom:10px">❤️ Connect Health Connect</button>' : '<div class="hint">Sensor metrics need the latest Play Store update.</div>'}` : ''}
@@ -12266,9 +12300,10 @@ function renderSettings() {
           ? '<button class="btn btn-primary btn-sm" id="rem-fs-test">⏰ Test my alarm (1 min)</button>'
           : (nativeShell() ? '<button class="btn btn-primary btn-sm" id="rem-native-test">🔔 Test my alarm (1 min)</button>'
                            : '<button class="btn btn-primary btn-sm" id="rem-test">🔔 Test alarm</button>')}
-        <button class="btn btn-ghost btn-sm" id="rem-calendar">📅 Add to phone calendar</button>
+        <button class="btn ${APPLE ? 'btn-primary' : 'btn-ghost'} btn-sm" id="rem-calendar">📅 Add to ${APPLE ? '' : 'phone '}calendar</button>
       </div>
-      <div class="hint" style="margin-top:8px">The full-screen alarm fires while the app is open, and catches missed ones when you reopen. For alarms even when the app is fully closed, tap <b>Add to phone calendar</b> (adds daily repeating alerts your phone rings natively).</div>
+      <div class="hint" style="margin-top:8px">${APPLE ? 'On an iPhone, Daylog can only remind you while it is open. To be reminded every day, tap <b>Add to calendar</b>, or say to Siri: <b>“Remind me every day at 9 pm to open Daylog.”</b>' : ''}</div>
+      <div class="hint" style="margin-top:8px"${APPLE ? ' hidden' : ''}>The full-screen alarm fires while the app is open, and catches missed ones when you reopen. For alarms even when the app is fully closed, tap <b>Add to phone calendar</b> (adds daily repeating alerts your phone rings natively).</div>
     </div>`,
     ntfy: nativeShell() ? '' : `<div class="card">
       <h2>🔔 Background alarms · ntfy <span class="hint">${s.ntfyOn ? 'ON ●' : 'off'}</span></h2>
@@ -12377,7 +12412,7 @@ function renderSettings() {
       row('id="set-weekstart"', 'calendar', 'Week starts on', `${weekFirst() ? 'Monday' : 'Sunday'} · tap to switch to ${weekFirst() ? 'Sunday' : 'Monday'}`))}
     ${group('Reminders &amp; tracking',
       row('data-set-page="reminders"', 'bell', 'Reminders', nRem ? `${nRem} set` + (!nativeShell() && s.ntfyOn ? ' · background alarms on' : '') : 'None yet · add a daily nudge') +
-      row('data-set-page="tracking"', 'heart', 'Auto-tracking', !hcPlugin() ? 'Needs the Play Store app' : at.on ? 'On · sleep, steps, screen time from your phone' : 'Off · nothing is collected'))}
+      row('data-set-page="tracking"', 'heart', 'Auto-tracking', APPLE ? 'Not on an iPhone · type your numbers in' : !hcPlugin() ? 'Needs the Play Store app' : at.on ? 'On · sleep, steps, screen time from your phone' : 'Off · nothing is collected'))}
     ${group('Your data',
       (sheetScriptOld(s.syncUrl) ? row('data-set-page="data"', 'download', 'Backup &amp; restore', 'Your Sheet script is out of date · how to update', 'set-warn')
         : row('data-set-page="data"', 'download', 'Backup &amp; restore', lastD < 0 ? 'No backup yet · do this once' : lastD === 0 ? 'Last backup today' : `Last backup ${lastD} day${lastD === 1 ? '' : 's'} ago`, lastD < 0 || lastD > 7 ? 'set-warn' : '')) +
@@ -12395,7 +12430,7 @@ function renderSettings() {
     ${group('Support',
       row('id="open-invite"', 'share', 'Tell a friend', 'A card or a link · how people find Daylog') +
       (tipPlugin() ? row('id="open-tip"', 'heart', 'Support Daylog', 'An optional tip · unlocks nothing', 'set-tip') : ''))}
-    ${group('Labs', labsRowHTML() + (window.Drive ? Drive.labsRow() : ''))}
+    ${group('Labs', labsRowHTML() + (window.Drive ? Drive.labsRow() : '') + (window.Mind ? Mind.labsRow() : ''))}
     <p class="set-about">Daylog ${APP_VERSION} · Your data stays on this phone${s.syncUrl ? ' and your Google Sheet' : window.Drive && Drive.on() ? ' and in your own Google Drive' : ''} · <a href="privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>`;
   if (settingsPage === 'storage') storageMeasure();
 }
@@ -12580,7 +12615,7 @@ document.addEventListener('click', async (ev) => {
     // The photo database must really go too. A flag survives the reload so a delete that was
     // blocked or slow is finished at the next start; the time limit means the reload always comes.
     try { localStorage.setItem('dp.mediaWipe', '1'); } catch (e) {}
-    const wiped = Promise.all([mediaWipe(), recWipe(), tripWipe(), window.DriveMedia && DriveMedia.wipe ? DriveMedia.wipe() : true, window.Drive ? Drive.copyForget() : true]).then(([ok, ok2]) => { if (ok && ok2) localStorage.removeItem('dp.mediaWipe'); });
+    const wiped = Promise.all([mediaWipe(), recWipe(), tripWipe(), window.DriveMedia && DriveMedia.wipe ? DriveMedia.wipe() : true, window.Drive ? Drive.copyForget() : true, window.Mind ? Mind.forget() : true]).then(([ok, ok2]) => { if (ok && ok2) localStorage.removeItem('dp.mediaWipe'); });
     Promise.all([Promise.race([wiped, new Promise(r => setTimeout(r, 5000))]), new Promise(r => setTimeout(r, 900))])
       .then(() => location.reload());
     return;
@@ -13249,6 +13284,21 @@ function voiceMime() {
   }
   return '';
 }
+/* iPhone: a recorder that is not started inside a tap goes quiet for good after about 40 seconds (WebKit 325916), and waiting for
+   the microphone uses the tap up. So the microphone comes first, then one more tap, and begin() runs inside that tap, before any
+   await. Settles when recording has begun or was cancelled. Other devices start at once. */
+function recTap(stream, begin, cancel) {
+  if (!APPLE) { begin(); return Promise.resolve(true); }
+  return new Promise(res => {
+    const m = document.createElement('div'); m.className = 'copy-modal on'; m.id = 'rec-tap';
+    m.innerHTML = `<div class="copy-box rec-tap" role="dialog" aria-modal="true" aria-label="Start recording"><button type="button" class="btn btn-primary rec-tap-go" data-go>${icon('mic', 34)}<b>Tap to record</b></button><p class="hint">Keep Daylog open and the screen on while you talk.</p><button type="button" class="btn btn-ghost" data-no>Cancel</button></div>`;
+    const end = ok => { document.removeEventListener('visibilitychange', gone); m.remove(); if (!ok) { try { stream.getTracks().forEach(t => t.stop()); } catch (e) {} cancel(); } res(ok); };
+    const gone = () => { if (document.hidden) end(false); };   // left the app: the microphone must not stay open
+    m.addEventListener('click', ev => { if (ev.target.closest('[data-go]')) { begin(); end(true); } else if (ev.target === m || ev.target.closest('[data-no]')) end(false); });
+    document.addEventListener('visibilitychange', gone);
+    document.body.appendChild(m); m.querySelector('[data-go]').focus();
+  });
+}
 async function voiceStart(ctx, day) {
   if (_rec || _recStarting) return;
   if (_lr || _lrStarting) { toast('A recording is going — stop it in Recordings first', true); return; }   // one microphone
@@ -13262,15 +13312,18 @@ async function voiceStart(ctx, day) {
   catch (e) {
     _recStarting = false; mediaIdleCheck();
     toast(e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')
-      ? 'Microphone is off for Daylog — allow it in your phone’s Settings ▸ Apps ▸ Daylog ▸ Permissions'
+      ? micOffMsg()
       : 'Could not start the microphone' + (e && e.name === 'NotReadableError' ? ' — another app is using it' : ''), true);
     return;
   }
-  _recStarting = false;
   const mime = voiceMime();
   let mr;
   try { mr = new MediaRecorder(stream, Object.assign({ audioBitsPerSecond: VOICE_BPS }, mime ? { mimeType: mime } : {})); }
-  catch (e) { stream.getTracks().forEach(t => t.stop()); toast('This phone cannot record audio here', true); mediaIdleCheck(); return; }
+  catch (e) { _recStarting = false; stream.getTracks().forEach(t => t.stop()); toast('This phone cannot record audio here', true); mediaIdleCheck(); return; }
+  await recTap(stream, () => voiceBegin(mr, mime, stream, ctx, day), () => { _recStarting = false; mediaIdleCheck(); });
+}
+function voiceBegin(mr, mime, stream, ctx, day) {   // no await in here before mr.start: see recTap
+  _recStarting = false;
   const r = _rec = { mr, chunks: [], t0: Date.now(), ctx, day, stream, mime: mr.mimeType || mime || 'audio/webm', peak: 0 };
   /* A live level meter. A recording of silence — mic muted, another app holding it, a case
      over the hole — is the classic voice-note failure, and it is invisible until playback. */
@@ -14122,7 +14175,7 @@ let _lrCapped = null;
 /* ---------- start / pause / resume / stop ---------- */
 function recMicErr(e) {
   return e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')
-    ? 'Microphone is off for Daylog — allow it in your phone’s Settings ▸ Apps ▸ Daylog ▸ Permissions'
+    ? micOffMsg()
     : 'Could not start the microphone' + (e && e.name === 'NotReadableError' ? ' — another app is using it' : '');
 }
 async function recAskMic() {
@@ -14188,6 +14241,10 @@ async function recStartWeb() {
   const mime = mr.mimeType || mime0 || 'audio/webm', now = Date.now();
   const meta = { id: recId(), src: 'web', state: 'live', ts: now, day: recNewDay(), mime };
   try { await recPut(meta); } catch (e) { quit(); toast(mediaQuotaMsg(e) + ' — nothing was recorded', true); return; }
+  await recTap(stream, () => recWebBegin(mr, mime, stream, meta), () => recForget(meta.id).catch(() => {}));
+}
+function recWebBegin(mr, mime, stream, meta) {   // no await in here before mr.start: see recTap
+  const quit = () => { try { stream.getTracks().forEach(t => t.stop()); } catch (e) {} };
   const lr = _lr = { id: meta.id, src: 'web', state: 'recording', acc: 0, from: Date.now(), mr, stream, mime, seq: 0, parts: [], writes: Promise.resolve(), peak: 0 };
   recLockTake(lr);   // held until it is saved (recWebFinish), so another tab leaves it alone
   try {   // the level meter: a recording of silence is invisible until it is played back
@@ -14797,6 +14854,7 @@ const BACKUP_EXCLUDED = [
   // nothing, so there is deliberately nothing about a donor worth restoring
   'tip',
   'playNudge',                         // "get the Play app" card state — about this browser, not the user
+  'appleCard',                         // the same for an iPhone (Safari tab / Home Screen icon)
   'mediaWipe',                         // a delete-everything still finishing; restoring it would wipe photos
   'celeb',   // which day's one-per-day celebration budget is spent — meaningless on another install
   'errlog',                            // crash log for the feedback mail, not user data
@@ -14817,6 +14875,7 @@ const BACKUP_EXCLUDED = [
   'sampleMeta',                        // marks which rows are seeded demo data on this install
   'devapps', 'appsShare', 'appcatAt', // app time of your other devices (read again from your Drive), this device's yes to sharing its own, when a category last changed here
   'drive', 'driveTok', 'driveClient', 'labsDrive', 'driveWas', 'copies', 'sheetHas', 'linkWas',   // Google Drive sync: this device's connection and its one-hour pass (never in a file)
+  'mind',                              // Understand meaning (Labs): which model file this device has (never in a file: the numbers are rebuilt here)
   'touched', 'pausedAct', 'pausedPid', 'timelogDel', 'listAt', 'listDel', 'gymAt', 'cfgAt',
   'tlDirty',                           // days whose time summary waits for a re-sum on this install
   'sheetScript',                       // which script version this device's sync link answered with
@@ -15370,8 +15429,8 @@ function syncReminders() {
 }
 // Download an .ics so the phone calendar alarms even when the app is closed.
 // RFC5545-valid: includes DTSTAMP + DURATION (Google/Apple reject events without them).
-function exportReminderCalendar() {
-  const rs = DB.reminders().filter(r => r.enabled && r.time);
+function exportReminderCalendar(list) {
+  const rs = list || DB.reminders().filter(r => r.enabled && r.time);
   if (!rs.length) { toast('Add a reminder first', true); return; }
   const pad = n => String(n).padStart(2, '0');
   const now = new Date();
@@ -15394,6 +15453,12 @@ function exportReminderCalendar() {
       'END:VEVENT\r\n';
   });
   ics += 'END:VCALENDAR\r\n';
+  /* On an iPhone a downloaded .ics opens Apple's own "Add To Calendar" sheet, with the time, "Repeats daily" and the alert filled in
+     (seen in Apple's simulator, iOS 26). The share sheet, which saveFile would open, has no calendar in it. */
+  if (APPLE) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar;charset=utf-8' })); a.download = 'daylog-reminders.ics';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); return;
+  }
   saveFile('daylog-reminders.ics', ics, 'text/calendar;charset=utf-8');
 }
 
@@ -15946,7 +16011,7 @@ function deepInsights(hs, apps, ents, today) {
   const late = Object.keys(apps).filter(d => d < today).map(d => [d, deepLateMin(apps, d)]).filter(p => p[1] != null);
   const lateSplit = (fn) => deepSplit(late.map(([d, x]) => [x, fn(addDays(d, 1))]).filter(p => p[1] != null), 15);
   const sl = lateSplit(d => num(hs[d], 'sleepMin'));
-  if (sl && sl.ok && sl.diff <= -15) out.push({ ico: '🌙', tag: 'phone', w: 8, head: `Late-night phone costs you ${fmtMin(Math.round(-sl.diff))} of sleep`,
+  if (sl && sl.ok && sl.diff <= -15) out.push({ ico: '🌙', tag: 'phone', w: 8, head: `${fmtMin(Math.round(-sl.diff))} less sleep after late-night phone use`,
     sub: `On nights you used your phone more than 15 minutes after 11 pm you slept <b>${fmtMin(Math.round(sl.hi))}</b>, against <b>${fmtMin(Math.round(sl.lo))}</b> on the other nights (${sl.nHi}+${sl.nLo} nights).` });
   const rh = lateSplit(d => num(hs[d], 'rhr'));
   if (rh && rh.ok && rh.diff >= 1.5) out.push({ ico: '🫀', tag: 'phone', w: 6, head: `Your heart rests ${rh.diff.toFixed(1)} bpm higher after late phone nights`,
@@ -16455,12 +16520,13 @@ document.addEventListener('focusout', ev => {
 });
 function rtHTML(ents, today) {
   const list = rtList(), marks = rtMarks(list), r = rtFind(ents, today, marks); if (!r.written) return '';
+  if (window.Mind && Mind.ready()) setTimeout(Mind.onThoughts, 0);   // fills #mind-rt below with the same thought in other words
   const hid = list.filter(x => x.fit < 0 && x.key), hidden = hid.length ? `<details class="rt-hid"><summary>${hid.length} marked Not me</summary>${hid.map(x => `<div class="rt-hid-r"><span>“${escapeHtml(x.say || x.key)}”</span><button type="button" class="btn btn-ghost btn-sm" data-rt-unhide="${escapeHtml(x.key)}">Bring back</button></div>`).join('')}</details>` : '';
   const lift = r.hard ? `<button type="button" class="rt-lift" data-lift-open>Some of what you wrote sounds heavy. You do not have to carry it alone: see who you can talk to ${icon('chevR', 14)}</button>` : '';
   const head = `<h2>💭 Recurring thoughts <span class="hint">last ${r.span} days</span></h2>`;
-  if (!r.items.length) return `<div class="card rt-card">${head}${lift}<div class="hint">${r.written < RT_WRITTEN
+  if (!r.items.length) return `<div class="card rt-card">${head}${lift}<div class="hint" id="rt-none">${r.written < RT_WRITTEN
     ? `Write in your journal on ${RT_WRITTEN} days and the words that keep coming back show up here. So far: ${r.written} of ${RT_WRITTEN}.`
-    : hid.length ? 'Nothing else has come back on 3 or more days.' : 'Nothing has come back on 3 or more days. Your entries are about different things.'}</div>${hidden}</div>`;
+    : hid.length ? 'Nothing else has come back on 3 or more days.' : 'Nothing has come back on 3 or more days. Your entries are about different things.'}</div>${window.Mind ? Mind.tally() : ''}<div id="mind-rt"></div>${hidden}</div>`;
   const first = addDays(today, -(r.span - 1)), n1 = v => (Math.round(v * 10) / 10).toFixed(1);
   const pos = d => (Math.round((new Date(d + 'T12:00:00') - new Date(first + 'T12:00:00')) / 86400000) + 0.5) / r.span * 100;
   return `<div class="card rt-card">${head}${lift}
@@ -16470,13 +16536,14 @@ function rtHTML(ents, today) {
       ${x.mood ? `<span class="hint rt-mood">Mood ${n1(x.mood.on)} on those days, ${n1(x.mood.off)} on the others</span>` : ''}
       ${help && !r.hard ? `<span class="hint rt-mood">You wrote: “${escapeHtml(help.t)}”</span>` : ''}
     </button>`; }).join('')}
-    <div class="hint rt-foot">Found on your phone in what you wrote. No AI, nothing sent. Tap one to see its days and what was around it. A pattern, not a cause.</div>${hidden}</div>`;
+    ${window.Mind ? Mind.tally() : ''}<div id="mind-rt"></div>
+    <div class="hint rt-foot">Found on your phone in what you wrote. ${window.Mind && Mind.ready() ? 'Nothing sent.' : 'No AI, nothing sent.'} Tap one to see its days and what was around it. A pattern, not a cause.</div>${hidden}</div>`;
 }
 function lensHTML() {
   const today = todayStr(), ents = DB.entries(), habits = (habitCfg() || []).filter(h => h && h.key && !h.hidden);
   const hs = healthStore(), apps = stStore(), defs = lensExtraDefs();
   const days = lensAddExtra(lensDays(ents, hs, apps, habits.map(h => h.key), today, 365), ents, hs, apps, lensExtStores(today, 365), defs, today, 365);
-  const parts = [lensWeekHeat(days), lensShift(days, today), lensChance(days, defs), lensHabitMap(days, ents, habits), lensRidge(days), rtHTML(ents, today), lensTimeTree(today), lensScreenTree(apps, today), lensAll(days, defs, today)].filter(Boolean);
+  const parts = [lensWeekHeat(days), lensShift(days, today), lensChance(days, defs), lensHabitMap(days, ents, habits), lensRidge(days), rtHTML(ents, today), window.Mind && Mind.ready() ? '<div id="mind-area"></div>' : '', lensTimeTree(today), lensScreenTree(apps, today), lensAll(days, defs, today)].filter(Boolean);
   return `<div class="lens-intro hint">New angles on everything you log, your phone counts and your band measures. Only you, against yourself.</div>
     ${parts.join('') || '<div class="card"><div class="empty">Log a couple of weeks and these charts fill in: your week, what changed this month, what gives you a good day, your habits and the shape of your mood.</div></div>'}`;
 }
@@ -16686,6 +16753,7 @@ function healthCardHTML() {
   if (!at.on) return '';   // master switch off → no card at all
   const h = healthFor(todayStr());
   const hasPlugin = !!hcPlugin();
+  if (APPLE && !h) return '';   // an iPhone web app gets no health data; numbers brought in by a backup still show
   const cell = (v, unit, label) => `<div class="ts-cell"><div class="ts-n">${v != null ? v : '—'}</div><div class="ts-l">${label}${v != null && unit ? ' ' + unit : ''}</div></div>`;
   const cells = h ? [
     at.steps ? cell(h.steps, '', 'steps') : '',
@@ -16696,9 +16764,9 @@ function healthCardHTML() {
     at.screentime ? cell(fmtMin(h.screenMin), '', 'screen time').replace('<div class="ts-cell">', '<button type="button" class="ts-cell st-cell" data-st-open aria-label="Screen time by app">').replace(/<\/div>$/, '</button>') : '',
   ].join('') : '';
   const grid = h ? `<div class="health-grid">${cells}</div>${at.band ? bandReadyLineHTML(todayStr()) : ''}`   // build 127: one recovery line, resting HR + HRV
-    : `<div class="hint" style="padding:4px 0 8px">${hasPlugin ? 'Not synced yet today — tap Sync.' : 'Auto sleep, steps, calories &amp; screen time from your phone — <b>coming in a Play update</b>. Choose what to track in <b>Settings ▸ Auto-tracking</b>.'}</div>`;
+    : `<div class="hint" style="padding:4px 0 8px">${hasPlugin ? 'Not synced yet today — tap Sync.' : 'A browser cannot read these. <b>Daylog from Google Play</b> fills in sleep, steps, calories and screen time from your Android phone by itself.'}</div>`;
   return `<div class="card">
-    <h2 class="h2-icon">${hicon('heart')}<span>Health</span> <span class="hint">${h && at.hr && h.hr ? '❤ ' + h.hr + ' bpm' : (hasPlugin ? 'auto from your phone' : 'coming soon')}</span></h2>
+    <h2 class="h2-icon">${hicon('heart')}<span>Health</span> <span class="hint">${h && at.hr && h.hr ? '❤ ' + h.hr + ' bpm' : (hasPlugin ? 'auto from your phone' : 'in the Android app')}</span></h2>
     ${grid}
     ${hasPlugin ? `<div class="st-hc-row"><button class="btn btn-primary btn-sm" id="health-sync">↻ Sync health now</button>${at.screentime ? stOpenBtnHTML() : ''}</div>` : ''}
   </div>`;
@@ -18581,7 +18649,7 @@ function filmDraw(x, F, t) {
   x.save(); x.globalAlpha = Math.max(0, fade);
   try { FILM_SCENE[sc.k](x, F, lt, lt / sc.dur); } catch (e) {}
   x.restore();
-  x.globalAlpha = 0.55;
+  x.globalAlpha = last ? 0.55 * (1 - filmClamp((lt - 1.5) / 0.7)) : 0.55;
   filmText(x, 'Daylog', 540, 1850, { size: 34, weight: 700, font: col.display, color: filmC(col.text) });
   x.globalAlpha = 1;
 }
@@ -18681,6 +18749,11 @@ const FILM_SCENE = {
     lines.forEach((ln, k) => filmText(x, ln, 540, 860 + k * 124 + (1 - e) * 50, { size: 104, weight: 800, font: col.display, color: filmC(col.text) }));
     x.globalAlpha = base * filmEase((lt - 0.9) / 0.9);
     filmText(x, 'Keep writing it down.', 540, 880 + lines.length * 124 + 40, { size: 46, weight: 500, font: col.body, color: filmC(col.dim) });
+    // a stranger who is sent this film must be able to tell what made it (28 Dec 2026)
+    x.globalAlpha = base * filmEase((lt - 1.5) / 0.7);
+    if (F.logo) { x.save(); filmRR(x, 484, 1408, 112, 112, 26); x.clip(); x.drawImage(F.logo, 484, 1408, 112, 112); x.restore(); }
+    filmText(x, 'Made with Daylog', 540, 1590, { size: 48, weight: 700, font: col.display, color: filmC(col.text) });
+    filmText(x, 'A private diary · free ' + getWhere(), 540, 1650, { size: 36, weight: 500, font: col.body, color: filmC(col.dim) });
   },
 };
 
@@ -18753,13 +18826,14 @@ async function filmOpen(ym) {
       <button type="button" class="film-x" data-film-close aria-label="Close">✕</button></div>
     <div class="film-foot"></div>`;
   document.body.appendChild(el);
-  const F = _film = { ym, fd, scenes, col, el, cv: el.querySelector('canvas'), img: null, t: 0, total: 0, playing: false, held: false, last: performance.now(), raf: 0, rec: null, video: null };
+  const F = _film = { ym, fd, scenes, col, el, cv: el.querySelector('canvas'), img: null, logo: null, t: 0, total: 0, playing: false, held: false, last: performance.now(), raf: 0, rec: null, video: null };
   F.total = filmTotal(F);
   try { safeSet('dp.filmSeen', ym); } catch (e) {}
   filmFootRender(); filmSize(); filmFrame();
   requestAnimationFrame(() => el.classList.add('on'));
   const waits = [];
   try { if (document.fonts && document.fonts.load) [`800 100px ${col.display}`, `600 50px ${col.display}`, `500 40px ${col.body}`, `italic 400 40px ${col.body}`, `700 40px ${col.body}`].forEach(f => waits.push(document.fonts.load(f).catch(() => {}))); } catch (e) {}
+  waits.push(new Promise(res => { const im = new Image(); im.onload = () => { F.logo = im; res(); }; im.onerror = () => res(); im.src = 'icons/icon-192.png'; }));
   if (fd.photo) waits.push(new Promise(res => { const im = new Image(); im.onload = () => { F.img = im; res(); }; im.onerror = () => res(); im.src = mediaUrl(fd.photo, 'f'); }));
   await Promise.race([Promise.all(waits), new Promise(r => setTimeout(r, 2500))]);
   if (_film !== F) return;
@@ -19593,9 +19667,9 @@ function tripTopHTML() {
   const body = mode === 'native' ? `${kinds}<button class="btn btn-primary trip-go" data-trip-start ${_tripBusy ? 'disabled' : ''}>${_tripBusy ? 'Starting…' : 'Start ' + escapeHtml(tripKind(kind).l.toLowerCase())}</button>
       <div class="hint trip-note">It keeps recording with the screen off, with a notification to stop it. ${privacy}</div>`
     : mode === 'web' ? `${kinds}<button class="btn btn-primary trip-go" data-trip-start ${_tripBusy ? 'disabled' : ''}>${_tripBusy ? 'Starting…' : 'Start ' + escapeHtml(tripKind(kind).l.toLowerCase())}</button>
-      <div class="hint trip-note"><b>Keeps recording only while this page is open.</b> For trips with the screen off, use the Daylog app from Google Play. ${privacy}</div>`
+      <div class="hint trip-note"><b>Keeps recording only while this page is open${APPLE ? ' and the screen is on' : ''}.</b> ${APPLE ? '' : 'For trips with the screen off, use the Daylog app from Google Play. '}${privacy}</div>`
     : mode === 'update' ? `<div class="trip-issue"><b>Trips need the next Daylog update.</b><span>Update Daylog from Google Play to record walks, runs and rides with GPS.</span></div>`
-    : `<div class="trip-issue"><b>This browser cannot read your location.</b><span>Open Daylog in Chrome, or install the Daylog app from Google Play.</span></div>`;
+    : `<div class="trip-issue"><b>This browser cannot read your location.</b><span>${APPLE ? 'Allow it in Settings ▸ Privacy &amp; Security ▸ Location Services ▸ Safari Websites.' : 'Open Daylog in Chrome, or install the Daylog app from Google Play.'}</span></div>`;
   return `<div class="card trip-start"><h2 class="h2-icon">${hicon('route')}<span>Record a trip</span></h2>${body}${tripIssueHTML()}</div>`;
 }
 function tripRowHTML(t, fromDay) {
@@ -20675,6 +20749,7 @@ function stStepHTML(rg) {
 function stGateHTML(mode) {
   const at = autoTrackCfg();
   if (mode === 'update') return `<div class="st-note"><b>Apps and categories need the next Daylog update.</b><span>Update Daylog from Google Play to see which apps you use, for how long and when. Until then this page shows your daily totals.</span></div>`;
+  if (mode === 'web' && APPLE) return `<div class="st-note"><b>An iPhone does not let Daylog count your apps.</b><span>Your iPhone shows the total under Settings ▸ Screen Time. Type it in on the Log, and Daylog finds what it does to your sleep and mood.</span></div>`;
   if (mode === 'web') return `<div class="st-note"><b>Screen time comes from the Daylog Android app.</b><span>A browser cannot see your phone's apps. Install Daylog from Google Play to see which apps you use, for how long and when.</span></div>`;
   const D = window.Devices && Devices.desk();
   if (D && !stConsented()) return `<div class="st-note st-consent"><b>See which apps you use</b><span>Daylog can count <b>which app is in front on this computer, for how long and when</b>, also while this window is closed: it then starts together with your computer. Never what is in a window, what you type or which page you read. It stays on this computer (and in backup files you make).</span><button class="btn btn-primary btn-sm" data-st-consent>Count my apps</button></div>`;
@@ -21400,7 +21475,7 @@ function mrRender() {
       <button type="button" class="btn btn-primary btn-sm" data-mr-step="1" ${mrPage === cards.length - 1 ? 'disabled' : ''}>Next →</button>
     </div>
     <div class="ss-acts">${filmMonthOk(mrYM) ? `<button type="button" class="btn btn-primary" data-film-open="${mrYM}">${icon('playFill', 15)} Watch ${MR_MON[+mrYM.slice(5, 7) - 1]} as a film</button>` : ''}
-      <button type="button" class="btn btn-ghost" data-share-card="pixels">🖼️ Make a share card</button></div>
+      <button type="button" class="btn btn-ghost" data-share-card="pixels" data-share-arg="${mrYM.slice(0, 4)}">🖼️ Make a share card</button></div>
     <div class="hint ss-note">Worked out from your log every time you open it. Nothing is stored, and nothing expires.</div>
   </div>`;
 }
@@ -22674,6 +22749,8 @@ function cardChrome(g, H, subtitle) {
    The link carries a Play referrer so the Console's acquisition report can say whether cards
    bring anyone in at all. It is the SAME link for everyone: nothing about the user is in it. */
 const PLAY_ID = 'io.github.kishore2494.dailypulse';
+const getLink = (source, medium) => APPLE ? AddHome.URL : playLink(source, medium);   // shared from an iPhone: a page that serves both kinds of phone
+const getWhere = () => APPLE ? 'for iPhone and Android' : 'on Google Play';
 function playLink(source, medium, campaign) {
   const ref = 'utm_source=' + source + '&utm_medium=' + medium + (campaign ? '&utm_campaign=' + campaign : '');
   return 'https://play.google.com/store/apps/details?id=' + PLAY_ID + '&referrer=' + encodeURIComponent(ref);
@@ -22691,7 +22768,7 @@ function qrLib() {
 }
 async function cardQR(source) {
   const lib = await qrLib(); if (!lib) return null;
-  try { const q = lib(0, 'L'); q.addData(playLink(source || 'card', 'qr')); q.make(); return q; } catch (e) { return null; }
+  try { const q = lib(0, 'L'); q.addData(getLink(source || 'card', 'qr')); q.make(); return q; } catch (e) { return null; }
 }
 function cardDrawQR(g, q, x, y, S) {
   const n = q.getModuleCount(), pad = Math.round(S * 0.09), m = (S - pad * 2) / n;
@@ -22707,7 +22784,7 @@ function cardFooter(g, H, line) {
     const S = 176, x = 84, y = H - 80 - S, tx = x + S + 30, tw = CARD_W - 84 - tx;
     cardDrawQR(g, _cardQR, x, y, S);
     g.textAlign = 'left';
-    g.fillStyle = CARD_INK; g.font = cardFont(40, 700); g.fillText(cardClip(g, 'Daylog · on Google Play', tw), tx, y + 58);
+    g.fillStyle = CARD_INK; g.font = cardFont(40, 700); g.fillText(cardClip(g, 'Daylog · ' + getWhere(), tw), tx, y + 58);
     g.fillStyle = CARD_DIM; g.font = cardFont(29, 500);
     g.fillText(cardClip(g, line || 'Private life tracker · no account, no ads', tw), tx, y + 104);
     g.fillText(cardClip(g, 'Scan, or search “Daylog”', tw), tx, y + 146);
@@ -22812,7 +22889,7 @@ function drawPhotos(g, H, set) {
 
 function inviteText(source) {
   return 'I use Daylog to keep track of my habits, mood and days. It is private: no account, no ads, '
-    + 'and nothing gets uploaded. Free on Google Play: ' + playLink(source, 'invite');
+    + 'and nothing gets uploaded. Free ' + getWhere() + ': ' + getLink(source, 'invite');
 }
 /* "Tell a friend": what Daylog is, in four lines, and a big QR code. It says only what the
    app does, and the one personal line is a count the user can see right above Share. */
@@ -22836,10 +22913,10 @@ function drawInvite(g, H, q) {
   if (q) {
     cardDrawQR(g, q, (CARD_W - S) / 2, qy, S);
     g.textAlign = 'center'; g.fillStyle = CARD_INK; g.font = cardFont(40, 700);
-    g.fillText('Scan to get Daylog on Google Play', CARD_W / 2, qy + S + 70);
+    g.fillText('Scan to get Daylog ' + getWhere(), CARD_W / 2, qy + S + 70);
   } else {
     g.textAlign = 'center'; g.fillStyle = CARD_INK; g.font = cardFont(52, 800);
-    g.fillText('Search “Daylog” on Google Play', CARD_W / 2, qy + 160);
+    g.fillText(APPLE ? 'Daylog, free ' + getWhere() : 'Search “Daylog” on Google Play', CARD_W / 2, qy + 160);
   }
   g.fillStyle = CARD_DIM; g.font = cardFont(30, 500); g.textAlign = 'center';
   g.fillText('No account · no ads · works offline', CARD_W / 2, H - 86);
@@ -22887,48 +22964,57 @@ function drawStreak(g, H) {
   cardFooter(g, H);
 }
 
-function drawPixels(g, H) {
-  const yr = new Date().getFullYear();
-  cardChrome(g, H, String(yr));
-  const e = DB.entries();
+/* One square a day. The colours are the app's own (moodColor), so the picture a friend gets is the one on
+   your Stats page. A tall card has room for twelve small calendars, the way people draw it on paper; the
+   shorter post keeps the grid of the app: one row a month, 31 days across. */
+function drawPixels(g, H, arg) {
+  const now = new Date().getFullYear(), yr = /^\d{4}$/.test(String(arg)) ? +arg : now;   // the year on the card it was opened from
+  const e = DB.entries(), tall = H - CARD_BODY >= 500;
   const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  g.textAlign = 'center'; g.fillStyle = CARD_INK; g.font = cardFont(66, 800);
-  const sh = bodyTop(H);
-  g.fillText('Year in pixels', CARD_W / 2, sh + CARD_BODY * 0.185);
-
-  // 31 columns (days) x 12 rows (months) — the same shape the app itself draws, so the
-  // card reads as Daylog and not a generic heatmap. The 53-week GitHub grid this replaced
-  // was 1532px wide and ran straight off both edges of a 1080px card.
-  const pad = 88, lab = 74, gap = 4;
-  const cell = Math.floor((CARD_W - pad * 2 - lab - gap * 30) / 31);
-  const gx = pad + lab, rowH = cell + gap + 3;
-  const gy = sh + CARD_BODY * 0.235;
   let logged = 0, sum = 0, moodDays = 0;
+  const day = (mon, d, x, y, s) => {
+    const ds = yr + '-' + String(mon + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+    const en = cardDayOk(e[ds]) ? e[ds] : null, m = en && en.mood != null && en.mood !== '' ? +en.mood : null;
+    if (en) logged++;
+    if (m != null) { sum += m; moodDays++; }
+    g.fillStyle = en ? (m != null ? moodColor(m) : CARD_NOMOOD) : '#1d2436';
+    roundRect(g, x, y, s, s, Math.max(5, s * 0.2)); g.fill();
+  };
+  const days = mon => new Date(yr, mon + 1, 0).getDate();
+  const words = () => logged.toLocaleString() + (logged === 1 ? ' day' : ' days') + ' logged' + (moodDays ? ' · average mood ' + (sum / moodDays).toFixed(1) : '');
+  const legend = y => {   // low … high, so that a stranger can read it
+    const w = 46, x0 = CARD_W / 2 - (MOOD_SCALE.length * (w + 6) - 6) / 2;
+    MOOD_SCALE.forEach((c, i) => { g.fillStyle = c; roundRect(g, x0 + i * (w + 6), y, w, 18, 6); g.fill(); });
+    g.fillStyle = CARD_DIM; g.font = cardFont(28, 600); g.textAlign = 'right'; g.fillText('low', x0 - 16, y + 18); g.textAlign = 'left'; g.fillText('high', x0 + MOOD_SCALE.length * (w + 6) + 10, y + 18);
+  };
+  cardChrome(g, H, String(yr));
+  g.textAlign = 'center'; g.fillStyle = CARD_INK;
+  if (tall) {
+    g.font = cardFont(84, 800); g.fillText('My ' + yr + ' in pixels', CARD_W / 2, 262);
+    g.fillStyle = CARD_DIM; g.font = cardFont(38, 500); g.fillText('one square a day, coloured by mood', CARD_W / 2, 326);
+    const s = 34, gap = 5, mw = 7 * s + 6 * gap, gx = (CARD_W - 168 - 3 * mw) / 2, y0 = 440, mh = 290;
+    for (let mon = 0; mon < 12; mon++) {
+      const x = 84 + (mon % 3) * (mw + gx), y = y0 + Math.floor(mon / 3) * mh, lead = (new Date(yr, mon, 1).getDay() - weekFirst() + 7) % 7;
+      g.textAlign = 'left'; g.fillStyle = CARD_INK; g.font = cardFont(30, 700); g.fillText(MON[mon], x, y - 16);
+      for (let d = 1; d <= days(mon); d++) { const p = lead + d - 1; day(mon, d, x + (p % 7) * (s + gap), y + Math.floor(p / 7) * (s + gap), s); }
+    }
+    g.textAlign = 'center'; g.fillStyle = CARD_INK; g.font = cardFont(40, 700); g.fillText(words(), CARD_W / 2, 1594);
+    cardFooter(g, H); return;
+  }
+  const sh = bodyTop(H), pad = 88, lab = 74, gap = 4;
+  g.font = cardFont(66, 800); g.fillText('My ' + yr + ' in pixels', CARD_W / 2, sh + CARD_BODY * 0.185);
+  // 31 columns (days) x 12 rows (months): the 53-week GitHub grid this replaced ran off both edges of a 1080px card.
+  const cell = Math.floor((CARD_W - pad * 2 - lab - gap * 30) / 31), gx = pad + lab, rowH = cell + gap + 3, gy = sh + CARD_BODY * 0.235;
   for (let mon = 0; mon < 12; mon++) {
     const ry = gy + mon * rowH;
-    g.textAlign = 'right'; g.fillStyle = CARD_DIM; g.font = cardFont(24, 600);
-    g.fillText(MON[mon], gx - 16, ry + cell - 3);
-    for (let day = 1; day <= 31; day++) {
-      if (new Date(yr, mon, day).getMonth() !== mon) continue;
-      const ds = yr + '-' + String(mon + 1).padStart(2, '0') + '-' + String(day).padStart(2, '0');
-      const en = cardDayOk(e[ds]) ? e[ds] : null;
-      const m = en && en.mood != null && en.mood !== '' ? +en.mood : null;
-      if (en) logged++;
-      if (m != null) { sum += m; moodDays++; }
-      g.fillStyle = en ? (m != null ? moodColour(m) : CARD_NOMOOD) : '#1a2133';
-      roundRect(g, gx + (day - 1) * (cell + gap), ry, cell, cell, 5); g.fill();
-    }
+    g.textAlign = 'right'; g.fillStyle = CARD_DIM; g.font = cardFont(24, 600); g.fillText(MON[mon], gx - 16, ry + cell - 3);
+    for (let d = 1; d <= days(mon); d++) day(mon, d, gx + (d - 1) * (cell + gap), ry, cell);
   }
-  let y = gy + 12 * rowH + 56;
-  g.fillStyle = CARD_DIM; g.font = cardFont(30, 500); g.textAlign = 'center';
-  g.fillText('one square per day · colour is mood', CARD_W / 2, y);
-  y = cardHero(g, y + 178, logged, logged === 1 ? 'day logged this year' : 'days logged this year', CARD_ACCENT);
-  // Divide by the days that HAVE a mood, not by every logged day — mixing the two
-  // understated the average for anyone who logs habits without rating their mood.
-  if (moodDays) {
-    g.fillStyle = CARD_INK; g.font = cardFont(40, 700); g.textAlign = 'center';
-    g.fillText('average mood ' + (sum / moodDays).toFixed(1) + ' / 10', CARD_W / 2, y + 40);
-  }
+  let y = gy + 12 * rowH + 42;
+  legend(y);
+  // Divided by the days that HAVE a mood, not by every logged day: mixing the two understated the average.
+  y = cardHero(g, y + 266, logged, (logged === 1 ? 'day logged ' : 'days logged ') + (yr === now ? 'this year' : 'in ' + yr), CARD_ACCENT);
+  if (moodDays) { g.fillStyle = CARD_INK; g.font = cardFont(40, 700); g.textAlign = 'center'; g.fillText('average mood ' + (sum / moodDays).toFixed(1) + ' / 10', CARD_W / 2, y + 40); }
   cardFooter(g, H);
 }
 
@@ -23092,7 +23178,7 @@ async function buildCardBlob(kind, ratio, arg) {
   const pset = kind === 'photos' ? await cardPhotoSet() : null;
   _cardQR = kind === 'invite' ? null : q;      // the invite draws its own, bigger one
   try {
-    ({ streak: drawStreak, pixels: drawPixels, year: (gg, hh) => drawYear(gg, hh, arg), habit: drawHabit, insight: drawInsight,
+    ({ streak: drawStreak, pixels: (gg, hh) => drawPixels(gg, hh, arg), year: (gg, hh) => drawYear(gg, hh, arg), habit: drawHabit, insight: drawInsight,
        award: (gg, hh) => drawAward(gg, hh, arg), invite: (gg, hh) => drawInvite(gg, hh, q),
        photos: (gg, hh) => drawPhotos(gg, hh, pset) }[kind] || drawStreak)(g, H);
   } finally { _cardQR = null; }
@@ -23286,7 +23372,10 @@ document.addEventListener('click', async (ev) => {
   }
 
   const sh = t.closest('[data-share-card]');
-  if (sh) { shareSheetOpen(sh.dataset.shareCard || 'streak'); buzz(10); return; }
+  if (sh) {
+    const ms = document.getElementById('milestone'); if (ms) ms.classList.remove('on');   // shared from the streak pop-up
+    shareSheetOpen(sh.dataset.shareCard || 'streak', sh.dataset.shareArg); buzz(10); return;
+  }
 
   if (t.id === 'ss-close' || t.id === 'sharesheet') { shareSheetClose(); return; }
   if (t.id === 'ss-wa') {
@@ -28265,19 +28354,41 @@ function needsOnboard() {
     && !DB.tasks().length && !DB.docs().length;
 }
 const OB_LAST = 1;   // index of the last onboarding step (two steps: 0 and 1)
+/* The first tap of a new person is the app itself (28 Dec 2026): one mood, one square of the year. Before this the first screen
+   was a flame, a slogan and a warning, and the first log ended with "10%". The mood is only kept in memory until the last step
+   is done: an entry saved here would make the next open skip onboarding for good (needsOnboard). */
+let obMood = 0;
+const OB_MOODS = [[1, 'Rough'], [3, 'Low'], [5, 'Okay'], [7, 'Good'], [9, 'Great']];   // the values the widget's faces save
+function obYearSVG() {
+  const now = new Date(), y = now.getFullYear(), tm = now.getMonth(), td = now.getDate(), s = 9, g = 11; let out = '';
+  for (let m = 0; m < 12; m++) for (let d = 1, n = new Date(y, m + 1, 0).getDate(); d <= n; d++) {
+    const t = m === tm && d === td;
+    if (!(t && obMood)) out += `<rect x="${(d - 1) * g}" y="${m * g}" width="${s}" height="${s}" rx="2.4"${t ? ' class="ob-now"' : ''}/>`;
+  }
+  if (obMood) out += `<rect x="${(td - 1) * g - 1}" y="${tm * g - 1}" width="${s + 2}" height="${s + 2}" rx="3" class="ob-lit" style="fill:${moodColor(obMood)}"/>`;   // last: above its neighbours
+  return `<svg class="ob-year" viewBox="-6 -6 ${31 * g + 10} ${12 * g + 10}" role="img" aria-label="The year ${y}, one square per day${obMood ? '. Today has its colour' : ''}">${out}</svg>`;
+}
 function renderOnboard() {
   const el = document.getElementById('onboard');
   if (obStep > OB_LAST) obStep = OB_LAST;   // a step number from the four-step version lands on the last one
   let body = '';
-  if (obStep === 0) body = `
-    <div class="ob-emoji">🔥</div>
-    <h1>Daylog</h1>
-    <p class="ob-lead">Your whole life in one private tracker.</p>
-    <div class="ob-privacy">🔒 <b>No account. No sign-up. No Daylog server.</b><br>Mood, habits, your day hour by hour, journal and plans, all kept on this phone.</div>
-    <div class="ob-points">
-      <div>📦 <b>One thing to know</b> — because it lives only on this phone, ${window.Capacitor ? 'uninstalling the app' : 'clearing the browser’s data'} erases it. Export a backup now and then (Settings ▸ Backup).</div>
-    </div>
-    <button class="btn btn-primary" data-ob-next>Get started</button>
+  /* iPhone or iPad, in a browser: the Home Screen first. What is written in Safari stays in Safari, and Safari may erase it. */
+  if (obStep === 0 && APPLE && !appleIcon()) body = `
+    <img class="ob-icon" src="icons/icon-192.png" alt="" width="72" height="72">
+    <h1>First, add Daylog to your Home Screen</h1>
+    <p class="ob-lead">Free, no App Store, no account. Then write there, not here: Safari and the Home Screen app keep separate diaries.</p>
+    ${['app', 'out'].includes(AddHome.planId(AddHome.now())) ? '' : '<button class="btn btn-primary" data-ah-point>Show me where to tap</button>'}
+    <div class="card ob-guide">${AddHome.guideHTML(AddHome.now())}</div>
+    <button class="ob-restore-link" data-ob-next>Just look around here first →</button>
+    <p class="ob-note ob-note-tight">Fine for a look. Safari may erase what you write here after 7 days without a visit.</p>`;
+  else if (obStep === 0) body = `
+    <img class="ob-icon" src="icons/icon-192.png" alt="" width="64" height="64">
+    <h1>${obMood ? 'Day 1 is yours.' : 'How is today?'}</h1>
+    <p class="ob-lead ob-two">${obMood ? 'One tap a day fills the year. Then see what changes it: sleep, phone time, habits.' : 'One square a day. Then see what changes it.'}</p>
+    <div class="ob-moods" role="radiogroup" aria-label="Mood">${OB_MOODS.map(([v, w]) => `<button type="button" class="ob-mood${obMood === v ? ' on' : ''}" data-ob-mood="${v}" role="radio" aria-checked="${obMood === v}"><i style="background:${moodColor(v)}"></i><span>${w}</span></button>`).join('')}</div>
+    ${obYearSVG()}
+    ${obMood ? '<button class="btn btn-primary" data-ob-next>Continue</button>' : '<button class="btn btn-ghost" data-ob-next>Answer later</button>'}
+    <p class="ob-note ob-keep">🔒 <b>No account, no Daylog server.</b> What you write lives only on this phone, so ${window.Capacitor ? 'uninstalling the app' : APPLE ? 'removing its icon from your Home Screen' : 'clearing the browser’s data'} erases it. Save a backup now and then (Settings ▸ Backup).</p>
     <button class="ob-restore-link" data-ob-restore>Already used Daylog? <b>Restore your data</b> →</button>`;
   /* The restore door. A local-first app's worst moment is a new phone: before this existed
      there was NO way in — not a backup file, not a sync link — and the first person stranded
@@ -28310,19 +28421,23 @@ function renderOnboard() {
      this app cannot compute. */
   if (obStep === 1 && !obRestore) body = `
     <h1>Make it yours</h1>
-    <p class="ob-lead">Two quick choices, both already set. Change either any time.</p>
+    <p class="ob-lead">${APPLE ? 'Your checklist is set, a reminder is one tap away. Change both any time.' : 'Two quick choices, both already set. Change either any time.'}</p>
     <div class="ob-sec">Your daily checklist <span>tap to drop any</span></div>
     <div class="habits ob-grid">${habitCfg().map(h => `
       <div class="habit ${obHideH.has(h.key) ? '' : 'on'}" data-ob-habit="${h.key}">
         <span class="check">✓</span><span class="emoji">${h.emoji}</span><span>${escapeHtml(h.label)}</span>
       </div>`).join('')}</div>
     <p class="ob-note ob-note-tight">Add your own on the Log, or later in <b>Settings ▸ Customize</b>.</p>
-    <div class="ob-sec">A daily reminder <span>one a day, at a time you pick</span></div>
+    ${APPLE ? `<div class="ob-sec">A daily reminder <span>your iPhone can do it</span></div>
+    <div class="card ob-siri">
+      <div class="field"><label for="ob-cal-time">Every day at</label><input type="time" id="ob-cal-time" value="21:00"></div>
+      <button type="button" class="btn btn-ghost" data-ob-cal>📅 Add to my calendar</button>
+      <span>An iPhone lets only App Store apps ring by themselves, so your calendar rings for Daylog. Or say to Siri: <b>“Remind me every day at 9 pm to open Daylog.”</b></span></div>` : `<div class="ob-sec">A daily reminder <span>one a day, at a time you pick</span></div>
     <div class="card ob-rem">
       <label class="ev-alarm-row" style="margin:0 0 10px"><input type="checkbox" id="ob-rem-on" checked> Remind me to log my day</label>
       <div class="field"><label for="ob-rem-time">At</label><input type="time" id="ob-rem-time" value="21:00"></div>
     </div>
-    <p class="ob-note ob-note-tight">A nudge at a set time makes it easier to keep going. Change it or add more in <b>Settings ▸ Reminders</b>.</p>
+    <p class="ob-note ob-note-tight">A nudge at a set time makes it easier to keep going. Change it or add more in <b>Settings ▸ Reminders</b>.</p>`}
     <button class="btn btn-primary" data-ob-next>Start logging</button>`;
   el.innerHTML = `<div class="ob-inner${obStep === OB_LAST && !obRestore ? ' ob-last' : ''}">${body}
     ${obStep > 0 ? '<button class="ob-back" data-ob-back>← back</button>' : ''}
@@ -28331,18 +28446,24 @@ function renderOnboard() {
 document.addEventListener('click', (ev) => {
   const el = document.getElementById('onboard');
   if (!el || !el.classList.contains('on')) return;
+  if (ev.target.closest('[data-ob-cal]')) {
+    const t = (document.getElementById('ob-cal-time') || {}).value; exportReminderCalendar([{ id: 'daily', label: 'Log my day in Daylog', time: /^\d\d:\d\d$/.test(t || '') ? t : '21:00' }]); return;
+  }
   const hb = ev.target.closest('[data-ob-habit]');
   if (hb) {
     /* Re-render keeps the reminder fields as the person left them: they sit on the same step. */
     const remOn = document.getElementById('ob-rem-on'), remT = document.getElementById('ob-rem-time');
-    const keep = remOn ? { on: remOn.checked, t: remT && remT.value } : null;
+    const keep = remOn ? { on: remOn.checked, t: remT && remT.value } : null, calT = (document.getElementById('ob-cal-time') || {}).value;
     const k = hb.dataset.obHabit; obHideH.has(k) ? obHideH.delete(k) : obHideH.add(k); renderOnboard();
     if (keep) { const a = document.getElementById('ob-rem-on'), b = document.getElementById('ob-rem-time'); if (a) a.checked = keep.on; if (b && keep.t) b.value = keep.t; }
+    const c = document.getElementById('ob-cal-time'); if (c && calT) c.value = calT;
     return;
   }
   /* The add-your-own rows (habits, activities) left onboarding on 2026-11-21: the Log's checklist has
      its own add row and ideas, and Settings ▸ Customize covers both. */
-  if (ev.target.closest('[data-ob-restore]')) { obRestore = true; renderOnboard(); return; }
+  const om = ev.target.closest('[data-ob-mood]');
+  if (om) { obMood = +om.dataset.obMood; buzz(12); renderOnboard(); const f = el.querySelector('.ob-mood.on'); if (f) f.focus({ preventScroll: true }); return; }
+  if (ev.target.closest('[data-ob-restore]')) { obRestore = true; obMood = 0; renderOnboard(); return; }   // the old phone's today wins
   if (ev.target.closest('[data-ob-restore-back]')) { obRestore = false; renderOnboard(); return; }
   if (ev.target.id === 'ob-restore-file-btn') { const f = document.getElementById('ob-restore-file'); if (f) f.click(); return; }
   if (ev.target.id === 'ob-restore-pull') {
@@ -28379,6 +28500,11 @@ document.addEventListener('click', (ev) => {
       DB.saveReminders(rs); setupReminders();
       if (!nativeShell() && 'Notification' in window && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (_) {} }
     }
+    if (obMood) {   // the square tapped on the first screen becomes today's log
+      const d = todayStr(), cur = DB.entry(d), nd = cur ? JSON.parse(JSON.stringify(cur)) : { habits: {} };
+      if (nd.mood == null || nd.mood === '') { nd.mood = obMood; saveDraftNow(d, nd); }
+      obMood = 0;
+    }
     localStorage.setItem('dp.onboarded', '1');
     localStorage.setItem('dp.whatsnew', WHATS_NEW.v);   // brand-new users: everything is new — skip the What's-new card
     el.classList.remove('on');
@@ -28401,7 +28527,7 @@ document.addEventListener('click', (ev) => {
 const TOUR = [
   { s: 'today', t: '.mm-card', alt: '.mm-cell', h: 'Start here: how is today?', b: 'Tap your mood and energy, then tick what you did. It saves as you go — that is a day logged.' },
   { s: 'time', t: '.act-chip', h: 'The one-tap time tracker ⭐', b: 'Tap an activity to start its timer, tap another to switch — your day becomes a 24-hour timeline. Tracked Sleep and Work fill in your Log.' },
-  { s: 'dash', t: '#patterns-card', h: 'Your patterns', b: 'After about a week of logs, Daylog shows what it finds in them: your sleep sweet spot, which habit lifts your mood, your peak focus hours. Worked out on this phone.' },
+  { s: 'dash', t: '#patterns-card', h: 'Your patterns', b: 'After about a week of logs, Daylog shows what it finds in them: your sleep sweet spot, which habits go with your better days, your peak focus hours. Worked out on this phone.' },
   { s: '__menu', t: '#drawer-more-toggle', alt: '.drawer-row', h: 'Everything else lives in Menu', b: 'History, Search, Memories and more under “More features”. Settings is here too: eight looks to pick from, reminders, backups and Customize.' },
 ];
 let tourIdx = -1;
@@ -28421,6 +28547,7 @@ function tourEndMsg() {
 }
 function showTourStep() {
   let st = TOUR[tourIdx];
+  if (st && st.s === 'today') { const en = DB.entry(todayStr()); if (en && en.mood != null && en.mood !== '') st = Object.assign({}, st, { h: 'Today is logged ✓', b: 'Your mood is in. Add a word, a habit or a line if you like: it saves as you go.' }); }
   /* Health steps only in the Play app (the web build has no Health Connect), and a step whose
      only target is missing is skipped rather than spotlighting whatever card came first. */
   while (st && st.native && !window.Capacitor) st = TOUR[++tourIdx];
@@ -28519,7 +28646,7 @@ refreshStreak();
 if (localStorage.getItem('dp.tlDirty')) syncTimelog();   // days a time-log change left un-summed when the app was killed
 // A delete-everything whose photo database did not finish going is finished first.
 if (localStorage.getItem('dp.mediaWipe') === '1' && mediaSupported()) {
-  Promise.race([Promise.all([mediaWipe(), recWipe(), window.DriveMedia && DriveMedia.wipe ? DriveMedia.wipe() : true, window.Drive ? Drive.copyForget() : true]).then(([ok, ok2]) => { if (ok && ok2) localStorage.removeItem('dp.mediaWipe'); }), new Promise(r => setTimeout(r, 5000))])
+  Promise.race([Promise.all([mediaWipe(), recWipe(), window.DriveMedia && DriveMedia.wipe ? DriveMedia.wipe() : true, window.Drive ? Drive.copyForget() : true, window.Mind ? Mind.forget() : true]).then(([ok, ok2]) => { if (ok && ok2) localStorage.removeItem('dp.mediaWipe'); }), new Promise(r => setTimeout(r, 5000))])
     .then(() => { mediaLoad(); recBoot(); });
 } else { mediaLoad(); recBoot(); }   // recBoot: reattach to a recording that kept going while the app was closed
 // Returning from the standalone How-to guide (index.html?go=settings) lands on Settings, not home.
@@ -28608,6 +28735,7 @@ setTimeout(() => {
 hbInit();
 pullState((ok, why) => { if (why === 'full') toast(syncFailMsg(why), true); });   // multi-device: pull latest from your Sheet on open
 if (window.Drive) Drive.start();   // …or from Google Drive (drive.js)
+if (window.Mind) Mind.start();     // Settings ▸ Labs ▸ Understand meaning (mind.js); does nothing while it is off
 setTimeout(discMaybe, 6000);   // "Have you tried…": after the logo screen and the first look at the day
 if ('serviceWorker' in navigator) {
   // If a service worker already controls this page, auto-reload once when a new

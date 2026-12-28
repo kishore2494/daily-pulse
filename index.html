@@ -26,7 +26,7 @@
   <meta name="twitter:description" content="A private, offline life tracker: habits, mood, 24-hour time tracking, gym, journal and focus timers. Your data stays on your device.">
   <meta name="twitter:image" content="https://kishore2494.github.io/daily-pulse/og-card.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
   <!-- Fonts are SELF-HOSTED. They used to come from fonts.googleapis.com on every launch,
        which sent this user's IP and User-Agent to Google each time an app that advertises
        itself as "private & offline" was opened — and the service worker deliberately skips
@@ -41,7 +41,8 @@
   </style>
   <style>
     #splash{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
-      background:radial-gradient(120% 80% at 50% 38%,#1d2547 0%,#0b1226 62%,#0b1226 100%);color:#fff;transition:opacity .32s ease,transform .32s ease}
+      background:radial-gradient(120% 80% at 50% 38%,#1d2547 0%,#0b1226 62%,#0b1226 100%);color:#fff;transition:opacity .32s ease,transform .32s ease;
+      box-shadow:0 160px 0 #0b1226}   /* an installed iPhone app can start with a page shorter than the screen (WebKit bug 313800): colour that strip too */
     #splash.out{opacity:0;transform:scale(1.04);pointer-events:none}
     #splash .sp-glow{position:absolute;width:260px;height:260px;border-radius:50%;top:calc(50% - 190px);
       background:radial-gradient(circle,rgba(255,140,60,.45),rgba(255,90,140,.18) 45%,transparent 70%);filter:blur(8px);animation:spglow 1.6s ease-in-out infinite alternate}
@@ -56,11 +57,11 @@
     @keyframes spbar{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
     @media (prefers-reduced-motion:reduce){#splash *{animation:none!important}}
   </style>
-  <link rel="stylesheet" href="styles.css?v=315">
+  <link rel="stylesheet" href="styles.css?v=316">
   <!-- Computers and big tablets: a sidebar and card columns. A phone never applies these rules. -->
-  <link rel="stylesheet" href="desk.css?v=315" media="(min-width: 760px) and (min-height: 480px)">
+  <link rel="stylesheet" href="desk.css?v=316" media="(min-width: 760px) and (min-height: 480px)">
   <!-- Test design no. 2 (Settings ▸ Labs ▸ Dial): its two files load only on a phone that switched it on. -->
-  <script>try { if (localStorage.getItem('dp.labsNew') === '2') { document.documentElement.classList.add('dl'); document.write('<link rel="stylesheet" href="dial.css?v=315"><script src="dial.js?v=315"><\/script>'); } } catch (e) {}</script>
+  <script>try { if (localStorage.getItem('dp.labsNew') === '2') { document.documentElement.classList.add('dl'); document.write('<link rel="stylesheet" href="dial.css?v=316"><script src="dial.js?v=316"><\/script>'); } } catch (e) {}</script>
   <!-- App lock (v273): hide the app before the first paint when a PIN is set, so the journal
        never flashes on screen before app.js puts the keypad up. app.js drops the class if the
        stored lock turns out to be unusable. -->
@@ -71,6 +72,23 @@
   <!-- Opening screen (12 Dec 2026): the logo for about a second while app.js builds the Log and
        warms Stats and History in the background, so the first taps are smooth. app.js removes it
        (splashDone); a 4 s failsafe below removes it even if app.js never runs. -->
+  <!-- For readers that run no JavaScript, most AI crawlers among them: this address is the app, and without a word here it is an empty page to them. -->
+  <noscript>
+    <style>#splash,.app,.tabs,.onboard{display:none!important} .nojs{max-width:640px;margin:40px auto;padding:0 20px;font:17px/1.6 system-ui,sans-serif}</style>
+    <div class="nojs">
+      <h2>Daylog: one square a day. Then see what changes it.</h2>
+      <p>Daylog is a free, private life log for Android, iPhone (from the Home Screen), Windows, Mac and Linux. You log mood, habits, sleep, time and a few words a day, see the year as coloured squares, and see what goes together with your good days. No account, no ads, and your entries stay on your device. This page is the app itself and needs JavaScript.</p>
+      <ul>
+        <li><a href="landing.html">What Daylog does, with pictures</a></li>
+        <li><a href="iphone.html">Daylog on an iPhone</a></li>
+        <li><a href="year-in-pixels.html">Year in pixels: a free page to colour your year</a></li>
+        <li><a href="screen-time-and-mood.html">Does screen time affect your mood? A 14-day test on yourself</a></li>
+        <li><a href="use-cases.html">Ways to use it</a></li>
+        <li><a href="privacy.html">Privacy</a></li>
+        <li><a href="https://play.google.com/store/apps/details?id=io.github.kishore2494.dailypulse">Daylog on Google Play</a></li>
+      </ul>
+    </div>
+  </noscript>
   <div id="splash" aria-hidden="true"><div class="sp-glow"></div><img class="sp-logo" src="icons/icon-192.png" alt="" width="96" height="96"><div class="sp-name">Daylog</div><div class="sp-line" id="sp-line"></div><div class="sp-bar"><i></i></div></div>
   <script>setTimeout(function(){var e=document.getElementById('splash');if(e)e.remove();},4000);</script>
   <div class="app">
@@ -185,13 +203,15 @@
   <div id="print-report"></div>
 
   <div class="toast" id="toast"></div>
-  <script src="workout-anims.js?v=315"></script>
-  <script src="workout-plan.js?v=315"></script>
-  <script src="desk.js?v=315"></script>
-  <script src="devices.js?v=315"></script>
-  <script src="deskday.js?v=315"></script>
-  <script src="drive.js?v=315"></script>
-  <script src="drive-media.js?v=315"></script>
-  <script src="app.js?v=315"></script>
+  <script src="workout-anims.js?v=316"></script>
+  <script src="workout-plan.js?v=316"></script>
+  <script src="addhome.js?v=316"></script>
+  <script src="desk.js?v=316"></script>
+  <script src="devices.js?v=316"></script>
+  <script src="deskday.js?v=316"></script>
+  <script src="drive.js?v=316"></script>
+  <script src="drive-media.js?v=316"></script>
+  <script src="mind.js?v=316"></script>
+  <script src="app.js?v=316"></script>
 </body>
 </html>

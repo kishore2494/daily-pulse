@@ -129,7 +129,7 @@
   const pats = computePatterns();
   ok('patterns found', pats.length >= 2, pats.length);
   ok('sleep sweet spot detected', pats.some(p => /sleep sweet spot/i.test(p.head)), pats.map(p => p.head).join('|'));
-  ok('habit lift detected', pats.some(p => /lifts your mood/i.test(p.head)));
+  ok('habit lift detected', pats.some(p => /mood runs [\d.]+ higher on/i.test(p.head)));
   ok('patterns escape labels', !pats.some(p => /<img|onerror/i.test(p.head)));
   // Screen-time → mood: needs 14 paired days and shows the count (6 days was noise)
   const scrRun = (days) => {
@@ -137,7 +137,7 @@
     for (let i = 1; i <= days; i++) { const d = addDays(todayStr(), -i), heavy = i % 2 === 0;
       E[d] = { mood: heavy ? 4 : 8, energy: 6 }; H[d] = { screenMin: heavy ? 420 : 90 }; }
     localStorage.setItem('dp.entries', JSON.stringify(E)); localStorage.setItem('dp.health', JSON.stringify(H));
-    return computePatterns().find(p => /Heavy screen days cost you .* mood/.test(p.head));
+    return computePatterns().find(p => /mood runs .* lower on heavy screen days/.test(p.head));
   };
   ok('screen insight hidden on 6 days', !scrRun(6));
   ok('screen insight hidden on 12 days', !scrRun(12));
@@ -8546,12 +8546,12 @@
       ok('patterns, switch off too: no "1.5 lower on Workout days" from 3 days against 4', !/1\.5 lower on .*Workout/.test(h0), h0);
       labsSet(true);
       const h1 = computePatterns().map(p => p.head).join(' | ');
-      ok('nv: the new version holds it back', !/lower on|lifts your mood/.test(h1), h1);
+      ok('nv: the new version holds it back', !/lower on|higher on/.test(h1), h1);
       [8, 9, 8, 9].forEach((m, i) => { H[ago(1 + i)] = { mood: m, habits: { workout: true } }; });
       [3, 4, 3, 4].forEach((m, i) => { H[ago(5 + i)] = { mood: m, habits: { workout: false } }; });
       localStorage.setItem('dp.entries', JSON.stringify(H));
       const h2 = computePatterns().map(p => p.head).join(' | ');
-      ok('nv: …but a clear one (+5 on 4 days against 4) still shows', /Workout.* lifts your mood by 5\.0/.test(h2), h2);
+      ok('nv: …but a clear one (+5 on 4 days against 4) still shows', /mood runs 5\.0 higher on Workout/.test(h2), h2);
       const W7 = {}; for (let i = 1; i <= 7; i++) W7[ago(i)] = { mood: 6, habits: {} };
       localStorage.setItem('dp.entries', JSON.stringify(W7));
       ok('nv: a week logged and no pattern: the empty card says why, not "log about a week"', /^7 days logged, and nothing stands out/.test(nvPatternsEmpty()) && !/Log about a week/.test(nvPatternsEmpty()));
@@ -8703,7 +8703,7 @@
           ents[addDays(d, 1)] = { mood: lateN ? 5 + (i % 2) * 0.2 : 7 + (i % 2) * 0.2 }; }
         hs[T].rhr = 66; hs[addDays(T, -1)].rhr = 65;
         const di = deepInsights(hs, apps, ents, T), heads = di.map(x => x.head).join(' | ');
-        ok('deep: late-night phone → shorter sleep, found and sized', /Late-night phone costs you 1h 1\dm|Late-night phone costs you 1h/.test(heads), heads);
+        ok('deep: late-night phone → shorter sleep, found and sized', /1h\s?1\dm less sleep after late-night phone use/.test(heads), heads);
         ok('deep: next-day mood after late nights', /Mood drops 2\.\d the day after a late phone night/.test(heads), heads);
         ok('deep: resting heart rate up 2 days → alert first', di[0] && /Resting heart rate up 7 bpm for 2 days/.test(di[0].head), di[0]);
         ok('deep: unlock rate and most-opened app', /unlock your phone every \d+ minutes/.test(heads) && /times a day/.test(heads), heads);
@@ -9614,6 +9614,32 @@
       }
     } finally { limit = 0; skew = 0; Storage.prototype.setItem = setW; Date.now = nowW; window.toast = toastW; Object.keys(all()).forEach(k => localStorage.removeItem(k)); Object.keys(was).forEach(k => localStorage.setItem(k, was[k])); reloadCfg(); }
     ok(`drive life: three devices add and remove things in any order, offline, late, full, leaving and coming back (${runs} runs, ${fulls} with a full storage): nothing added is lost, nothing removed comes back, all agree`, !bad.length && fulls > 1, bad);
+  })();
+
+  /* ---------- Understand meaning (mind.js, Settings ▸ Labs, off). The model itself: tests/mind-flow.mjs in a browser ---------- */
+  (() => {
+    ok('mind: it loads and is off', !!window.Mind && !Mind.on() && !Mind.ready() && Mind.askHTML() === '');
+    if (!window.Mind) return;
+    const P = Mind.pieces;
+    ok('mind: an entry becomes sentences', P('Went to work. Boss shouted again! Then home\nSlept badly').join('|') === 'Went to work.|Boss shouted again! Then home|Slept badly' && P('Tired.\nSlept badly').length === 2, P('Went to work. Boss shouted again! Then home\nSlept badly'));
+    ok('mind: a sentence with crisis words is never read', !P('Long day at work. I want to die. Ate rice at home.').some(x => rtHard(x)) && P('I want to die').length === 0);
+    ok('mind: headings, links and import lines are left out, a tag is read as a word', P('Grateful for: my sister calling\nhttps://x.y/z\nActivities: gym, tea\nlong day #work_stress again').join('|') === 'my sister calling|long day #work_stress again' && Mind.plain('long day #work_stress again') === 'long day work stress again', P('Grateful for: my sister calling\nhttps://x.y/z\nActivities: gym, tea\nlong day #work_stress again'));
+    ok('mind: Tamil and Hindi sentences are cut too', P('இன்று வேலை அதிகம். தூக்கம் வரவில்லை என்று நினைக்கிறேன்.').length >= 1 && P('आज नींद नहीं आई। बॉस ने फिर डाँटा।').length === 2);
+    ok('mind: a very long sentence is cut into parts of 40 words at most', P(Array(130).fill('word').join(' ')).every(x => x.split(' ').length <= 40) && P(Array(130).fill('word').join(' ')).join(' ').split(' ').length === 130);
+    const v = (...a) => Int8Array.from(a), g = Mind.group([v(100, 0, 0), v(90, 20, 0), v(95, 5, 9), v(0, 100, 0), v(0, 0, 100), v(5, 96, 0)], .8);
+    ok('mind: the closest sentences make a group, two alone do not', g.length === 1 && g[0].c.slice().sort().join() === '0,1,2' && g[0].c.includes(g[0].mid), JSON.stringify(g));
+    ok('mind: the same sentence has the same key, another has another', Mind.key('Boss shouted') === Mind.key('boss shouted') && new Set(Array.from({ length: 4000 }, (_, i) => Mind.key('line ' + i))).size === 4000);
+    const was = localStorage.getItem('dp.thoughts'), wm = localStorage.getItem('dp.mind'), T = todayStr();
+    try {
+      rtSave([{ id: 'w:1', w: 'What if I fail <b>', d: addDays(T, -7), ask: T }, { id: 'w:2', w: 'later', d: T, ask: addDays(T, 5) }, { id: 'f:x', key: 'x', say: 'x', fit: 1 }]);
+      ok('mind: nothing is asked while it is off', Mind.askHTML() === '');
+      localStorage.setItem('dp.mind', '{"on":1}');
+      ok('mind: a worry comes back on its day, as text, one at a time', /What if I fail &lt;b&gt;/.test(Mind.askHTML()) && !/later/.test(Mind.askHTML()));
+      ok('mind: worries change nothing about Fits and What helped', rtMarks().x === 1 && rtHelps('x').length === 0 && Object.keys(rtMarks()).length === 1);
+      ok('mind: the count waits for 5 answers', Mind.tally() === '' && (rtSave(['no', 'no', 'no', 'part', 'yes'].map((o, i) => ({ id: 'w:' + i, w: 'a' + i, d: T, out: o }))), /5 worries\. 3 did not happen, 1 did partly, 1 did\./.test(Mind.tally())), Mind.tally());
+      ok('mind: on without a model changes nothing yet', Mind.on() && !Mind.ready());
+    } finally { if (was != null) localStorage.setItem('dp.thoughts', was); else localStorage.removeItem('dp.thoughts'); if (wm != null) localStorage.setItem('dp.mind', wm); else localStorage.removeItem('dp.mind'); }
+    ok('mind: which model a phone has is never in a backup', !BACKUP_KEYS.includes('mind'));
   })();
 
   if (snapshot != null) localStorage.setItem('dp.tasks', snapshot); else localStorage.removeItem('dp.tasks');
