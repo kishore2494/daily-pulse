@@ -511,6 +511,7 @@
       ok('…and what was different: sleep', ins.lines.some(l => /Sleep that day: <b>8 h<\/b>, against 6 h/.test(l)), ins.lines.join(' | '));
       if (hk.length >= 3) ok('…and habits', ins.lines.some(l => /Habits ticked: <b>3<\/b>, against 1 /.test(l)), ins.lines.join(' | '));
       ok('…never more than three lines', ins.lines.length <= 3);
+      ok('…and a day of the sample data is no day of theirs', firstInsight(Object.fromEntries(Object.entries(E).map(([k, v]) => [k, Object.assign({ sample: true }, v)]))) === null);
       // flat moods → the plain line, no invented pattern
       const flat = firstInsight({ '2026-08-24': day(6, 7, 1), '2026-08-25': day(6, 7, 1), '2026-08-26': day(6, 7, 1) });
       ok('flat moods give the plain card, not a made-up pattern', flat && flat.kind === 'plain' && /3 days logged/.test(flat.title));
@@ -1251,7 +1252,7 @@
       ok('yr: a year with too little before it has no comparison card', yrCards(yearReview('2024'), null).every(c => !/^vs /.test(c.t)));
       yrOpen('2025');
       const deck = () => document.getElementById('yrdeck');
-      ok('yr: the deck opens on the first card (and marks 2025 seen only while the Log offers it)', deck().classList.contains('on') && /Your 2025/.test(deck().textContent) && (localStorage.getItem('dp.yrSeen') === '2025') === (yrFresh() === '2025'));
+      ok('yr: the deck opens on the first card (and marks 2025 seen only while the Log offers it)', deck().classList.contains('on') && /Your 2025/.test(deck().textContent) && /^2025[pf]?$/.test(localStorage.getItem('dp.yrSeen') || '') === (yrFresh() === '2025'));
       deck().querySelector('[data-yr-step="1"]').click();
       ok('yr: Next goes to month by month', /Month by month/.test(deck().textContent) && deck().querySelectorAll('.yr-m').length === 12);
       deck().querySelector('[data-yr-go="2024"]').click();
@@ -1730,7 +1731,7 @@
       // opening a year outside the Log's offer window (Stats, any time of year) does not use up the December offer
       localStorage.removeItem('dp.yrSeen'); yrOpen('2019'); yrClose();
       ok('audit4 yr: a look at a year outside its offer window leaves the Log offer for later', localStorage.getItem('dp.yrSeen') === null, localStorage.getItem('dp.yrSeen'));
-      if (yrFresh()) { yrOpen(yrFresh()); yrClose(); ok('audit4 yr: …the offered year, opened in its window, counts as seen', localStorage.getItem('dp.yrSeen') === yrFresh()); }
+      if (yrFresh()) { yrOpen(yrFresh()); yrClose(); ok('audit4 yr: …the offered year, opened in its window, counts as seen', (localStorage.getItem('dp.yrSeen') || '').replace(/[pf]$/, '') === yrFresh()); }
       // the My year share card (and Stats) default to a year with days, not the calendar year
       DB.saveEntries((() => { const o = {}; for (let i = 1; i <= 20; i++) o['2024-03-' + String(i).padStart(2, '0')] = { mood: 6, journal: 'x' }; return o; })());
       ok('audit4 yr: with only 2024 logged, the default year is 2024', yrDefault() === '2024' && /Your 2024/.test(yearCardHTML()), yrDefault());
@@ -1803,6 +1804,12 @@
       localStorage.setItem('dp.pomo', JSON.stringify({ cfg, run: { phase: 'focus', endsAt: Date.now() + 20 * 60000, round: 1 }, done: { d: T, n: 2 } }));
       pomoAdvance(false, true);
       ok('pomodoro: ⏭ Skip does not count a session', pomoDoneToday(pomoState()) === 2 && !safeParse(localStorage.getItem('dp.pomohist'), {})[T]);
+      // v324: a break that ends with auto-start off lands paused, and leaves no empty block behind
+      { const off = Object.assign({}, cfg, { auto: false }); localStorage.setItem('dp.timelog', '[]');
+        localStorage.setItem('dp.pomo', JSON.stringify({ cfg: off, run: { phase: 'short', endsAt: Date.now() - 1000, round: 2 }, done: { d: T, n: 1 } })); pomoAdvance();
+        ok('pomodoro: auto-start off, a break ends: paused focus, no block of nothing', pomoState().run.phase === 'focus' && pomoState().run.paused === true && DB.timelog().length === 0, DB.timelog());
+        pomoResume(); ok('pomodoro: …and Work starts with the first tap on Resume', DB.timelog().length === 1 && DB.timelog()[0].act === 'work' && DB.timelog()[0].end == null, DB.timelog()); pomoReset(); }
+      ok('pomodoro: the ring runs on the length the phase started with', phaseLen({ cfg, run: { phase: 'focus', mins: 25 } }) === 25 * 60000 && phaseLen({ cfg: Object.assign({}, cfg, { focus: 10 }), run: { phase: 'focus', mins: 25 } }) === 25 * 60000 && phaseLen({ cfg: Object.assign({}, cfg, { short: 7 }), run: { phase: 'short' } }) === 7 * 60000);
       // pomodoro: a focus end noticed a little late closes the block at the end, not now
       const endsAt = Date.now() - 3000;
       localStorage.setItem('dp.timelog', JSON.stringify([{ id: 'tA', act: 'work', start: endsAt - 25 * 60000, end: null, upd: 1 }]));
@@ -2034,6 +2041,17 @@
       localStorage.setItem('dp.tasks', JSON.stringify([{ id: 'tD', text: 'D', done: true, doneDate: T, created: T }]));
       setE({ [T]: { mood: 7, tasksDone: 3, tasksPlanned: 3, habits: {} } });
       ok('…while today follows the list (an untick lowers it)', taskCountsKept(T, DB.entry(T)).done === 1);
+      // …nor its words (v324): the list lost tasks, the day keeps the text it was saved with; nothing lost, the list is newer
+      const tk = [{ id: 'k1', text: 'Buy milk', done: true, doneDate: Y, created: Y }, { id: 'k2', text: 'Call mom, then dad', done: false, created: Y }];
+      localStorage.setItem('dp.tasks', JSON.stringify(tk));
+      ok('Tasks: a past day with nothing lost takes the list as it is now', tasksKept(Y, { tasks: 'Buy milk, Call mom, then dad', tasksPlanned: 2, tasksDone: 0 }) === 'Buy milk ✓done, Call mom, then dad');
+      localStorage.setItem('dp.tasks', JSON.stringify(tk.slice(1)));
+      ok('…"Clear completed" does not take a done task out of a past day', tasksKept(Y, { tasks: 'Buy milk ✓done, Call mom, then dad', tasksPlanned: 2, tasksDone: 1 }) === 'Buy milk ✓done, Call mom, then dad');
+      setE({ [Y]: { mood: 7, tasks: 'Buy milk ✓done, Call mom, then dad', tasksDone: 1, tasksPlanned: 2, habits: {}, updatedAt: new Date(Date.now() - 864e5).toISOString() } });
+      saveDraftNow(Y, Object.assign(JSON.parse(JSON.stringify(DB.entry(Y))), { mood: 8 }));
+      ok('…through a real save of that day', DB.entry(Y).mood === 8 && DB.entry(Y).tasks === 'Buy milk ✓done, Call mom, then dad' && DB.entry(Y).tasksDone === 1, DB.entry(Y));
+      ok('…a day that came in from a file keeps its text', tasksKept(Y, { tasks: 'from my old sheet' }) === 'from my old sheet');
+      ok('…and today always follows the list', tasksKept(T, { tasks: 'old', tasksPlanned: 9, tasksDone: 9 }) === 'Call mom, then dad');
       logDate = T;
       // Write: the article list shows the local day of the last edit, not the UTC one
       const late = new Date(T + 'T23:30:00'), early = new Date(T + 'T00:30:00');
@@ -3559,7 +3577,7 @@
     ok('onboarding no longer asks you to configure the deep log', !/data-ob-deep/.test(src));
     ok('onboarding no longer has a style step (Settings ▸ Style & appearance has it)', !/stylePickerHTML/.test(src));
     ok('it still asks for habits', /data-ob-habit/.test(src));
-    ok('and still offers the reminder', /ob-rem-on/.test(src));
+    ok('and still offers the reminder, but in the Play app only after the first day (no box there)', /ob-rem-on/.test(src) && /obAsk = !APPLE && !nativeShell\(\)/.test(src));
     ok('onboarding is two steps', OB_LAST === 1, OB_LAST);
 
     if (nS != null) localStorage.setItem('dp.navcfg', nS); else localStorage.removeItem('dp.navcfg');
@@ -3599,7 +3617,8 @@
       click('[data-ob-next]');
       ok('one tap reaches step 2', obStep === 1, obStep);
       const rem = ob.querySelector('#ob-rem-on'), rt = ob.querySelector('#ob-rem-time');
-      ok('step 2 holds the daily reminder, ticked by default', !!rem && rem.checked === true);
+      ok('step 2 holds the daily reminder, not ticked: nothing asks for notifications by itself', !!rem && rem.checked === false);
+      rem.checked = true;
       ok('…at 21:00', !!rt && rt.value === '21:00', rt && rt.value);
       const chips = ob.querySelectorAll('[data-ob-habit]');
       ok('step 2 shows every starter habit, all kept', chips.length === habitCfg().length && [...chips].every(c => c.classList.contains('on')), chips.length);
@@ -3620,7 +3639,7 @@
       click('[data-ob-back]');
       ok('back returns to step 1, restore door and all', obStep === 0 && !!ob.querySelector('[data-ob-restore]'));
       click('[data-ob-next]');
-      ob.querySelector('#ob-rem-time').value = '20:30';
+      ob.querySelector('#ob-rem-on').checked = true; ob.querySelector('#ob-rem-time').value = '20:30';
 
       // finish
       click('[data-ob-next]');
@@ -3629,14 +3648,14 @@
       ok('finishing makes exactly one "Log my day" reminder', made.length === 1, rs);
       ok('…in notify mode, on, at the time picked', made[0] && made[0].mode === 'notify' && made[0].enabled === true && made[0].time === '20:30', made[0]);
       ok('…which the nudge planner recognises as the log reminder', !!made[0] && isLogReminder(made[0]));
-      ok('…and reminders are set up (on Android this is the permission prompt)', setups === 1, setups);
+      ok('…and reminders are set up', setups === 1, setups);
       ok('the dropped habit is hidden, the rest are not', habitCfg().every(h => !!h.hidden === (h.key === dropKey)), habitCfg());
       ok('the Deep log starts light (obHideD applied)', [...obHideD].every(id => (deepCfg().find(s => s.id === id) || { hidden: true }).hidden === true)
         && deepCfg().some(s => !s.hidden));
       ok('onboarding is marked done', localStorage.getItem('dp.onboarded') === '1');
       ok('a brand-new user skips the What\'s-new card', localStorage.getItem('dp.whatsnew') === WHATS_NEW.v);
       ok('the onboarding screen closes', !ob.classList.contains('on'));
-      ok('the tour starts', tours === 1, tours);
+      ok('no tour starts by itself', tours === 0, tours);
       ok('…on the Log', document.getElementById('s-today').classList.contains('on'));
 
       // unticking the box: no reminder, but everything else still happens
@@ -3647,7 +3666,13 @@
       click('[data-ob-next]');
       ok('an unticked box makes no reminder', !DB.reminders().some(r => r.label === 'Log my day'), DB.reminders());
       ok('…and asks for nothing', setups === 0, setups);
-      ok('…but onboarding still finishes and the tour still starts', localStorage.getItem('dp.onboarded') === '1' && tours === 1);
+      ok('…but onboarding still finishes', localStorage.getItem('dp.onboarded') === '1');
+      // the Play app: no box, no permission question here; the Log offers it once the day is logged
+      { const cap = window.Capacitor; try { window.Capacitor = { isNativePlatform: () => true, Plugins: { LocalNotifications: {} } };
+        localStorage.removeItem('dp.onboarded'); localStorage.removeItem('dp.reminders'); setups = 0; obStep = 1; ob.classList.add('on'); renderOnboard();
+        ok('in the Play app step 2 is the checklist alone', nativeShell() && !ob.querySelector('#ob-rem-on') && ob.querySelectorAll('[data-ob-habit]').length === habitCfg().length);
+        click('[data-ob-next]'); ok('…and finishing asks for nothing', setups === 0 && !DB.reminders().length && localStorage.getItem('dp.onboarded') === '1');
+      } finally { window.Capacitor = cap; } }
 
       // a step number from the four-step version must not strand anyone past the reminder
       obStep = 3; ob.classList.add('on'); renderOnboard();
@@ -6007,6 +6032,146 @@
     }
   })();
 
+  // ---- open322: a cell Excel would read as a formula goes out as text and comes back as it was ----
+  (function () {
+    const vals = ['=1+1', '+44 1234', '- milk', '@home', '\tx', "'=x", 'plain', '-5', '-2.5', '=HYPERLINK("x")'];
+    const cells = vals.map(csvCell), back = csvParse(vals.map(() => 'h').join(',') + '\n' + cells.join(',') + '\n')[1];
+    ok('csv formula: no cell starts with = + @ or a tab, nor - unless it is a number', cells.every(c => !/^[=+@\t]/.test(c) && !/^-(?![\d.])/.test(c)), cells);
+    ok('csv formula: a negative number stays a number (-5, -2.5)', csvCell(-5) === '-5' && csvCell('-2.5') === '-2.5', [csvCell(-5), csvCell('-2.5')]);
+    ok('csv formula: csvParse gives back every cell exactly, a leading \' too', JSON.stringify(back) === JSON.stringify(vals), back);
+    ok('csv formula: a \' in a file that Daylog did not quote is left alone', JSON.stringify(csvParse("a,b\n'=x,'plain\n")[1]) === JSON.stringify(["'=x", "'plain"]));
+    const eSnap = localStorage.getItem('dp.entries'), sf = window.saveFile, D1 = addDays(todayStr(), -2);
+    try {
+      localStorage.setItem('dp.entries', JSON.stringify({ [D1]: { mood: 6, journal: '=cmd|calc', wentWell: '- slept well', updatedAt: '2026-01-01T00:00:00.000Z' } }));
+      let out = ''; window.saveFile = (n, c) => { out = c; }; exportCSV(); window.saveFile = sf;
+      const a = entriesFromCSV(out).days[D1] || {};
+      ok('csv formula: the export writes "\'=cmd|calc" and the import reads back =cmd|calc and - slept well', out.includes(`"'=cmd|calc"`) && a.journal === '=cmd|calc' && a.wentWell === '- slept well', [out, a]);
+    } finally {
+      window.saveFile = sf;
+      if (eSnap != null) localStorage.setItem('dp.entries', eSnap); else localStorage.removeItem('dp.entries');
+    }
+  })();
+
+  // ---- open322: a CSV saved by Excel as "Unicode text" (UTF-16 with a byte order mark) reads right ----
+  (function () {
+    const txt = 'date\tmood\tjournal\r\n2026-12-01\t7\tதமிழ் café 😀\r\n', want = JSON.stringify([['date', 'mood', 'journal'], ['2026-12-01', '7', 'தமிழ் café 😀']]);
+    const le = new Uint8Array(2 + txt.length * 2 + 4), be = new Uint8Array(le.length); le[0] = 0xff; le[1] = 0xfe;
+    let n = 2; for (const ch of txt) for (let k = 0; k < ch.length; k++) { const u = ch.charCodeAt(k); le[n] = u & 255; le[n + 1] = u >> 8; n += 2; }
+    const LE = le.slice(0, n); for (let i = 0; i < n; i += 2) { be[i] = LE[i + 1]; be[i + 1] = LE[i]; }
+    const u8 = new TextEncoder().encode('\ufeff' + txt);
+    ok('csv utf-16: little-endian with FF FE reads right', JSON.stringify(csvParse(csvDecode(LE.buffer))) === want, csvParse(csvDecode(LE.buffer)));
+    ok('csv utf-16: big-endian with FE FF reads right', JSON.stringify(csvParse(csvDecode(be.slice(0, n).buffer))) === want);
+    ok('csv utf-16: UTF-8 with and without a mark is read as before', JSON.stringify(csvParse(csvDecode(u8.buffer))) === want && JSON.stringify(csvParse(csvDecode(new TextEncoder().encode(txt).buffer))) === want);
+  })();
+
+  // ---- open322: the PDF report shows a dash alone, not "–h", for a number never logged ----
+  (function () {
+    const eSnap = localStorage.getItem('dp.entries'), jp = window.jspdf, sf = window.saveFile, said = [];
+    const fake = function () { const d = new Proxy({ internal: { pageSize: { getWidth: () => 595, getHeight: () => 842 } }, text: t => { said.push(String(t)); },
+      getTextWidth: t => String(t).length * 5, getFontSize: () => 11, getTextColor: () => '#000', output: () => new Blob(['x']) }, { get: (o, k) => k in o ? o[k] : () => d }); return d; };
+    try {
+      localStorage.setItem('dp.entries', JSON.stringify({ [addDays(todayStr(), -1)]: { mood: 6, habits: {}, updatedAt: '2026-01-01T00:00:00.000Z' } }));
+      window.jspdf = { jsPDF: fake }; window.saveFile = async () => 'cancel';
+      generatePdfReport();   // writes every line before its first await
+      const all = said.join('\n');
+      ok('pdf report: sleep and deep work never logged print "– / –", not "–h / –h"', said.includes('– / –') && !/–h/.test(all), said);
+      ok('pdf report: …and a mood that was logged still prints with its scale', said.includes('6.0 / – (of 10)'), said);
+      ok('printed report: the same rows use the unit only next to a number', !/\}h|'h \/ '|\+ 'h'/.test(downloadReport.toString()) && /fmt\(num\(dates,'sleepHours'\), 1, 'h'\)/.test(downloadReport.toString()));
+    } finally {
+      window.jspdf = jp; window.saveFile = sf;
+      if (eSnap != null) localStorage.setItem('dp.entries', eSnap); else localStorage.removeItem('dp.entries');
+    }
+  })();
+
+  // ---- open322: a page brought back by Back after "Delete everything" in another tab writes nothing back ----
+  (function () {
+    const was = localStorage.getItem('dp.wipeAt'), tw = window.tabWiped, tc = window.tabCatchUp; let wiped = 0, caught = 0;
+    const show = () => { const ev = new Event('pageshow'); Object.defineProperty(ev, 'persisted', { value: true }); window.dispatchEvent(ev); };
+    try {
+      window.tabWiped = () => { wiped++; }; window.tabCatchUp = () => { caught++; };
+      show();
+      ok('pageshow: back from the browser\'s memory with nothing wiped, the page catches up as before', wiped === 0 && caught === 1, [wiped, caught]);
+      localStorage.setItem('dp.wipeAt', String(Date.now() + 1)); show();
+      ok('pageshow: after a wipe in another tab (dp.wipeAt changed) it goes the tabWiped way and does not catch up', wiped === 1 && caught === 1, [wiped, caught]);
+      ok('pageshow: dp.wipeAt is left out of a backup', BACKUP_EXCLUDED.includes('wipeAt'));
+    } finally {
+      window.tabWiped = tw; window.tabCatchUp = tc;
+      if (was != null) localStorage.setItem('dp.wipeAt', was); else localStorage.removeItem('dp.wipeAt');
+    }
+  })();
+
+  // ---- open322: a Log drawn before a restore (or a wipe) in another tab does not save its old task count ----
+  (function () {
+    const keys = ['dp.entries', 'dp.tasks'], snap = keys.map(k => localStorage.getItem(k)), T = todayStr(), U = '2026-01-01T00:00:00.000Z';
+    const snapLog = logDate, snapDraft = draft;
+    try {
+      localStorage.setItem('dp.tasks', JSON.stringify([1, 2, 3, 4, 5].map(i => ({ id: 'o' + i, text: 'old ' + i, done: false, created: T }))));
+      localStorage.setItem('dp.entries', JSON.stringify({ [T]: { mood: 6, habits: {}, updatedAt: U } }));
+      logDate = T; loadDraft(); renderToday();
+      ok('tasks count: the Log counts 5 planned from the list', draft.tasksPlanned === 5, draft.tasksPlanned);
+      // another tab restores a backup: two tasks, the day as it was then
+      localStorage.setItem('dp.tasks', JSON.stringify([{ id: 'n1', text: 'new 1', done: false, created: T }, { id: 'n2', text: 'new 2', done: true, doneDate: T, created: T }]));
+      localStorage.setItem('dp.entries', JSON.stringify({ [T]: { mood: 4, tasksDone: 1, tasksPlanned: 2, habits: {}, updatedAt: U } }));
+      draft.energy = 7; saveDraftNow(logDate, draft);   // the old page saves a tap made before it caught up
+      const en = DB.entry(T) || {};
+      ok('tasks count: the save counts the list as it is now (2 planned, 1 done), not the 5 it drew', en.tasksPlanned === 2 && en.tasksDone === 1, en);
+      ok('tasks count: …and the restored mood stays, the tap is kept', en.mood === 4 && en.energy === 7, en);
+      localStorage.setItem('dp.tasks', '[]'); localStorage.setItem('dp.entries', '{}');
+      loadDraft(); renderToday();
+      ok('tasks count: after everything is deleted the Log counts 0 planned', draft.tasksPlanned === 0 && draft.tasksDone === 0, [draft.tasksPlanned, draft.tasksDone]);
+    } finally {
+      logDate = snapLog; draft = snapDraft;
+      keys.forEach((k, i) => { if (snap[i] != null) localStorage.setItem(k, snap[i]); else localStorage.removeItem(k); });
+    }
+  })();
+
+  // ---- open322: with reduced motion the month film shows the same pictures, standing still ----
+  (function () {
+    const ctx = () => { const log = []; return new Proxy({}, { get: (o, k) => k === 'log' ? log : k === 'measureText' ? (t => ({ width: String(t).length * 20 })) : k === 'createRadialGradient' ? ((...q) => { log.push('grad ' + q.map(Math.round)); return { addColorStop() {} }; }) : ((...q) => { log.push(k + ' ' + q.map(v => typeof v === 'number' ? Math.round(v * 100) / 100 : v).join(',')); }),
+      set: (o, k, v) => { log.push(k + '=' + (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v)); return true; } }); };
+    const fd = { month: 'December', year: '2026', cells: Array.from({ length: 31 }, (_, i) => ({ mood: i % 3 ? 6 : null, logged: true })), lead: 2, logged: 20, avgMood: 6.2,
+      best: { date: '2026-12-05', mood: 9 }, quote: 'A good day at the sea', habits: [{ emoji: '🚶', label: 'Walk', done: 10, pct: 50 }], stats: [{ v: 12, d: 0, u: 'h', l: 'deep work' }], photo: null, next: 'January' };
+    const col = { bg: [0, 0, 0], text: [255, 255, 255], dim: [200, 200, 200], accent: [100, 100, 255], display: 'a', body: 'b' };
+    const moving = still => { const F = { col, fd, scenes: filmScenes(fd), still, logo: null, img: null }; let acc = 0, n = 0;
+      F.scenes.forEach(sc => { const pics = [0.1, 0.5, 0.9].map(f => { const x = ctx(); filmDraw(x, F, acc + sc.dur * f); return x.log.join('|'); }); if (pics.some(p => p !== pics[0])) n++; acc += sc.dur; }); return n; };
+    ok('film: without reduced motion every part moves', moving(false) === filmScenes(fd).length, moving(false));
+    ok('film: with reduced motion no part moves (one picture a part)', moving(true) === 0, moving(true));
+    ok('film: the player asks the phone (prefers-reduced-motion) when it opens', /still: liftReduced\(\)/.test(filmOpen.toString()));
+  })();
+
+  // ---- open322: a habit's note opens from the keyboard too (N, or the menu key), not only by a long press ----
+  (function () {
+    const eSnap = localStorage.getItem('dp.entries'), snapLog = logDate, snapDraft = draft, T = todayStr(), plain = HABITS.filter(h => !goalFor(h.key)), h0 = plain[0], h1 = plain[1] || plain[0];
+    if (!h0) { ok('habit note: (no habit without a goal to try)', true); return; }
+    try {
+      localStorage.setItem('dp.entries', JSON.stringify({ [T]: { mood: 6, habits: {}, hnotes: { [h0.key]: 'legs, 45 min' }, updatedAt: '2026-01-01T00:00:00.000Z' } }));
+      logDate = T; show('today'); loadDraft(); renderToday();
+      const chip = k => document.querySelector(`#s-today [data-habit="${k}"][tabindex]`), c0 = chip(h0.key);
+      ok('habit note: a chip names its key (aria-keyshortcuts) and says when it has a note', !!c0 && c0.getAttribute('aria-keyshortcuts') === 'N' && /has a note/.test(c0.textContent), c0 && c0.outerHTML);
+      c0.focus(); const kd = new KeyboardEvent('keydown', { key: 'n', bubbles: true, cancelable: true }); c0.dispatchEvent(kd);
+      ok('habit note: N on a focused habit opens its note, with the note in it, and types no n', hnoteIsOpen() && _hn && _hn.key === h0.key && document.getElementById('hn-text').value === 'legs, 45 min' && kd.defaultPrevented, _hn);
+      ok('…and the focus is to go back to the habit when it closes', _hn && _hn.back === `#s-today [data-habit="${h0.key}"]`, _hn);
+      hnoteClose();
+      const c1 = chip(h1.key), cm = new MouseEvent('contextmenu', { bubbles: true, cancelable: true }); c1.dispatchEvent(cm);
+      ok('habit note: the menu key (Shift+F10) on a habit opens its note', hnoteIsOpen() && cm.defaultPrevented, _hn); hnoteClose();
+      const tm = new MouseEvent('contextmenu', { bubbles: true, cancelable: true }); Object.defineProperty(tm, 'pointerType', { value: 'touch' }); c1.dispatchEvent(tm);
+      ok('habit note: a phone\'s own long-press menu event opens nothing by itself (the hold does)', !hnoteIsOpen() && tm.defaultPrevented);
+      const ck = new KeyboardEvent('keydown', { key: 'n', ctrlKey: true, bubbles: true, cancelable: true }); c0.dispatchEvent(ck);
+      ok('habit note: Ctrl+N is left alone', !hnoteIsOpen() && !ck.defaultPrevented);
+    } finally {
+      hnoteClose(); logDate = snapLog; draft = snapDraft;
+      if (eSnap != null) localStorage.setItem('dp.entries', eSnap); else localStorage.removeItem('dp.entries');
+    }
+  })();
+
+  // ---- open322: the public pages no longer call Google Drive "being tested" (open to everyone since v321) ----
+  (function () {
+    const read = f => { try { const x = new XMLHttpRequest(); x.open('GET', f, false); x.send(); return x.status === 200 || (x.status === 0 && x.responseText) ? x.responseText : null; } catch (e) { return null; } };
+    const t = read('llms.txt');
+    if (t == null) { ok('llms.txt: (could not be read from here, nothing to check)', true); return; }
+    ok('llms.txt: Google Drive is not "being tested", and is off until connected', /Google Drive/.test(t) && !/being tested|in testing|Labs/i.test(t.split('\n').filter(l => /Drive/.test(l)).join('\n')) && /off until connected/.test(t), t.split('\n').filter(l => /Drive/.test(l)));
+  })();
+
   // ---- hunt3: a habit named like a daily field keeps out of that field's column in Daylog's own CSV ----
   (function () {
     const eSnap = localStorage.getItem('dp.entries'), hSnap = localStorage.getItem('dp.habitcfg'), sf = window.saveFile;
@@ -8361,6 +8526,7 @@
       const v = Devices.view(), r = v.store[t];
       ok('dev: with a second device the page starts with all of them, added up', v.sel === 'all' && r.t === 10800 && r.u === 50 && r.f === 540 && r.l === 1290 && v.store[y].t === 3600, r);
       ok('dev: Chrome on the phone and on the Mac is one app', Object.keys(r.a).length === 3 && Math.max(...Object.keys(r.a).map(k => r.a[k][0])) === 5400, r.a);
+      { const m0 = localStorage.getItem('dp.appmeta'); localStorage.setItem('dp.appmeta', JSON.stringify({ 'com.android.chrome': { l: 'Chrome', c: null }, 'com.whatsapp': { l: 'Constructor', c: null } })); const ks = Object.keys(Devices.view().store[t].a); ok('dev: an app called "Constructor" keeps its own name', ks.length === 3 && ks.every(stPkgOk), ks); localStorage.setItem('dp.appmeta', m0); }
       ok('dev: hours add up past 60 minutes', r.hs[9] === 90 && r.hs[10] === 60 && stAgg(v.store, [t], v.meta, {}).hours[9] === 90);
       localStorage.setItem('dp.devapps', JSON.stringify({ m1: Object.assign({}, f, { t: 5 }), old: { t: 1, n: 'x', k: 'phone', d: { [y]: ph }, m: {} } }));
       ok('dev: a phone restored from a backup does not count its old days twice', Devices.view().store[y].t === 3600 && T.rows(y).length === 1);
@@ -8845,6 +9011,13 @@
       checkStreakMilestone();
       ok('nv: 7 days in a row still gets the celebration', loggedStreak() === 7 && msOnNow());
       msOff();
+      const run7 = Object.keys(safeParse(localStorage.getItem('dp.milestones'), {})).filter(k => k.startsWith('7:'));
+      ok('Streak: the key names the first day of the run', run7.length === 1 && run7[0] === '7:' + ago(6), run7);
+      // the next morning, before today holds anything: the same run, so no second celebration
+      { const o = {}; for (let i = 1; i <= 7; i++) o[ago(i)] = day(ago(i), { mood: 7 }); localStorage.setItem('dp.entries', JSON.stringify(o)); localStorage.setItem('dp.milestones', JSON.stringify({ ['7:' + ago(7)]: 1 })); localStorage.removeItem('dp.celeb'); }
+      checkStreakMilestone();
+      ok('Streak: an empty today does not celebrate yesterday\'s run again', loggedStreak() === 7 && !msOnNow() && Object.keys(safeParse(localStorage.getItem('dp.milestones'), {})).length === 1);
+      msOff();
       ok('nv: quiet only under 7', nvQuietMilestone(3) && nvQuietMilestone(5) && !nvQuietMilestone(7) && !nvQuietMilestone(10));
       labsSet(false);
       ok('nv: the current version keeps its 3-day popup', !nvQuietMilestone(3));
@@ -9114,6 +9287,10 @@
           ta.value = 'three words here'; ta.dispatchEvent(new Event('input', { bubbles: true })); flushAutosave(); Dial.close(); box.querySelectorAll('.dl-modal').forEach(x => x.remove());
           Dial.open('reflection'); ta = box.querySelector('.dl-panel textarea[data-txt="journal"]');
           ok('dial: a sheet opened again holds the text just written', ta.value === 'three words here' && DB.entry(now).journal === 'three words here');
+          if (!window.CSS) window.CSS = { escape: x => String(x).replace(/[^\w-]/g, '\\$&') };   // jsdom has none; every browser does
+          { const all = DB.entries(), n0 = +box.querySelector('.dl-all b').textContent, d1 = addDays(now, -40), d2 = addDays(now, -41); all[d1] = { mood: 6 }; all[d2] = { mood: 6, sample: true }; DB.saveEntries(all); Dial.sync();
+            const n1 = +box.querySelector('.dl-all b').textContent; ok('dial: the counter of kept days leaves sample days out', n1 === n0 + 1, [n0, n1]); Dial.wall(); const w = document.querySelector('#dl-wall .dl-count'); ok('dial: …and so does All days', !!w && +w.dataset.n === n1, w && w.dataset.n); Dial.wallClose(); document.querySelectorAll('#dl-wall').forEach(x => x.remove());
+            const g = DB.entries(); delete g[d1]; delete g[d2]; DB.saveEntries(g); Dial.sync(); }
           ok('dial: a sheet is a real dialog, so nothing behind it can be tapped', box.querySelector('.dl-modal').getAttribute('aria-modal') === 'true' && !!box.querySelector('.dl-modal .dl-scrim'));
           ok('dial: Back closes the sheet and says so', Dial.back() === true && Dial.back() === false); box.querySelectorAll('.dl-modal').forEach(x => x.remove());
           // it follows the person's own Log set-up
@@ -9343,6 +9520,22 @@
     } finally { KEYS.forEach((k, i) => snap[i] == null ? localStorage.removeItem(k) : localStorage.setItem(k, snap[i])); loadDraft(); show('today'); }
   })();
 
+  /* ---------- open322: My day's hours on the two days the clocks change (deskday.js) ---------- */
+  (function () {
+    const T = DeskDay._t, len = d => (dayEndMs(d) - dayStartMs(d)) / 60000;
+    const days = Array.from({ length: 366 }, (_, i) => addDays('2026-01-01', i)), short = days.find(d => len(d) < 1440), long = days.find(d => len(d) > 1440);
+    const n = days.find(d => len(d) === 1440);
+    ok('day hours: a day of 24 hours keeps h o\'clock at h × 60 minutes', T.clockAt(n, 9) === 540 && /9 am – 10 am/.test(T.hourText(n, [{ segs: [] }], 9)), [n, T.clockAt(n, 9)]);
+    if (!short || !long) { ok('day hours: (the clocks do not change in this time zone, nothing more to try)', true); return; }
+    [short, long].forEach(d => {
+      const L = len(d), at3 = T.clockAt(d, 3), at21 = T.clockAt(d, 21), i = Math.floor(at21 / 60);
+      ok(`day hours: on ${d} (${L / 60} hours) 9 pm stands ${(L - at21) / 60} hours before the end, as by the clock`, L - at21 === 180, [L, at21]);
+      ok(`day hours: on ${d} the hour under the pointer at 9 pm is called 9 pm – 10 pm`, /9 pm – 10 pm/.test(T.hourText(d, [{ segs: [] }], i)), T.hourText(d, [{ segs: [] }], i));
+      let h = ''; try { h = T.html(d); } catch (e) {}
+      ok(`day hours: on ${d} the 3 am label is drawn at its real place`, !h || h.includes(`left:${(at3 / L * 100).toFixed(3)}%">3 am`), [at3, L]);
+    });
+  })();
+
   /* ---------- Desk: the computer layout (desk.js) ---------- */
   (function deskTests() {
     ok('desk: loaded with the app', !!window.Desk && !!Desk._t); if (!window.Desk) return;
@@ -9373,6 +9566,9 @@
     const K = (ua, x) => T.kindOf(Object.assign({ ua, touch: 0 }, x));
     ok('desk: install steps fit the browser', [K(UA.win), K(UA.edge), K(UA.safari), K(UA.fflin), K(UA.ffwin), K(UA.droid), K(UA.safari, { touch: 5 })].join() === 'chrome,edge,safari,firefox,firefox-win,android,ios');
     ok('desk: one click when the browser offers it; nothing when installed or in the Play app', K(UA.win, { offer: true }) === 'prompt' && K(UA.win, { offer: true, standalone: true }) === 'installed' && K(UA.droid, { native: true, offer: true }) === 'none');
+    ok('desk: Windows and Mac get their program, Linux, phones and an iPad do not', [T.programOf(UA.win), T.programOf(UA.edge), T.programOf(UA.ffwin), T.programOf(UA.safari), T.programOf(UA.safari, 5), T.programOf(UA.fflin), T.programOf(UA.droid)].join() === 'win,win,win,mac,,,');
+    ok('desk: the download is a plain link to the file, one for each system', T.PROGRAM.win.file === 'Daylog.exe' && T.PROGRAM.mac.file === 'Daylog.dmg' && /^https:\/\/github\.com\/kishore2494\/daily-pulse\/releases\/latest\/download\/$/.test(T.GET));
+    ok('desk: inside the program nothing offers to install it', (() => { const was = window.DaylogDesktop; window.DaylogDesktop = {}; const r = Desk.installRow(), h = Desk.getHTML(); if (was) window.DaylogDesktop = was; else delete window.DaylogDesktop; return r === '' && h === ''; })());
     ok('desk: only a computer says "this computer"', T.isComputer(UA.win) && T.isComputer(UA.safari) && T.isComputer(UA.fflin) && !T.isComputer(UA.droid) && !T.isComputer(navigator.userAgent) && T.device('kept on this phone. This phone only') === 'kept on this computer. This computer only');
     { const was = window.DaylogDesktop, ds = localStorage.getItem('dp.drive'); localStorage.removeItem('dp.drive');
       const labs = o => { if (o) window.DaylogDesktop = o; else delete window.DaylogDesktop; return Drive.rowHTML(() => 'ROW') === 'ROW'; };
@@ -9383,11 +9579,30 @@
       ok('desk: the tour card sits beside its target, never on it, when there is room', side.every((s, i) => !hit(at[i], s)), JSON.stringify(at));
       let off = 0; for (let i = 0; i < 300; i++) { const W = 760 + (i * 37) % 1800, H = 480 + (i * 53) % 900, s = R((i * 91) % W, (i * 67) % H, 40 + (i * 131) % W, 30 + (i * 71) % H), p = T.besideAt(s, 380, 180, W, H); if (p.left < 0 || p.top < 0 || p.left + 380 > W || p.top + 180 > H) off++; }
       ok('desk: the tour card is always inside the window', off === 0, off); }
+    ok('desk: added from the browser already: Screen time still gives the program, without the browser way', (() => { const nav = Object.getOwnPropertyDescriptor(window.navigator, 'standalone'), ua = Object.getOwnPropertyDescriptor(window.navigator, 'userAgent');
+      try { Object.defineProperty(window.navigator, 'standalone', { value: true, configurable: true }); Object.defineProperty(window.navigator, 'userAgent', { value: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140', configurable: true });
+        Desk.install(); const d = document.getElementById('dk-sheet'), r = !!d && d.classList.contains('on') && !!d.querySelector('[data-dk-get="win"]') && !d.querySelector('#dk-web'); Desk.close(); return r; }
+      finally { if (nav) Object.defineProperty(window.navigator, 'standalone', nav); else delete window.navigator.standalone; if (ua) Object.defineProperty(window.navigator, 'userAgent', ua); else delete window.navigator.userAgent; } })());
     ok('desk: Esc and Back close its dialog', (() => { Desk.install(); const d = document.getElementById('dk-sheet'), open = d && d.classList.contains('on'); handleBack(); return open && !d.classList.contains('on'); })());
     const st0 = settingsPage; settingsPage = null; renderSettings(); ok('desk: Settings offers Install in a browser', !!document.getElementById('set-install')); settingsPage = st0;
     ok('desk: the browser note about a resize loop is not a crash', (() => { const n = (safeParse(localStorage.getItem('dp.errlog'), []) || []).length; window.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop completed with undelivered notifications.' })); return (safeParse(localStorage.getItem('dp.errlog'), []) || []).length === n && !document.getElementById('crash-reload'); })());
   })();
 
+
+  /* ---------- A restored backup is cleaned before it is written (v323) ---------- */
+  (function () {
+    const good = { entries: { '2026-12-01': { mood: 7, sleepHours: '', water: 2.5, journal: '12', habits: { workout: true }, hnotes: { workout: 'leg day' }, updatedAt: '2026-12-01T20:00:00.000Z' } }, timelog: [{ id: 'a', act: 'work', start: 1766000000000, end: 1766003600000, upd: 1766003600000 }, { id: 'b', act: 'sleep', start: 1766010000000, end: null }] };
+    const was = JSON.stringify(good);
+    ok('backupClean: a file Daylog wrote comes out as it went in', backupClean(good) === 0 && JSON.stringify(good) === was, good);
+    const all = backupBlob().data, before = JSON.stringify(all);
+    ok('backupClean: …also everything the tests stored so far', backupClean(all) === 0 && JSON.stringify(all) === before);
+    const odd = { deepcfg: [{ id: 'x', nums: [{ key: 'pushups', label: 'Push-ups' }] }, null], entries: { '2026-12-01': { mood: '7', water: ' 2.5 ', pushups: '30', journal: '12', habits: 'yes', hnotes: [1] }, '2026-12-02': null, 'x': { mood: 3 }, '2026-12-03': { mood: 'good' } },
+      timelog: [{ id: 'a', act: 'work', start: '1766000000000', end: '1766003600000', upd: '5' }, { id: 'b', act: 'work', start: '2026-12-01T10:00:00Z', end: '2026-12-01T11:00:00Z' }, { id: 'c', act: 'work', start: 'soon' }, null, { id: 'd', act: 'work', end: 5 }, { id: 'e', act: 'work', start: 1766000000000, end: 'later' }] };
+    const lost = backupClean(odd), e = odd.entries['2026-12-01'], t = odd.timelog;
+    ok('backupClean: numbers saved as text become numbers, own fields too; a journal of digits stays text', e.mood === 7 && e.water === 2.5 && e.pushups === 30 && e.journal === '12', e);
+    ok('backupClean: habits that are no list go, a word where a number belongs is left alone', !('habits' in e) && !('hnotes' in e) && odd.entries['2026-12-03'].mood === 'good');
+    ok('backupClean: time blocks with text times are read, blocks without a time are dropped and counted', t.length === 2 && t[0].start === 1766000000000 && t[0].end === 1766003600000 && t[0].upd === 5 && t[1].end - t[1].start === 3600000 && Object.keys(odd.entries).join() === '2026-12-01,2026-12-03' && lost === 6, [lost, t]);
+  })();
 
   /* ---------- Audit of 28 December 2026, part 1 ---------- */
   (function () {
@@ -10031,6 +10246,208 @@
       keys.forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); });
       try { DB.saveSettings(DB.settings()); } catch (e) {}
       reloadCfg();
+    }
+  })();
+
+  /* v324: findings of the December read-through */
+  (() => {
+    const keys = ['dp.gym', 'dp.plans', 'dp.entries', 'dp.drive'], snap = {}; keys.forEach(k => { snap[k] = localStorage.getItem(k); });
+    const T = todayStr(), sGym = gymDate, sLog = logDate, sStage = _wipeStage, sDay = gymDayId;
+    try {
+      // the Gym's date: Clear and a day to come are refused, as on the Log and Time
+      show('gym'); const set = v => { const i = document.getElementById('gym-date'); i.value = v; i.dispatchEvent(new Event('change', { bubbles: true })); };
+      gymDate = T; renderGym(); set('');
+      ok('Gym: an empty date is refused', gymDate === T && document.getElementById('gym-date').value === T, gymDate);
+      set(addDays(T, 2)); ok('Gym: a day to come is refused', gymDate === T, gymDate);
+      set(addDays(T, -2)); ok('Gym: a past day opens', gymDate === addDays(T, -2), gymDate);
+      // "Last time" reads the history once, and never shows an old answer
+      const Y = addDays(T, -1), P = addDays(T, -3), g = {}; g[P] = { done: {}, log: { k: '3 x 10' } }; localStorage.setItem('dp.gym', JSON.stringify(g)); gymDate = T;
+      ok('Gym: last time is the last day with something written', gymLastLog('k') === '3 x 10' && gymLastLog('other') === '');
+      g[Y] = { done: {}, log: { k: '3 x 12' } }; localStorage.setItem('dp.gym', JSON.stringify(g));
+      ok('Gym: …read again after a change', gymLastLog('k') === '3 x 12'); gymDate = Y; ok('Gym: …and for another day', gymLastLog('k') === '3 x 10');
+      let reads = 0; const real = DB.gym; DB.gym = () => { reads++; return real.call(DB); }; try { gymDate = T; for (let i = 0; i < 20; i++) gymLastLog('k'); } finally { DB.gym = real; }
+      ok('Gym: 20 rows read the history once', reads === 1, reads);
+      gymDate = T; show('gym'); const ex = document.querySelector('#s-gym [data-ex-toggle]');
+      ok('Gym: an exercise tick is a checkbox for the keyboard', !ex || (ex.getAttribute('role') === 'checkbox' && ex.tabIndex === 0 && /^Done: ./.test(ex.getAttribute('aria-label'))));
+      if (ex) { const id = ex.dataset.exToggle; ex.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })); const now = document.querySelector(`#s-gym [data-ex-toggle="${id}"]`); ok('Gym: …and Space ticks it', now.getAttribute('aria-checked') === 'true', now.outerHTML); }
+      // Plans by keyboard
+      localStorage.setItem('dp.plans', JSON.stringify([{ id: 'pk', name: 'Trip', items: [{ id: 'i1', text: 'Book "it"', done: false }] }])); curPlan = null; show('plans');
+      const op = document.querySelector('[data-openplan="pk"]'); ok('Plans: a plan is a button for the keyboard', op && op.getAttribute('role') === 'button' && op.tabIndex === 0);
+      op.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); ok('Plans: …Enter opens it', curPlan === 'pk');
+      const st = document.querySelector('[data-planitem-toggle="i1"]'); ok('Plans: a step is a checkbox that says what it is', st && st.getAttribute('role') === 'checkbox' && st.getAttribute('aria-label') === 'Done: Book "it"');
+      st.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })); ok('Plans: …Space ticks it', DB.plans()[0].items[0].done === true && document.querySelector('[data-planitem-toggle="i1"]').getAttribute('aria-checked') === 'true'); curPlan = null;
+      // the Log's date on a computer: a typed day to come
+      show('today'); logDate = T; openToday(); const ld = document.getElementById('log-date');
+      if (ld) { ld.value = addDays(T, 3); ld.dispatchEvent(new Event('change', { bubbles: true })); ok('Log: a typed day to come is refused', logDate === T, logDate); }
+      // a habit tick on the Habits screen is newer than the last one, even on a slow clock
+      const hk = (habitCfg().find(h => !goalFor(h.key)) || {}).key, far = Date.now() + 300000;
+      if (hk) { const e = {}; e[T] = { habits: { [hk]: true }, habitsAt: { [hk]: far }, updatedAt: new Date().toISOString() }; localStorage.setItem('dp.entries', JSON.stringify(e)); loadDraft(); show('habits'); habitTodayToggle(hk); ok('Habits: an untick counts as newer than the tick it answers', (DB.entry(T).habitsAt || {})[hk] === far + 1, DB.entry(T).habitsAt); }
+      // a stored day whose habits are text (an old Sheet pull or restore) breaks nothing
+      let threw = ''; const bad = { mood: 7, habits: 'yes' };
+      try { polymath(JSON.parse(JSON.stringify(bad)), T); csviPlan({ [T]: { habits: { x: true } } }, { [T]: bad }); } catch (e) { threw = String(e); }
+      ok('A day whose habits are text: Stats and the import preview still work', !threw, threw);
+      localStorage.setItem('dp.entries', JSON.stringify({ [T]: bad })); if (hk) { try { habitTodayToggle(hk); } catch (e) { threw = String(e); } ok('…and Habits can tick on it', !threw && DB.entry(T).habits[hk] === true && DB.entry(T).mood === 7, threw || DB.entry(T)); }
+      const imp = csviApply({ [T]: { habits: { zz: true } } }); ok('…and an import fills it', imp.changed === 1 && DB.entry(T).habits.zz === true);
+      // a counter habit goes out as its number and comes back as it
+      const cfg0 = localStorage.getItem('dp.habitcfg');
+      try {
+        saveHabitCfg([{ key: 'ch1', emoji: '💧', label: 'Water glasses', goal: { n: 8 } }, { key: 'ch2', emoji: '📖', label: 'Read', added: addDays(T, -2) }]); reloadCfg();
+        const D = addDays(T, -1), src = { [T]: { mood: 7, habits: { ch1: 6, ch2: true } }, [D]: { mood: 6, habits: { ch1: 8, ch2: true } } }; localStorage.setItem('dp.entries', JSON.stringify(src));
+        const sf = window.saveFile; let out = ''; window.saveFile = (n, c) => { out = c; }; try { exportCSV(); } finally { window.saveFile = sf; }
+        const back = entriesFromCSV(out).days; ok('CSV: a counter habit goes out and comes back as its number', back[T].habits.ch1 === 6 && back[D].habits.ch1 === 8 && back[T].habits.ch2 === true, out);
+        ok('CSV: …two rows of one day keep the higher count, "yes" still ticks', (d => d.ch1 === 5 && d.ch2 === true)(entriesFromCSV('date,mood,Water glasses,Read\n' + T + ',7,3,yes\n' + T + ',7,5,').days[T].habits));
+        // days before a habit was added are no misses
+        const h3 = habit30('ch2'); ok('Habits: added two days ago, done twice: 2 of 3 days, not 2 of 30', h3.hits === 2 && h3.denom === 3 && h3.pct === 67, h3);
+        show('habits'); ok('…and its card says the same', /Done 2 of the last 3 days/.test(document.getElementById('s-habits').textContent));
+      } finally { if (cfg0 != null) localStorage.setItem('dp.habitcfg', cfg0); else localStorage.removeItem('dp.habitcfg'); reloadCfg(); }
+      // the printed report counts logged days as Stats does
+      { const ts = window.toast, sf = window.saveFile, said = []; window.toast = m => said.push(m); window.saveFile = () => {}; const wo = window.open; window.open = () => null;
+        try { localStorage.setItem('dp.entries', JSON.stringify({ [T]: { intent: 'read', habits: {} } })); downloadReport(); ok('Report: a day with only an intention is no logged day', said.some(m => /Log a day or two first/.test(m)), said); } finally { window.toast = ts; window.saveFile = sf; window.open = wo; } }
+      // sample data keeps out of real health days
+      { const ks = ['dp.health', 'dp.sampleMeta', 'dp.pomohist', 'dp.timelog'], sn = ks.map(k => [k, localStorage.getItem(k)]), hr = JSON.stringify(healthStore());
+        try {
+          const R = addDays(T, -14), hs = {}; hs[R] = { steps: 10456, sleepMin: 402 }; saveHealthStore(hs); localStorage.setItem('dp.entries', '{}'); localStorage.setItem('dp.timelog', '[]');
+          seedSampleData(); ok('Sample data does not write over a real health day', healthStore()[R].steps === 10456 && !healthStore()[R].sample && healthStore()[addDays(T, -5)].sample === true, healthStore()[R]);
+          clearSampleData(); ok('…and "Clear sample" leaves it', Object.keys(healthStore()).join() === R && healthStore()[R].sleepMin === 402, healthStore());
+        } finally { saveHealthStore(JSON.parse(hr)); sn.forEach(([k, v]) => { if (v != null) localStorage.setItem(k, v); else localStorage.removeItem(k); }); } }
+      // times that round up to a full hour
+      ok('Lens: 7.995 h is 8h00, 119.6 min is 2h00, never "h60"', LENS_M.find(m => m.k === 'sleep').f(7.995) === '8h00' && LENS_M.find(m => m.k === 'screen').f(119.6) === '2h00' && LENS_FMT.min(59.7) === '1h00' && LENS_FMT.min(59.2) === '59m');
+      ok('Lens: 23:59.6 is 00:00, 7:59.5 is 08:00', LENS_FMT.clock(1439.6) === '00:00' && LENS_FMT.clock(479.5) === '08:00' && LENS_FMT.clock(75) === '01:15');
+      ok('Minutes: an average of 119.6 is 2h00m, 59.6 is 1h00m', fmtMin(119.6) === '2h00m' && fmtMin(59.6) === '1h00m' && fmtMin(59.4) === '59m' && fmtMin(402) === '6h42m' && fmtMin(0) === '0m' && fmtMin(null) === null);
+      // a word that is also a name inside JavaScript
+      ok('Recurring thoughts: no mark for "constructor" means none', rtMarks([]).constructor === undefined && !(rtMarks([]).constructor >= 0) && rtMarks([{ key: 'constructor', fit: -1 }]).constructor === -1);
+      // the month card stays closed after half a year of closed week cards
+      { const was = localStorage.getItem('dp.freshSeen'); try {
+          const old = {}; for (let i = 1; i <= 26; i++) old['w:' + addDays(T, -7 * i)] = addDays(T, -7 * i); localStorage.setItem('dp.freshSeen', JSON.stringify(old));
+          const b = document.createElement('button'); b.setAttribute('data-fresh-x', 'm:' + T.slice(0, 7)); document.body.appendChild(b); b.click(); b.remove(); const seen = freshSeen();
+          ok('Fresh start: a closed month card is remembered, the oldest closed ones go', seen['m:' + T.slice(0, 7)] === T && Object.keys(seen).length === 24 && !(('w:' + addDays(T, -7 * 26)) in seen) && ('w:' + addDays(T, -7)) in seen, seen);
+        } finally { if (was != null) localStorage.setItem('dp.freshSeen', was); else localStorage.removeItem('dp.freshSeen'); } }
+      // the new version's week card: a habit's name is escaped once, and an automatic day is no logged day
+      { const cp = window.computePatterns; try { window.computePatterns = () => [{ w: 5, head: 'Mood is higher on <b>Stretch &amp; "yoga" &lt;3</b> days', sub: '' }]; ok('nv: a pattern\'s words come back as text', nvTopPattern().head === 'Mood is higher on Stretch & "yoga" <3 days', nvTopPattern().head); } finally { window.computePatterns = cp; } }
+      { const ws = weekStart(T), o = {}; if (ws < T) { o[ws] = { workoutsDone: 5, workoutDetail: 'Squat', habits: {} }; localStorage.setItem('dp.entries', JSON.stringify(o)); logDate = T; loadDraft(); ok('nv: a day with only a mirrored workout is no dot', /: 0 of 7 days logged/.test(nvWeekHTML()), nvWeekHTML().slice(0, 90)); } }
+      // Delete everything with Google Drive on
+      if (window.Drive) {
+        const on = Drive.on; _wipeStage = 1;
+        try {
+          Drive.on = () => false; ok('Delete everything, no Drive: not a word about it', !/Google Drive/.test(wipeStageHTML()));
+          Drive.on = () => true; localStorage.setItem('dp.drive', '{}'); ok('Delete everything with Drive on says a copy stays there, and how to remove it', /stays in your Google Drive/.test(wipeStageHTML()) && /Delete the copy in Drive/.test(wipeStageHTML()) && !/gone for good/.test(wipeStageHTML()));
+        } finally { Drive.on = on; }
+      }
+    } finally {
+      _wipeStage = sStage; gymDate = sGym; gymDayId = sDay; logDate = sLog; curPlan = null;
+      keys.forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); }); loadDraft(); show('today');
+    }
+  })();
+
+  /* v324: month review, awards, goals, share card (read-through part 14) */
+  (() => {
+    const keys = ['dp.entries', 'dp.habitcfg', 'dp.actcfg', 'dp.timeacts', 'dp.awards', 'dp.awardsInit', 'dp.sampleMeta', 'dp.timelog', 'dp.goals'], snap = {}; keys.forEach(k => { snap[k] = localStorage.getItem(k); });
+    const T = todayStr(), sGoal = goalDraft, sAdd = goalAdd;
+    try {
+      localStorage.removeItem('dp.sampleMeta'); localStorage.removeItem('dp.timelog');
+      // a habit planned for Mon/Wed/Fri, done each time; the other days hold only a morning intention
+      localStorage.setItem('dp.habitcfg', JSON.stringify([{ key: 'g', emoji: '<s>', label: 'Gym', added: '2000-01-01', sched: { days: [1, 3, 5] } }])); reloadCfg();
+      const ym = ymPrev(ymOf(T)), e = {}; let plan = 0;
+      for (let i = 1; i <= ymDays(ym); i++) { const d = ym + '-' + String(i).padStart(2, '0'), on = habitSched('g') && !schedRest(habitSched('g'), 'g', d, {}); e[d] = on ? { mood: 7, habits: { g: true } } : { habits: {} }; plan += on ? 1 : 0; }
+      localStorage.setItem('dp.entries', JSON.stringify(e));
+      const mr = monthReview(ym), row = mr.habitRows[0];
+      ok('Month in review: rest days nobody logged do not lift a habit over 100%', plan > 10 && plan < 16 && row && row.done === plan && row.pct === 100, [plan, row]);
+      ok('an emoji is never markup, a missing one is not "undefined"', habitCfg()[0].emoji === 's' && !/<s>/.test(mrCards(mr).map(c => c.body).join('')) && emojiClean([{ label: 'x' }])[0].emoji === '' && emojiClean([{ emoji: '👩‍💻' }])[0].emoji === '👩‍💻');
+      // awards on a new phone: day 1 nothing earned, day 2 a first perfect day
+      localStorage.setItem('dp.habitcfg', JSON.stringify([{ key: 'g', emoji: '💪', label: 'Gym', added: '2000-01-01' }])); reloadCfg();
+      const Y = addDays(T, -1), clr = () => { localStorage.removeItem('dp.awards'); localStorage.removeItem('dp.awardsInit'); };
+      clr(); localStorage.setItem('dp.entries', JSON.stringify({ [Y]: { mood: 6 } })); syncAwards(Y);
+      localStorage.setItem('dp.entries', JSON.stringify({ [Y]: { mood: 6 }, [T]: { mood: 7, habits: { g: true } } }));
+      const got = syncAwards(T).map(a => a.id); ok('awards: one earned on day 2 of a new phone is announced', got.some(i => /^perfect:/.test(i)), got); ok('awards: …once', syncAwards(T).length === 0);
+      clr(); ok('awards: an old log that meets awards for the first time stays quiet', syncAwards(T).length === 0 && Object.keys(awardLog()).length > 0);
+      // …and an old diary brought in by a CSV is no news of today
+      clr(); localStorage.setItem('dp.entries', JSON.stringify({ [T]: { mood: 7 } })); syncAwards(T);
+      { const old = {}; for (let i = 30; i < 90; i++) old[addDays(T, -i)] = { mood: 6, habits: { g: true } }; csviApply(old); const n = syncAwards(T); ok('awards: history from a CSV is taken in without a word', n.length === 0 && Object.keys(awardLog()).length > 1, n.map(a => a.id)); }
+      // "at most" counters: a tapped 0 is a good day and survives a CSV
+      localStorage.setItem('dp.habitcfg', JSON.stringify([{ key: 'cof', emoji: '☕', label: 'Coffee', goal: { n: 2, cmp: 'atmost' } }, { key: 'wat', emoji: '💧', label: 'Glasses', goal: { n: 8, cmp: 'atleast' } }])); reloadCfg();
+      { const D1 = addDays(T, -3), D2 = addDays(T, -2), was = window.saveFile; let csv = ''; window.saveFile = (n, c) => { csv = c; return Promise.resolve('download'); };
+        localStorage.setItem('dp.entries', JSON.stringify({ [D1]: { mood: 6, habits: { cof: 0, wat: 0 } }, [D2]: { mood: 7, habits: { cof: 3, wat: 5 } } })); try { exportCSV(); } finally { window.saveFile = was; }
+        const back = entriesFromCSV(csv).days; ok('CSV: "0 coffees" goes out and comes back, "0 glasses" stays empty', !!back[D1] && back[D1].habits.cof === 0 && !('wat' in back[D1].habits) && back[D2].habits.cof === 3 && back[D2].habits.wat === 5, [csv, back]); }
+      ok('goals: a run of weeks has no average to suggest', goalSuggest('weeks', 'w') === null);
+      // the streak card with the sample preview on
+      const smp = {}; for (let i = 0; i < 30; i++) smp[addDays(T, -i)] = { mood: 7, sample: true, habits: { g: true } };
+      const draw = o => { localStorage.setItem('dp.entries', JSON.stringify(o)); const texts = [], g = new Proxy({}, { get: (q, k) => k === 'fillText' ? (x => texts.push(String(x))) : k === 'measureText' ? (x => ({ width: String(x).length * 10 })) : (k in q ? q[k] : () => ({ addColorStop() {} })), set: (q, k, v) => { q[k] = v; return true; } }); drawStreak(g, 1350); return texts; };
+      let c = draw(smp); ok('streak card: sample days are in none of its numbers', !c.includes('30') && c[c.indexOf('days logged') - 1] === '0' && c[c.indexOf('habits ticked') - 1] === '0', c);
+      smp[T] = { mood: 8, habits: { g: true } }; c = draw(smp); ok('streak card: the real day beside them counts', c.includes('day logged') && c[c.indexOf('days logged') - 1] === '1' && c[c.indexOf('habits ticked') - 1] === '1', c);
+    } finally {
+      goalDraft = sGoal; goalAdd = sAdd; keys.forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); }); reloadCfg(); loadDraft();
+    }
+  })();
+
+  /* v324: Money and Projects (read-through part 15) */
+  (() => {
+    const keys = ['dp.entries', 'dp.health', 'dp.finaccts', 'dp.fintx', 'dp.finmarks', 'dp.projects'], snap = {}; keys.forEach(k => { snap[k] = localStorage.getItem(k); });
+    const T = todayStr(), sImp = mnImport, sTab = mnTab, el = h => { const d = document.createElement('div'); d.innerHTML = h; return d; };
+    try {
+      keys.slice(0, 5).forEach(k => localStorage.removeItem(k));
+      const e = {}, tx = []; for (let i = 1; i <= 18; i++) { const d = addDays(T, -i), v = i > 12 ? '' : i % 2 ? 6 : 8; e[d] = { mood: v, energy: v, sleepHours: v, screenTime: v, journal: 'x' }; tx.push({ id: 't' + i, d, a: parseAmt(i > 12 ? '1500' : '500'), dir: 'out', ac: 'b', c: 'food', n: '' }); }
+      localStorage.setItem('dp.entries', JSON.stringify(e)); localStorage.setItem('dp.fintx', JSON.stringify(tx));
+      localStorage.setItem('dp.finaccts', JSON.stringify([{ id: 'b', name: 'B', kind: 'bank', opening: 0 }]));
+      const made = finPatterns().filter(p => /median (mood|energy|sleep|screen)/.test(p.body)); ok('Money patterns: an emptied field is not 0 hours', made.length === 0, made.map(p => p.head + ' ' + p.body));
+      ok('CSV: a day that does not exist is no date', csvDate('31/02/2026') === null && csvDate('2026-02-30') === null && csvDate('2026-13-01') === null && csvDate('31 Apr 2026') === null && csvDate('02/30/2026', 'mdy') === null);
+      ok('CSV: …29 February and the last days of a month are', csvDate('29/02/2028') === '2028-02-29' && csvDate('31/12/99') === '1999-12-31' && csvDate('2026-3-1') === '2026-03-01' && csvDate('31 Mar 26') === '2026-03-31');
+      // an account that starts after its first record
+      localStorage.setItem('dp.finaccts', JSON.stringify([{ id: 'b', name: 'B', kind: 'bank', opening: parseAmt('10000'), since: addDays(T, -10) }]));
+      localStorage.setItem('dp.fintx', JSON.stringify([{ id: 'x', d: addDays(T, -20), a: parseAmt('2000'), dir: 'out', ac: 'b', c: 'food', n: '' }]));
+      ok('Money: a record from before the start date is in the history on its own day', finBal('b', addDays(T, -21)) === null && finBal('b', addDays(T, -15)) === parseAmt('8000') && finBal('b') === parseAmt('8000'), finBal('b', addDays(T, -15)));
+      ok('Money: …and the form still shows the date that was chosen', el(mnAcctFormHTML(finAcct('b'))).querySelector('#mn-a-since').value === addDays(T, -10));
+      // below zero is readable without the red
+      localStorage.setItem('dp.finaccts', JSON.stringify([{ id: 'b', name: 'B', kind: 'bank', opening: -parseAmt('500') }, { id: 'c', name: 'C', kind: 'card', opening: -parseAmt('700') }])); localStorage.removeItem('dp.fintx');
+      const bal = [...el(mnAcctsHTML()).querySelectorAll('.mn-acct-b')].map(x => x.textContent); ok('Money: an overdrawn account has its minus, a card shows what is owed', /^−/.test(bal[0]) && !/^−/.test(bal[1]), bal);
+      // an import needs an account to go into
+      localStorage.setItem('dp.finaccts', JSON.stringify([{ id: 'h', name: 'Flat', kind: 'asset' }])); show('money');
+      mnTab = 'accts'; mnImport = { head: ['Date', 'What', 'Out', 'In'], rows: [['2026-08-03', 'Shop', '10', '']], map: { acct: '', date: 0, desc: 1, out: 2, in: 3 } }; renderMoney();
+      const go = document.getElementById('mn-imp-go'); if (go) go.click(); ok('Money import: without an account nothing is saved', !!go && finTx().length === 0 && !!mnImport, [!!go, finTx().length]);
+    } finally { mnImport = sImp; mnTab = sTab; keys.forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); }); loadDraft(); show('today'); }
+  })();
+
+  /* v324: Ask (read-through part 16) */
+  (() => {
+    const keys = ['dp.entries', 'dp.health', 'dp.timelog', 'dp.finaccts'], snap = {}; keys.forEach(k => { snap[k] = localStorage.getItem(k); });
+    const T = todayStr(), run = id => { const o = ASK_SKILLS.find(s => s.id === id).run({}); return (o.lines || [o.empty]).join(' | ').replace(/<[^>]+>/g, ''); };
+    try {
+      keys.forEach(k => localStorage.removeItem(k));
+      const e = {}; for (let i = 24; i >= 0; i--) e[addDays(T, -i)] = { mood: 8, sleepHours: 8 }; e[addDays(T, -100)] = { mood: 1, sleepHours: 3 };   // filled in last, so it is last in the store
+      localStorage.setItem('dp.entries', JSON.stringify(e));
+      ok('Ask: the last 7 nights are the latest by date', /Last 7 nights: 8\.0h/.test(run('sleep')), run('sleep')); ok('Ask: …and the last 7 days of mood', /Last 7[^|]*8\.0/.test(run('mood')), run('mood'));
+      ok('Ask: the weekly run is in the streak answer', /Weekly: [34] weeks in a row/.test(run('streak')), run('streak'));
+      const wk = run('week'); ok('Ask: this week has the lines of the weekly review, and the logged days once', /\/100/.test(wk) && /Sleep averaged 8\.0h/.test(wk) && (wk.match(/logged/gi) || []).length === 1, wk);
+      const noon = n => new Date(addDays(T, -n) + 'T12:00:00').getTime(); localStorage.setItem('dp.timelog', JSON.stringify([28, 27].map(n => ({ id: 'q' + n, act: 'work', start: noon(n), end: noon(n) + 3600000 }))));
+      ok('Ask: 28 days are 28, today included', /tracked 1h ?(00m|0m)? /.test(run('time') + ' '), run('time'));
+    } finally { keys.forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); }); loadDraft(); }
+  })();
+
+  /* v324: the change of year (read-through part 18) */
+  (() => {
+    const keys = ['dp.entries', 'dp.habitcfg', 'dp.yrSeen', 'dp.freshSeen', 'dp.sampleMeta', 'dp.docs'], snap = {}; keys.forEach(k => { snap[k] = localStorage.getItem(k); });
+    const Real = window.Date, sLog = logDate, txt = h => { const d = document.createElement('div'); d.innerHTML = h; return d.textContent.replace(/\s+/g, ' '); };
+    const clock = iso => { const ms = new Real(iso).getTime(); window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(ms); } static now() { return ms; } }; };
+    try {
+      keys.forEach(k => localStorage.removeItem(k)); clock('2027-01-01T12:00:00'); logDate = todayStr();
+      localStorage.setItem('dp.habitcfg', JSON.stringify([{ key: 'run', emoji: '🏃', label: 'Run', added: '2026-12-01' }, { key: 'old', emoji: '📖', label: 'Read' }])); reloadCfg();
+      const e = {}; for (let d = '2026-10-01'; d <= '2026-12-31'; d = addDays(d, 1)) e[d] = { mood: 7, habits: d >= '2026-12-01' ? { run: true, old: true } : { old: true } };
+      localStorage.setItem('dp.entries', JSON.stringify(e));
+      let h = yearReview('2026').habitRows, run = h.find(x => x.key === 'run'), old = h.find(x => x.key === 'old');
+      ok('Your year: a habit is judged from the day it was added', run.done === 31 && run.pct === 100 && old.done === 92 && old.pct === 100, [run, old]);
+      e['2026-10-05'].habits.run = true; localStorage.setItem('dp.entries', JSON.stringify(e)); run = yearReview('2026').habitRows.find(x => x.key === 'run'); ok('Your year: …a day filled in before that counts too', run.done === 32 && run.pct === 100, run);
+      localStorage.setItem('dp.habitcfg', JSON.stringify([{ key: 'run', emoji: '🏃', label: 'Run', added: '2026-12-22' }])); reloadCfg(); for (let d = '2026-12-01'; d < '2026-12-22'; d = addDays(d, 1)) delete e[d].habits.run; delete e['2026-10-05'].habits.run; localStorage.setItem('dp.entries', JSON.stringify(e));
+      run = monthReview('2026-12').habitRows[0]; ok('Month in review: a habit added on the 22nd is judged on 10 days', run.done === 10 && run.pct === 100, run);
+      // the card of 1 January counts logged days, not stored ones
+      const f = { '2026-05-01': { mood: 6 }, '2026-05-02': { habits: {}, habitsAt: { x: 5 } }, '2026-05-03': { journal: '' }, '2026-05-04': { mood: 7, sample: true } }; localStorage.setItem('dp.entries', JSON.stringify(f));
+      ok('1 January: "You logged N days" counts logged days', /You logged 1 days? in 2026/.test(txt(freshHTML())), txt(freshHTML()).slice(0, 120));
+      // Your 2026: opened in December, offered again in January
+      localStorage.setItem('dp.entries', JSON.stringify(e)); clock('2026-12-05T12:00:00'); ok('Your year: offered in December', yrCardY() === '2026', yrCardY()); yrOpen('2026'); yrClose(); ok('Your year: …not again once opened', yrCardY() === null);
+      clock('2027-01-02T12:00:00'); ok('Your year: …but the whole year is offered in January', yrCardY() === '2026', localStorage.getItem('dp.yrSeen')); yrOpen('2026'); yrClose(); ok('Your year: …once', yrCardY() === null && localStorage.getItem('dp.yrSeen') === '2026f'); localStorage.setItem('dp.yrSeen', '2026'); ok('Your year: opened in December with an older Daylog, it is offered in January too', yrCardY() === '2026');
+      // a list that mixes years says which one
+      ok('dates: last year has its year, this year has none', /2026/.test(whenDate('2026-12-31')) && !/2027/.test(whenDate('2027-01-01')) && whenDate('2027-01-01') === prettyDate('2027-01-01'), [whenDate('2026-12-31'), whenDate('2027-01-01')]);
+      clock('2029-01-01T12:00:00'); logDate = todayStr(); localStorage.setItem('dp.entries', JSON.stringify({ '2028-01-01': { mood: 7, journal: 'right day' }, '2028-01-02': { mood: 7, journal: 'wrong day' } })); { const tb = txt(throwbackHTML()); ok('On this day: a year ago is the same date after a leap year', /A year ago/.test(tb) && /right day/.test(tb), tb.slice(0, 200)); }
+    } finally {
+      window.Date = Real; logDate = sLog; keys.forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); }); reloadCfg(); loadDraft();
     }
   })();
 
