@@ -5,7 +5,7 @@
 
 'use strict';
 
-const APP_VERSION = 'v321';   // shown in More ▸ About so you can confirm the build on each device
+const APP_VERSION = 'v322';   // shown in More ▸ About so you can confirm the build on each device
 
 /* Corruption-proof localStorage reads: one interrupted write (force-kill mid-save is a
    real Android failure mode) must degrade to defaults, never white-screen the boot. */
@@ -1089,7 +1089,7 @@ lockBoot();
   const orig = Date.prototype.toLocaleDateString, cache = new Map();
   Date.prototype.toLocaleDateString = function (loc, opts) {
     if (isNaN(this.getTime()) || (loc != null && typeof loc !== 'string')) return orig.call(this, loc, opts);
-    const k = (loc || '') + '|' + (opts ? JSON.stringify(opts) : '');
+    const k = (loc || '') + '|' + (opts ? JSON.stringify(opts) : '') + '|' + this.getTimezoneOffset();   // a formatter keeps the time zone it was made in (a flight with the app open)
     let f = cache.get(k);
     if (!f) { try { f = new Intl.DateTimeFormat(loc, opts || undefined); } catch (e) { return orig.call(this, loc, opts); } if (cache.size < 200) cache.set(k, f); }
     return f.format(this);
@@ -1453,8 +1453,9 @@ function hVal(entry, key, day, ents) {
   const s = habitSched(key);
   return s && schedRest(s, key, day, ents) ? H_SKIP : v;
 }
+function isPlain(o) { return !!o && typeof o === 'object' && !Array.isArray(o); }
 function hBase(entry, key) {
-  if (!entry || !entry.habits || !(key in entry.habits)) return H_MISS;
+  if (!entry || !isPlain(entry.habits) || !(key in entry.habits)) return H_MISS;
   const v = entry.habits[key];
   const g = goalFor(key);
   if (g) {                                   // count semantics: 0 here means "zero logged", NOT skip
@@ -1469,7 +1470,7 @@ function hBase(entry, key) {
    into the EMA instead of a flat fail. Booleans stay 0/1. */
 function hFrac(entry, key) {
   const g = goalFor(key);
-  if (g && entry && entry.habits && (key in entry.habits)) {
+  if (g && entry && isPlain(entry.habits) && (key in entry.habits)) {
     const v = entry.habits[key];
     const n = typeof v === 'number' ? v : (v === true ? g.n : 0);
     if (g.cmp === 'atmost') return n <= g.n ? 1 : 0;
@@ -2042,6 +2043,7 @@ function applyRemoteState(remote) {
       // failed every pull; a string was spread into the day as "0", "1", …; junk keys broke Stats.
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !r || typeof r !== 'object' || Array.isArray(r)) { remoteBehind = true; return; }
       if (r.sample) return;   // a preview sent by an older Daylog: never taken in, nor mixed into a real day here (that day would be marked as a preview too)
+      ['habits', 'habitsAt', 'hnotes', 'hnotesAt'].forEach(k => { if (r[k] != null && !isPlain(r[k])) { delete r[k]; remoteBehind = true; } });   // "habits": "yes": taken in as it was, the Log could not open that day
       if (!l || l.sample) { local[d] = r; changed = true; return; }   // a real day takes the place of the preview
       const rNewer = (r.updatedAt || '') >= (l.updatedAt || '');
       const older = rNewer ? l : r, newer = rNewer ? r : l;
@@ -2443,9 +2445,11 @@ function bedwakeField(f) {
 }
 // Deep work (or any duration field): hours + minutes selectors → decimal hours (#log-2)
 function durationField(f) {
-  const dur = draft[f.key]; const H = dur !== '' && dur != null ? Math.floor(dur) : ''; const M = dur !== '' && dur != null ? Math.round((dur - Math.floor(dur)) * 60) : '';
-  const hopts = Array.from({ length: 17 }, (_, i) => `<option value="${i}" ${H === i ? 'selected' : ''}>${i} h</option>`).join('');
-  const mopts = [0, 15, 30, 45].map(m => `<option value="${m}" ${M === m ? 'selected' : ''}>${m} m</option>`).join('');
+  const dur = draft[f.key], t = dur !== '' && dur != null && +dur >= 0 ? Math.round(+dur * 60) : null, H = t == null ? '' : Math.floor(t / 60), M = t == null ? '' : t % 60;
+  const hopts = Array.from({ length: Math.max(17, (H || 0) + 1) }, (_, i) => `<option value="${i}" ${H === i ? 'selected' : ''}>${i} h</option>`).join('');
+  // tracked time is seldom a quarter hour: without its own minute in the list, 1 h 36 m opened as "1 h 0 m" and a change of the hour dropped the 36
+  const mins = [0, 15, 30, 45]; if (M !== '' && !mins.includes(M)) { mins.push(M); mins.sort((a, b) => a - b); }
+  const mopts = mins.map(m => `<option value="${m}" ${M === m ? 'selected' : ''}>${m} m</option>`).join('');
   return `<div class="field"><label>${escapeHtml(f.label)} ${f.req ? '<span class="req">*</span>' : ''} <span class="hint">duration</span></label>
     <div class="dur-pick">
       <select data-dur-h="${f.key}"><option value="">–</option>${hopts}</select>
@@ -2457,8 +2461,8 @@ function txtField(f) {
     <textarea data-txt="${f.key}" placeholder="optional">${escapeHtml(draft[f.key]||'')}</textarea></div>`;
 }
 function checksField(f) {
-  const sel = draft[f.key] || {};
-  const chips = f.options.map(o => `<div class="habit ${sel[o]?'on':''}" data-check="${f.key}" data-opt="${escapeHtml(o)}" role="checkbox" tabindex="0" aria-checked="${!!sel[o]}">
+  const sel = draft[f.key] || {}, on = o => Object.prototype.hasOwnProperty.call(sel, o) && !!sel[o];   // an option may be named "constructor"
+  const chips = f.options.map(o => `<div class="habit ${on(o)?'on':''}" data-check="${f.key}" data-opt="${escapeHtml(o)}" role="checkbox" tabindex="0" aria-checked="${on(o)}">
     <span class="check" aria-hidden="true">✓</span><span>${escapeHtml(o)}</span></div>`).join('');
   return `<div class="field"><label>${escapeHtml(f.label)}</label><div class="habits">${chips}</div></div>`;
 }
@@ -2484,6 +2488,7 @@ function renderDeepSections() {
 const WHATS_NEW = {
   v: 'w64',
   items: [
+    '🧩 <b>More small repairs</b> — Stats no longer freezes after you restore some older backups, the deep-work picker keeps the minutes you tracked, and dates stay right when you travel with the app open.',
     '☁️ <b>Google Drive, now for everyone</b> — keep a copy of your Daylog in your own Google Drive and use it on your phone and your computer. Settings ▸ Your data ▸ <b>Google Drive</b>. It stays off until you connect it, and Daylog sees only the files it made itself.',
     '✍️ <b>Articles open again</b> — an article with more than one block could not be opened or continued. Fixed, and nothing you wrote was lost.',
     '📄 <b>The PDF report speaks your language</b> — habits and names in Tamil, Hindi, Arabic or with an emoji now show as you wrote them, and long names no longer run into the numbers.',
@@ -3958,7 +3963,7 @@ document.addEventListener('click', (ev) => {
     }
     autosaveDraft(); return; }
   const ck = ev.target.closest('[data-check]');
-  if (ck) { const k = ck.dataset.check, o = ck.dataset.opt; draft[k] = draft[k] || {}; draft[k][o] = !draft[k][o];
+  if (ck) { const k = ck.dataset.check, o = ck.dataset.opt; draft[k] = draft[k] || {}; draft[k][o] = !(Object.prototype.hasOwnProperty.call(draft[k], o) && draft[k][o]);
     ck.classList.toggle('on', !!draft[k][o]); ck.setAttribute('aria-checked', !!draft[k][o]); autosaveDraft(); return; }
   const hdec = ev.target.closest('[data-habit-dec]');
   if (hdec && document.getElementById('s-today').classList.contains('on')) {
@@ -6640,7 +6645,8 @@ function computePatterns() {
 
   // 5 — peak focus window (which 2 hours hold the most tracked work)
   const hourMs = Array(24).fill(0);
-  DB.timelog().forEach(s => { if (s.act !== 'work') return; const end = s.end == null ? Date.now() : s.end; let t = s.start;
+  DB.timelog().forEach(s => { if (s.act !== 'work') return; const end = s.end == null ? Date.now() : +s.end; let t = +s.start;   // a backup can hold times as text: "1766…" + chunk never ended
+    if (!(t > 0)) return;
     while (t < end) { const d = new Date(t); const hEnd = new Date(d); hEnd.setMinutes(59, 59, 999); const chunk = Math.min(end, hEnd.getTime() + 1) - t; hourMs[d.getHours()] += chunk; t += chunk; } });
   if (hourMs.reduce((a, b) => a + b, 0) >= 5 * 3.6e6) {
     let best = 0; for (let i = 0; i < 23; i++) if (hourMs[i] + hourMs[i + 1] > hourMs[best] + (hourMs[best + 1] || 0)) best = i;
@@ -9793,7 +9799,7 @@ document.addEventListener('input', (ev) => {
     if (r.f) { r.f.label = dfl.value; saveDeepCfg(r.cfg); } return; }
   const dco = ev.target.closest('[data-dchecks-opts]');
   if (dco) { const cfg = deepCfg(); const sec = cfg.find(s => s.id === dco.dataset.dchecksOpts);
-    if (sec && sec.checks) { sec.checks.options = dco.value.split(',').map(x => x.trim()).filter(Boolean); saveDeepCfg(cfg); } return; }
+    if (sec && sec.checks) { sec.checks.options = dco.value.split(',').map(x => x.trim()).filter(x => x && x !== '__proto__'); saveDeepCfg(cfg); } return; }
   // gym renames / sets
   const gxn = ev.target.closest('[data-gx-name]');
   if (gxn) { const cfg = gymCfg(); cfg.ex[gxn.dataset.gxName] = Object.assign({}, cfg.ex[gxn.dataset.gxName], { name: gxn.value }); saveGymCfg(cfg); return; }
