@@ -2,7 +2,7 @@
    Strategy: NETWORK-FIRST for the app's own files (so you ALWAYS get the latest
    when online), with cache fallback so it still works fully offline, and a time limit
    (NET_WAIT_MS) so a silent network never leaves a white screen. */
-const CACHE = 'daily-pulse-v325';
+const CACHE = 'daily-pulse-v326';
 const ASSETS = [
   './', './index.html', './styles.css', './app.js',
   './workout-anims.js', './workout-plan.js',
@@ -12,6 +12,9 @@ const ASSETS = [
   './addhome.js',   // iPhone: the install guide and what an iPhone can do
   './devices.js', './drive.js', './drive-media.js',   // Google Drive sync (Labs)
   './mind.js', './words.js', './words-worker.js',   // Understand meaning (Labs); the model file itself is not here
+  './hidden.js', './hidden.css', './hidden-engine.js', './hidden-worker.js', './stage.js',   // Hidden patterns (Labs)
+  './rings.js', './rings.css',   // Your days as rings (Labs)
+  './tell.js', './week-facts.js', './week.js', './week.css',   // Your week, told (Labs); its sentences (week-bank.json) come when it is first opened
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-180.png', './icons/icon-512.png',
   './fonts/twemoji.woff2',
   './fonts/self/dm-sans.woff2', './fonts/self/sora.woff2',

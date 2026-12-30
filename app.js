@@ -5,7 +5,7 @@
 
 'use strict';
 
-const APP_VERSION = 'v325';   // shown in More ▸ About so you can confirm the build on each device
+const APP_VERSION = 'v326';   // shown in More ▸ About so you can confirm the build on each device
 
 /* Corruption-proof localStorage reads: one interrupted write (force-kill mid-save is a
    real Android failure mode) must degrade to defaults, never white-screen the boot. */
@@ -2508,8 +2508,11 @@ function renderDeepSections() {
    Testers get silent web updates; this makes improvements visible so they keep
    giving feedback. Bump WHATS_NEW.v to re-show with new items. */
 const WHATS_NEW = {
-  v: 'w66',
+  v: 'w67',
   items: [
+    '🔎 <b>What your days know</b> (testing) — Daylog asks your own days hundreds of questions, on your phone, and tells you only what holds: what goes with your better days, a rhythm, the date something changed. First you guess, then your days answer. Settings ▸ Labs ▸ <b>Hidden patterns</b> switches it on and off.<br><button type="button" class="btn btn-primary btn-sm wn-try" data-wn-try>Try it now</button>',
+    '🎬 <b>Your week, told</b> (testing) — the last seven days as a short story: by a friend, as a nature film, as a live match or as a poem. Touch any number to see the days behind it, and share it as a picture or a video without names. It comes with Hidden patterns, at the top of Stats.',
+    '🌳 <b>Your days as rings</b> (testing) — every day one ring, like a tree: noon at the top, midnight at the bottom. See your nights move through a whole year, slide a finger to bring one day out, and share it as a picture or a short video. At the top of Stats with Hidden patterns, and in the Dial design under All days.',
     '🧩 <b>Another round of repairs</b> — photos you deleted stay deleted when a device connects to Google Drive again, a past day keeps its tasks after "Clear completed", and a new habit is judged only from the day you added it.',
     '📥 <b>CSV that opens cleanly in Excel</b> — lines that start with - or = show as you wrote them, counters like glasses of water are in the file too, and Excel\'s "Unicode text" files can be imported.',
     '💻 <b>Daylog for Windows and Mac</b> — a real download now: a small program with its own window. If you say yes, it also counts how long you use each app on that computer. Get it on your computer at kishore2494.github.io/daily-pulse/landing.html',
@@ -2737,6 +2740,7 @@ document.addEventListener('click', (ev) => {
   if (ev.target.closest && (ev.target.closest('#wn-ok') || ev.target.closest('#wn-x') || ev.target.id === 'wn-pop')) { done(); return; }
   if (ev.target.closest && ev.target.closest('#wn-more')) { const x = document.querySelector('#wn-pop .wn-more'); if (x) x.hidden = false; ev.target.closest('#wn-more').remove(); return; }
   if (ev.target.closest && ev.target.closest('#wn-tour')) { done(); show('today'); startTour(); return; }
+  if (ev.target.closest && ev.target.closest('[data-wn-try]')) { done(); if (!hidOn()) { const s = hidState(); s.on = 1; safeSet('dp.hidden', JSON.stringify(s)); } show('dash'); hidOpen(); return; }   // the doors stay at the top of Stats
 });
 /* Speed (12 Dec 2026): coming back to the Log rebuilt it every time (~100 ms of style work on a
    mid-range phone). Now it is rebuilt only when something could have changed: any localStorage write
@@ -3788,7 +3792,7 @@ function renderToday() {
      that are real form fields (1-10 scales, plain numbers) as a card at its own position. */
   const glOpen = wideNums.find(f => f.key === _glanceOpen);
   const SEC = {
-    fresh: () => letterLogHTML() + freshHTML() + nudgeCardHTML(),
+    fresh: () => letterLogHTML() + freshHTML() + nudgeCardHTML() + weekTodayHTML(),
     ring: () => '',
     onthisday: () => `<div id="otd-slot">${throwbackHTML()}</div>`,
     core: () => ((coreScales || simpleRows) ? `<div class="card glance core-more">${coreScales}${simpleRows}</div>` : ''),
@@ -8077,6 +8081,7 @@ function renderDash() {
     <div class="seg-row">${TABS.map(([k, l]) => `<button class="seg-btn ${dashTab===k?'on':''}" data-dashtab="${k}">${l}</button>`).join('')}</div>
     ${/* Overview carries the picker inside its body, above the cards it drives */''}
     ${dashTab === 'time' || dashTab === 'health' ? rangeRow : ''}
+    ${dashTab === 'overview' || dashTab === 'lens' ? hidDoorHTML() : ''}
     ${body}`;
   if (dashTab === 'screen') renderScreen();
   // 'toggle' does not bubble, so the delegated click handlers cannot see it. Remember the fold
@@ -12740,7 +12745,7 @@ function renderSettings() {
     ${group('Support',
       row('id="open-invite"', 'share', 'Tell a friend', 'A card or a link · how people find Daylog') +
       (tipPlugin() ? row('id="open-tip"', 'heart', 'Support Daylog', 'An optional tip · unlocks nothing', 'set-tip') : ''))}
-    ${group('Labs', labsRowHTML() + (window.Mind ? Mind.labsRow() : ''))}
+    ${group('Labs', hidRowHTML() + labsRowHTML() + (window.Mind ? Mind.labsRow() : ''))}
     <p class="set-about">Daylog ${APP_VERSION} · Your data stays on this phone${s.syncUrl ? ' and your Google Sheet' : window.Drive && Drive.on() ? ' and in your own Google Drive' : ''} · <a href="privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>`;
   if (settingsPage === 'storage') storageMeasure();
 }
@@ -15221,6 +15226,7 @@ const BACKUP_EXCLUDED = [
   'devapps', 'appsShare', 'appcatAt', // app time of your other devices (read again from your Drive), this device's yes to sharing its own, when a category last changed here
   'drive', 'driveTok', 'driveClient', 'labsDrive', 'driveWas', 'copies', 'sheetHas', 'linkWas',   // Google Drive sync: this device's connection and its one-hour pass (never in a file)
   'mind',                              // Understand meaning (Labs): which model file this device has (never in a file: the numbers are rebuilt here)
+  'hidden',                            // Hidden patterns (Labs): on/off, what was shown and guessed on this device; the findings are worked out again from the entries
   'touched', 'pausedAct', 'pausedPid', 'timelogDel', 'listAt', 'listDel', 'gymAt', 'cfgAt',
   'tlDirty',                           // days whose time summary waits for a re-sum on this install
   'sheetScript',                       // which script version this device's sync link answered with
@@ -18330,6 +18336,80 @@ function dialRowHTML() {
         <span class="set-sub">${on ? 'On · ' : ''}Your day as a 24-hour dial, habits as beads that drop into it, every past day a coin. Only one test design is on at a time. Switch back any time, nothing is lost.</span></span>
       <span class="at-tog ${on ? 'on' : ''}" aria-hidden="true"><span class="at-knob"></span></span></button>`;
 }
+/* Hidden patterns (hidden.js, hidden-engine.js, stage.js, hidden.css): dp.hidden.on. Its files load only when it is opened. */
+function hidState() { const v = safeParse(localStorage.getItem('dp.hidden'), {}); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; }
+function hidOn() { return !!hidState().on; }
+let _hidP = null;
+function hidLoad() {
+  if (window.HP) return Promise.resolve();
+  const q = '?v=' + APP_VERSION.slice(1);
+  const add = (tag, o) => new Promise((ok, no) => { const el = Object.assign(document.createElement(tag), o); el.onload = ok; el.onerror = () => { el.remove(); no(new Error('hidden')); }; document.head.appendChild(el); });
+  return _hidP || (_hidP = Promise.all([add('link', { rel: 'stylesheet', href: 'hidden.css' + q }), add('script', { src: 'hidden-engine.js' + q }), add('script', { src: 'stage.js' + q })]).then(() => add('script', { src: 'hidden.js' + q })).catch(e => { _hidP = null; throw e; }));
+}
+/* Your week, told (week.js, week-facts.js, tell.js, week-bank.json, week.css): on together with Hidden patterns. */
+let _weekP = null;
+function weekLoad() {
+  if (window.WK) return Promise.resolve();
+  const q = '?v=' + APP_VERSION.slice(1);
+  const add = (tag, o) => new Promise((ok, no) => { const el = Object.assign(document.createElement(tag), o); el.onload = ok; el.onerror = () => { el.remove(); no(new Error('week')); }; document.head.appendChild(el); });
+  return _weekP || (_weekP = Promise.all([hidLoad(), add('link', { rel: 'stylesheet', href: 'week.css' + q }), add('script', { src: 'tell.js' + q }), add('script', { src: 'week-facts.js' + q })]).then(() => add('script', { src: 'week.js' + q })).catch(e => { _weekP = null; throw e; }));
+}
+function weekOpen() { return weekLoad().then(() => WK.open(), () => toast('Could not load it. Connect to the internet once and try again.', 'err')); }
+/* Your days as rings (rings.js, rings.css): a door on Stats with Hidden patterns, and in the Dial design under All days. */
+let _ringP = null;
+function ringsOpen() {
+  const q = '?v=' + APP_VERSION.slice(1);
+  const add = (tag, o) => new Promise((ok, no) => { const el = Object.assign(document.createElement(tag), o); el.onload = ok; el.onerror = () => { el.remove(); no(new Error('rings')); }; document.head.appendChild(el); });
+  if (!window.Rings && !_ringP) _ringP = Promise.all([add('link', { rel: 'stylesheet', href: 'rings.css' + q }), add('script', { src: 'rings.js' + q })]);
+  return (_ringP || Promise.resolve()).then(() => Rings.open(), () => { _ringP = null; toast('Could not load it. Connect to the internet once and try again.', 'err'); });
+}
+function hidOpen() { return hidLoad().then(() => HP.open(), () => toast('Could not load it. Connect to the internet once and try again.', 'err')); }
+function hidRowHTML() {
+  const on = hidOn();
+  return `<button class="set-row set-labs" id="set-hidden" ${togAria(on, 'Hidden patterns (testing)')}>
+      <span class="set-ico">${icon('search', 21)}</span>
+      <span class="set-txt"><span class="set-lbl">Hidden patterns (testing)</span>
+        <span class="set-sub">${on ? 'On · the doors are at the top of Stats. ' : ''}Daylog asks your own days hundreds of questions, on this phone, and tells you only what holds: what goes with your better days, rhythms, the date something changed. With it: your week, told as a short story, and your days as rings.</span></span>
+      <span class="at-tog ${on ? 'on' : ''}" aria-hidden="true"><span class="at-knob"></span></span></button>`;
+}
+function hidDoor(id, pic, t, sub, bg) {
+  return `<button class="hp-door" id="${id}" type="button" style="position:relative;display:block;width:100%;text-align:left;border:0;border-radius:20px;padding:18px 18px 18px 104px;min-height:104px;margin:0 0 12px;background:${bg};color:#f6f1e6;font:inherit;overflow:hidden"><svg viewBox="0 0 76 76" aria-hidden="true" style="position:absolute;left:14px;top:50%;margin-top:-38px;width:76px;height:76px">${pic}</svg>
+    <b style="display:block;font-size:18px;font-weight:700">${t}</b><small style="display:block;margin-top:4px;font-size:14px;line-height:1.4;color:rgba(246,241,230,.82)">${sub}</small></button>`;
+}
+/* The last seven days as beads on a hill. */
+function hidHill(E) {
+  const w7 = Array.from({ length: 7 }, (_, i) => { const e = E[addDays(todayStr(), i - 7)]; return e && +e.mood > 0 ? +e.mood : null; }), y7 = w7.map(v => 52 - ((v == null ? 5 : v) - 1) * 3.6), x7 = i => 6 + i * 10.7;
+  return `<path d="M0 76V${y7[0] + 6}${y7.map((y, i) => `L${x7(i).toFixed(1)} ${(y + 6).toFixed(1)}`).join('')}L76 ${y7[6] + 6}V76Z" fill="#17694a"/>` + y7.map((y, i) => `<circle cx="${x7(i).toFixed(1)}" cy="${y.toFixed(1)}" r="4.1" fill="${w7[i] == null ? '#33604f' : moodColor(w7[i])}"/>`).join('');
+}
+/* The three doors on Stats: 24 beads in the colours of the last logged moods, the last seven days on a hill, the last ten as rings. */
+function hidDoorHTML() {
+  if (!hidOn()) return '';
+  const E = DB.entriesRO(), m = Object.keys(E).filter(d => E[d] && +E[d].mood > 0).sort().slice(-24).map(d => +E[d].mood), s = hidState(), n = Object.keys(s.seen || {}).length;
+  const dots = Array.from({ length: 24 }, (_, i) => { const a = i * 2.39996, r = 6.6 * Math.sqrt(i + 0.6); return `<circle cx="${(38 + r * Math.cos(a)).toFixed(1)}" cy="${(38 + r * Math.sin(a)).toFixed(1)}" r="2.9" fill="${m[i] != null ? moodColor(m[i]) : '#3a4270'}"/>`; }).join('');
+  const door = hidDoor, hill = hidHill(E);
+  // the last ten logged days as rings, the night a gap at the bottom
+  const trunk = m.slice(-10).map((v, i) => { const r = 7 + i * 3.1, x = r * 0.5, y = r * 0.866; return `<path d="M${(38 - x).toFixed(1)} ${(38 + y).toFixed(1)}A${r.toFixed(1)} ${r.toFixed(1)} 0 1 1 ${(38 + x).toFixed(1)} ${(38 + y).toFixed(1)}" fill="none" stroke="${moodColor(v)}" stroke-width="2.3"/>`; }).join('');
+  return `<div id="hp-doors">${door('hp-door', dots, 'What your days know', n ? `${n} ${n === 1 ? 'pattern' : 'patterns'} found so far. Ask them again.` : 'Hundreds of questions, asked of your own days. See what holds, and how well you know yourself.', '#0b1030')}${door('wk-door', hill, 'Your week, told', 'The last seven days as a story: by a friend, as a nature film, as a live match or as a poem.', '#07291f')}${door('rg-door', trunk, 'Your days as rings', 'Every day one ring, like a tree. See your nights move, and touch any day to bring it out.', '#1b1238')}</div>`;
+}
+/* On the first two days of a week Today offers the week that just ended, once: opened or closed, it is gone until the next one. */
+function weekTodayHTML() {
+  const t = todayStr(), i = wdIndex(t); if (!hidOn() || logDate !== t || i > 1 || hidState().wkAt === addDays(t, -i)) return '';
+  const E = DB.entriesRO(), n = Array.from({ length: 7 }, (_, k) => E[addDays(t, k - 7)]).filter(e => e && (+e.mood > 0 || (e.journal || '').trim())).length; if (n < 4) return '';
+  return `<div id="wk-today" style="position:relative">${hidDoor('wk-card', hidHill(E), 'Your week is ready', 'Seven days as a story: by a friend, as a nature film, as a live match or as a poem.', '#07291f')}<button type="button" id="wk-later" aria-label="Not this week" style="position:absolute;top:0;right:0;width:44px;height:44px;border:0;background:none;color:rgba(246,241,230,.82);font:400 24px/1 var(--font-ui);cursor:pointer">×</button></div>`;
+}
+function hidRefresh() { const x = document.getElementById('hp-doors'); if (x) { const t = document.createElement('div'); t.innerHTML = hidDoorHTML(); if (t.firstElementChild) x.replaceWith(t.firstElementChild); } }
+document.addEventListener('click', (ev) => {
+  const t = ev.target.closest && ev.target.closest('#set-hidden, #hp-door, #wk-door, #rg-door, #wk-card, #wk-later'); if (!t) return;
+  if (t.id === 'wk-card' || t.id === 'wk-later') {
+    const s = hidState(), d = todayStr(); s.wkAt = addDays(d, -wdIndex(d)); safeSet('dp.hidden', JSON.stringify(s)); const c = document.getElementById('wk-today'); if (c) c.remove();
+    if (t.id === 'wk-card') weekOpen(); return;
+  }
+  if (t.id === 'hp-door') { hidOpen(); return; }
+  if (t.id === 'wk-door') { weekOpen(); return; }
+  if (t.id === 'rg-door') { ringsOpen(); return; }
+  const on = !hidOn(), s = hidState(); buzz(12); if (on) s.on = 1; else delete s.on; safeSet('dp.hidden', JSON.stringify(s)); renderSettingsIfShown();
+  if (on) hidOpen(); else toast('Hidden patterns is off. What it found stays for when you switch it on again.');
+});
 document.addEventListener('click', (ev) => {
   if (!ev.target.closest || !ev.target.closest('#set-labs2')) return;
   const on = !dialOn(); buzz(12);
@@ -28197,6 +28277,9 @@ function handleBack() {
   //    scrim — the user pressed back and nothing appeared to happen at all.
   const ssh = document.getElementById('sharesheet');
   if (ssh && ssh.classList.contains('on')) { shareSheetClose(); return; }
+  if (window.Rings && Rings.back()) return;   // Your days as rings covers the whole screen
+  if (window.WK && WK.back()) return;   // Your week, told covers the whole screen
+  if (window.HP && HP.back()) return;   // Hidden patterns covers the whole screen
   const svh = document.getElementById('savesheet');
   if (svh && svh.classList.contains('on')) { saveSheetClose(); return; }
   if (dialOn() && !document.querySelector('.copy-modal.on, .drawer.on, .mview.on, .milestone.on, .disc-pop.on') && Dial.back()) return;   // DIAL: its sheet, wall or quick-add menu
@@ -28478,13 +28561,14 @@ function screenRise(sec) {
    (which closes it), on the drawer's scrim and on a toast still work. Capture phase: it runs first. */
 const POP_SEL = '.disc-pop.on, .copy-modal.on, .sharesheet.on, .mview.on, .milestone.on, #tip-ask.on, #ml-sheet.on, .onboard.on, .alarm-overlay.on, .drawer.on, .film, [aria-modal="true"]';
 const POP_ROOT = '.disc-pop, .copy-modal, .sharesheet, .mview, .milestone, #tip-ask, #ml-sheet, .onboard, .alarm-overlay, .drawer, .film';
-function popOpenEl() {
+function popOpenEl() {   // the topmost one, when one opened over another (Rings over All days)
+  let top = null, z = 0;
   for (const el of document.querySelectorAll(POP_SEL)) {
     const root = el.closest(POP_ROOT) || el; if (root.closest('.screen:not(.on)')) continue;   // on a hidden screen
     const cs = getComputedStyle(root);
-    if (cs.display !== 'none' && cs.visibility !== 'hidden') return root;
+    if (cs.display !== 'none' && cs.visibility !== 'hidden' && (!top || (+cs.zIndex || 0) > z)) { top = root; z = +cs.zIndex || 0; }
   }
-  return null;
+  return top;
 }
 function popBlocks(target) {
   const p = popOpenEl(); if (!p || !target || !target.closest) return false;
@@ -29175,10 +29259,9 @@ setTimeout(() => checkReminders(true), 1000);   // catch a reminder you missed w
 // which redraws only if the answer changed. A second listener here redrew Settings on every
 // return — which emptied the feedback box right after the mail-app handoff that promised
 // "your text stays here until you send it".
-setTimeout(() => { refreshAlarmHealth().then(() => {
-  const s = document.getElementById('s-settings');
-  if (s && s.classList.contains('on')) renderSettings();
-}); }, 2500);
+// (The first look, 2.5 s after the start, does the same: it used to redraw always, and a tap in
+// Settings at that moment was lost, because its row was replaced under the finger.)
+setTimeout(recheckAlarmHealth, 2500);
 // Gentle data-safety nudge: local-first means a lost phone = lost data. If there's real
 // data and no backup for 14+ days, remind once a week (toast only — never a blocker).
 setTimeout(() => {
