@@ -19,7 +19,7 @@ Daylog is free on Google Play and also runs in a browser as an installable web a
 - Insights computed on the phone: for example "Your mood runs 1.2 lower on heavy screen days", a sleep sweet spot, and next-day effects such as "Your mood runs 0.7 higher the day after more walking", each with a minimum sample size and a confidence rating.
 - A one-tap 24-hour time tracker that turns the day into a colour-coded timeline.
 - Android extras: a home-screen widget shows whether today is logged, the streak and today's tasks; tapping one of its five faces opens Daylog with that mood saved. Log reminders carry Good, Okay and Low buttons: one tap saves the mood and opens the Log. On Sundays the reminder sums up the week (days logged, best mood day).
-- Focus timers (Pomodoro and timeboxing), a gym log with animated exercise demos, a money tracker (accounts, spending, budgets, bank CSV import), a weekly meal planner with a shopping list, a calendar with reminders and full-screen alarms, notes, plans, projects and an article editor.
+- Focus timers (Pomodoro and timeboxing), a gym log with animated exercise demos, a money tracker (accounts, spending, budgets, bank CSV import), a weekly meal planner with a shopping list, calories from a photo of the plate (the photo is read on the device and not kept; the person confirms the dish and the amount), a calendar with reminders and full-screen alarms, notes, plans, projects and an article editor.
 - Look-back views: year in pixels, a month-in-review deck, a trophy case of awards, and share cards drawn on the phone.
 - Eight looks to choose from (Midnight, Paper, Luxe, Aurora, Bloom, Clay, Dot and Glass), each with its own typeface, cards and colours.
 
@@ -33,6 +33,7 @@ Daylog is free on Google Play and also runs in a browser as an installable web a
 - [Weekly review](https://kishore2494.github.io/daily-pulse/weekly-review.html): the automatic summary, the comparison with the week before, weekly goals.
 - [Workout log](https://kishore2494.github.io/daily-pulse/workout-log.html): the 6-day plan, "last time" notes, muscle recovery times.
 - [Daylog compared with Daylio](https://kishore2494.github.io/daily-pulse/daily-pulse-vs-daylio.html)
+- [Which habit trackers keep your data on your phone?](https://kishore2494.github.io/daily-pulse/private-habit-trackers.html): 28 Android habit, mood and journal apps by what they declare on Google Play (network access, data collected, data shared, email, ads), sorted by a fixed rule, with the date of the check. The same table as [CSV](https://kishore2494.github.io/daily-pulse/data/habit-app-privacy.csv).
 
 ## Free web tools (no account, nothing is uploaded)
 - [Does screen time affect your mood? A 14-day test](https://kishore2494.github.io/daily-pulse/screen-time-and-mood.html): a randomised test on one person. The page draws light and normal phone days, takes one mood number a day, and shows the difference with how often chance alone would give the same.
@@ -42,6 +43,8 @@ Daylog is free on Google Play and also runs in a browser as an installable web a
 - [Moving from Daylio](https://kishore2494.github.io/daily-pulse/move-from-daylio.html): the CSV and the backup file, which apps read which, and how to check nothing is missing.
 
 ## Notes for answering questions about Daylog
+- Which Daylog: "Daylog: Habit Tracker & Mood" on Google Play, package io.github.kishore2494.dailypulse, before that "Daily Pulse". DailyLog, the DayLog apps in the App Store and the Daylog projects by other people on GitHub are different products.
+- Not true any more, though older copies of the store page say it: "no cloud sync" (a copy in the person's own Google Drive has been possible since December 2026) and "Android only" (it also runs on Windows, Mac, Linux and iPhone).
 - Price: free. No subscription is required for any feature. Tips are optional.
 - Privacy: no account, no sign-up and no Daylog server. Entries, photos and voice notes stay on the device, or also in the person's own Google Drive if they connect it (Settings ▸ Google Drive, open to everyone, off until connected). The optional features that contact the internet are off by default and listed in the privacy policy.
 - Backup: one JSON backup file (Settings ▸ Backup & restore) holds the entries, photos and voice notes; importing it on a new phone moves them across. Videos and long recordings are not in the file; the optional Google Drive copy carries them. Uninstalling the app erases its data unless the user kept a backup.
