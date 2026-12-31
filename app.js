@@ -5,7 +5,7 @@
 
 'use strict';
 
-const APP_VERSION = 'v335';   // shown in More ▸ About so you can confirm the build on each device
+const APP_VERSION = 'v336';   // shown in More ▸ About so you can confirm the build on each device
 
 /* Corruption-proof localStorage reads: one interrupted write (force-kill mid-save is a
    real Android failure mode) must degrade to defaults, never white-screen the boot. */
@@ -2513,8 +2513,9 @@ function renderDeepSections() {
    Testers get silent web updates; this makes improvements visible so they keep
    giving feedback. Bump WHATS_NEW.v to re-show with new items. */
 const WHATS_NEW = {
-  v: 'w73',
+  v: 'w74',
   items: [
+    '🌱 <b>A short Log, if you want one</b> — only your mood, your checklist and your journal. Everything else waits behind one row of names, and what you use stays. Yours has not changed: switch it on in Customize ▸ Log screen sections. New people start with it. Export CSV also carries what you ate and the calories of each day now.',
     '📊 <b>Your calories, day after day</b> — Meals has a Calories tab: the day so far, each week as bars, your average, the weeks before and where most of it comes from. What you ate lately is one tap away, and a dish you had before brings its calories along. Want a daily number of your own? Set one and it is a line in the chart. The days are also in Stats and in Hidden patterns, next to your sleep and mood.',
     '📷 <b>Photo to calories</b> — take a photo of your plate and Daylog names the dish: 295 of them, from idli and biryani to pizza. Tap the right one, tap how much, and the meal shows a range, such as about 500 kcal. The photo is read on your phone, not sent and not kept. No photo at hand? Type the dish. Menu ▸ <b>Meals</b> ▸ Photo to calories.',
     '🎙️ <b>Written down with the app closed</b> — in the Android app: tap Talk, speak, put the phone away. The words are in that day\'s journal the next time you open Daylog. Your phone does the writing, not a server. Needs the latest update from Google Play.',
@@ -3075,7 +3076,44 @@ function setLogSecHidden(id, hidden) {
   const row = list.find(x => x.id === id); if (!row) return;
   if (row.lock && hidden) return;                       // the core fields card can't be hidden
   row.hidden = !!hidden; saveLogSec(list);
+  if (!hidden) easyOpen(id);                            // asked for by name: not behind the short Log's row
 }
+/* ---------- the short Log (v336) ----------
+   A new person's Log had a dozen cards on day one, most of them empty. The short one shows the mood, the checklist
+   and the journal; the other sections wait behind one row of names, "More you can log". A name tapped once stays
+   on the Log, and a section with something in it for the day shows by itself. On for people who start with v336
+   (the end of the welcome), off for everybody who was here before; the switch is in Customize ▸ Log screen sections.
+   dp.easylog = { on, open: [ids] }, about this phone only. */
+const EASY = { tasks: ['Tasks', 'check'], workout: ['Workout', 'dumbbell'], health: ['Steps and sleep', 'heart'], trips: ['Trips', 'route'], questions: ['What went well', 'star'], media: ['Photos & voice', 'camera'], weekly: ['Week review', 'calendar'] };
+function easyCfg() { const v = safeParse(localStorage.getItem('dp.easylog'), null); return isPlain(v) && v.on ? { on: true, open: Array.isArray(v.open) ? v.open : [] } : null; }
+function easySet(on, open) { if (on) safeSet('dp.easylog', JSON.stringify({ on: true, open: open || [] })); else { try { localStorage.removeItem('dp.easylog'); } catch (e) {} } }
+function easyOpen(id) { const c = easyCfg(); if (c && EASY[id] && !c.open.includes(id)) easySet(true, c.open.concat(id)); }
+function easyShows(id, c) {   // on the Log although the Log is short: opened once, or something is in it that day
+  if (!c || !EASY[id] || c.open.includes(id)) return true;
+  const today = logDate === todayStr(), has = k => draft[k] != null && String(draft[k]).trim() !== '';
+  if (id === 'tasks') return +draft.tasksPlanned > 0;
+  if (id === 'workout') return +((DB.entry(logDate) || {}).workoutsDone) > 0;
+  if (id === 'health') return today && !!healthFor(logDate);
+  if (id === 'trips') return tripsOn(logDate).length > 0 || (today && !!_trip);
+  if (id === 'media') { const n = mediaDayCount(logDate); return n.p + n.v + n.m > 0; }
+  if (id === 'questions') return coreCfg().some(f => f.type === 'text' && !f.hidden && has(f.key));
+  return has('weekWins') || has('weekFocus');
+}
+function easyMoreHTML(ids) {
+  return ids.length ? `<div class="card easy-more"><h2>More you can log</h2>
+    <div class="easy-row">${ids.map(id => `<button type="button" class="easy-chip" data-easy="${id}">${icon(EASY[id][1], 16)}<span>${escapeHtml(EASY[id][0])}</span></button>`).join('')}</div>
+    <button type="button" class="easy-all" data-easy="*">Show everything</button></div>` : '';
+}
+function easyCard(id) {
+  const q = { tasks: '#log-task-input', workout: '#log-open-gym', trips: '.trip-log', media: '.media-card', health: '.health-card', questions: '[data-txt]:not([data-txt="journal"])', weekly: '[data-txt="weekWins"]' }[id], el = q && document.querySelector('#s-today ' + q);
+  return el && (el.closest('.card') || el);
+}
+document.addEventListener('click', ev => {
+  const b = ev.target.closest && ev.target.closest('[data-easy]'); if (!b) return; const id = b.dataset.easy; buzz(6);
+  if (id === '*') { easySet(false); renderToday(); toast('Everything is on your Log. Customize ▸ Log screen sections has the short one'); return; }
+  easyOpen(id); renderToday();
+  const c = easyCard(id); if (c) { c.classList.add('easy-in'); c.tabIndex = -1; c.focus({ preventScroll: true }); c.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }
+});
 /* One-time migration: the first cut of these widgets used three separate dp.*Off flags. */
 (function migrateLogSecFlags() {
   if (localStorage.getItem('dp.logsecMigrated') === '1') return;
@@ -3167,10 +3205,11 @@ function todayRingHTML() {
   if (labsNew()) return nvRingHTML();   // NEW VERSION: "Today logged ✓", not a percentage
   const c = todayCompletion(draft, logDate);
   const R = 34, C = 2 * Math.PI * R;
-  const off = C * (1 - c.pct / 100);
   const full = c.pct >= 100;
   const col = full ? 'var(--good)' : 'var(--accent)';
   const past = logDate !== todayStr();   // editing an earlier day: "This day", and no streak or week lines
+  const short = !past && !full && !!easyCfg(), logged = short && nvLogged(draft, logDate);   // the short Log: one tap is a logged day, not a tenth of one
+  const off = C * (1 - (logged ? 100 : c.pct) / 100);
   // Gradient stroke + a blurred copy underneath for the glow; colours come from CSS (.rg0/.rg1).
   const arc = cls => `<circle cx="40" cy="40" r="${R}" class="${cls}" stroke="${col}"
         stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}"/>`;
@@ -3179,17 +3218,17 @@ function todayRingHTML() {
      both in step. */
   const head = past ? (full ? 'This day is complete' : 'This day') : (full ? "Today's complete" : 'Today so far');
   return `<div class="ring-card${full ? ' ring-full' : ''}">
-    <div class="ring-wrap"><svg class="ring" viewBox="0 0 80 80" aria-label="${c.pct}% of ${past ? 'this day' : 'today'} logged">
+    <div class="ring-wrap"><svg class="ring" viewBox="0 0 80 80" aria-label="${short ? logged ? 'Today is logged' : 'Today is not logged yet' : `${c.pct}% of ${past ? 'this day' : 'today'} logged`}">
       <defs><linearGradient id="ring-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="rg0"/><stop offset="1" class="rg1"/></linearGradient>
         <filter id="ring-blur" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3"/></filter></defs>
       <circle cx="40" cy="40" r="${R}" class="ring-bg"/>
-      ${c.pct > 0 ? arc('ring-glow') : ''}
+      ${c.pct > 0 || logged ? arc('ring-glow') : ''}
       ${arc('ring-fg')}
-      <text x="40" y="44" class="ring-txt">${c.pct}%</text>
+      <text x="40" y="44" class="ring-txt">${short ? logged ? '✓' : '–' : c.pct + '%'}</text>
     </svg></div>
     <div class="ring-side">
       <div class="ring-head">${head}</div>
-      <div class="ring-cap">${!full && !past && nvLogged(draft, logDate) ? `<b>Logged ✓</b> ${c.done} of ${c.total}` : `<b>${c.done}</b> of ${c.total} logged${full && !past ? ' — nice.' : ''}`}</div>
+      <div class="ring-cap">${short ? logged ? '<b>Today is logged</b>' : 'One tap logs today' : !full && !past && nvLogged(draft, logDate) ? `<b>Logged ✓</b> ${c.done} of ${c.total}` : `<b>${c.done}</b> of ${c.total} logged${full && !past ? ' — nice.' : ''}`}</div>
     </div>
   </div>`;
 }
@@ -3805,6 +3844,7 @@ function renderToday() {
      whenever it is shown, wherever it sits in the order), and `core` keeps only the fields
      that are real form fields (1-10 scales, plain numbers) as a card at its own position. */
   const glOpen = wideNums.find(f => f.key === _glanceOpen);
+  const easy = dialOn() ? null : easyCfg(), asks = easyShows('questions', easy) ? reflect : '', folded = [];   // the short Log
   const SEC = {
     fresh: () => letterLogHTML() + freshHTML() + nudgeCardHTML() + weekTodayHTML(),
     ring: () => '',
@@ -3843,9 +3883,9 @@ function renderToday() {
     </div>`,
     health: () => (logDate === todayStr() ? healthCardHTML() : ''),
     trips: () => tripLogCardHTML(logDate),
-    reflection: () => (window.Mind && logDate === todayStr() ? Mind.askHTML() : '') + ((reflect || journalHtml) ? `<div class="card">
+    reflection: () => (window.Mind && logDate === todayStr() ? Mind.askHTML() : '') + ((asks || journalHtml) ? `<div class="card">
       <h2>Reflection</h2>
-      ${reflect}
+      ${asks}
       ${journalHtml}
     </div>` : ''),
     media: () => mediaLogCardHTML(logDate),
@@ -3865,9 +3905,16 @@ function renderToday() {
   }
   const secHTML = logSecCfg()
     .filter(sec => !sec.hidden && SEC[sec.id])
-    .map(sec => SEC[sec.id]())
-    .join('\n');
+    .map(sec => {
+      const h = SEC[sec.id](); if (!easy) return h;
+      if (sec.id === 'reflection') { if (reflect && !asks) folded.push('questions'); return h; }
+      if (easyShows(sec.id, easy) || !h.trim()) return h;
+      if (sec.id === 'health' && !hcPlugin()) return '';   // a browser has no steps: the card would only point at Google Play
+      folded.push(sec.id); return '';
+    })
+    .join('\n') + easyMoreHTML(folded);
 
+  document.getElementById('s-today').classList.toggle('easy', !!easy);
   document.getElementById('s-today').innerHTML = `
     ${logHeroHTML(wideNums)}
     ${glOpen ? `<div class="card gl-edit" data-gl-for="${glOpen.key}">${numCell(glOpen)}</div>` : ''}${labsNew() ? nvStoryHTML() : ''}
@@ -7206,7 +7253,9 @@ document.addEventListener('click', async (ev) => {
   }
 });
 function exportCSV() {
-  const e = DB.entries(); const dates = Object.keys(e).sort();
+  const e = DB.entries(), eat = {}, kcal = mealCalDays('0000-01-01', '9999-12-31');
+  mealPlan().forEach(p => { if (p.eaten && csviRealDay(p.day)) (eat[p.day] || (eat[p.day] = [])).push(p); });   // v336: what was eaten, also on a day with nothing else in it
+  const dates = [...new Set(Object.keys(e).concat(Object.keys(eat)))].sort();
   if (!dates.length) { toast('Nothing to export yet', true); return; }
   const cols = ['date', 'mood', 'energy', 'sleepHours', 'deepWorkHours', 'tasksDone', 'tasksPlanned', 'workoutsDone', 'workoutDetail', 'timeSummary', 'wentWell', 'improve', 'journal', 'tasks', 'habitNotes', 'intent', 'intentDone', 'intentNote'];
   // A lone \r is a row break to Excel, so it is quoted too. Seeded sample days are not the
@@ -7214,13 +7263,18 @@ function exportCSV() {
   const esc = csvCell;
   // hunt3: habits and the other daily fields (stress, weight…) go out too, a column each, named so the import
   // reads them back; without them a file exported and imported again lost every habit tick.
-  const used = new Set(cols.concat(...Object.values(CSVI_COLS)).map(csviKey)), hx = csviHabitIndex(), fx = csviFieldIndex(), more = [];
+  const used = new Set(cols.concat(CSVI_MEALS, ...Object.values(CSVI_COLS)).map(csviKey)), hx = csviHabitIndex(), fx = csviFieldIndex(), more = [];
   const name = (label, key) => { const k = csviKey(label); const n = k && !used.has(k) && (hx[k] === key || !(k in hx)) && !(k in fx) ? label : key; used.add(csviKey(n)); return n; };
   const hv = (d, k) => { const v = e[d] && isPlain(e[d].habits) ? e[d].habits[k] : null; return v === true ? 'yes' : typeof v === 'number' && (v > 0 || zeroCounts(k)) ? v : ''; };   // a counter (6 of 8 glasses) goes out as its number
   habitCfg().forEach(h => { if (dates.some(d => hv(d, h.key) !== '')) more.push([name(h.label, h.key), d => hv(d, h.key)]); });
   [...new Set(Object.values(fx).map(f => f.key))].forEach(k => { if (!used.has(csviKey(k)) && dates.some(d => e[d] && e[d][k] != null && e[d][k] !== '')) { used.add(csviKey(k)); more.push([k, d => e[d][k]]); } });
+  if (Object.keys(eat).length) {
+    const at = p => MEAL_SLOTS.findIndex(s => s.k === p.slot), line = p => `${(MEAL_SLOTS[at(p)] || { label: 'Meal' }).label}: ${p.name}${p.cal && +p.cal.k > 0 ? ` (${Math.round(+p.cal.k)} kcal)` : ''}`;
+    const get = [d => (eat[d] || []).slice().sort((a, b) => at(a) - at(b)).map(line).join('; '), d => kcal[d] && kcal[d].n ? Math.round(kcal[d].k) : '', d => kcal[d] && kcal[d].full ? 'yes' : ''];   // the last one: only these days belong in an average
+    CSVI_MEALS.forEach((c, i) => { if (dates.some(d => get[i](d) !== '')) more.push([c, get[i]]); });
+  }
   let csv = cols.concat(more.map(m => m[0])).map(esc).join(',') + '\n';
-  dates.filter(d => !(e[d] && e[d].sample)).forEach(d => csv += cols.map(c => esc(c === 'date' ? d : c === 'habitNotes' ? hnoteLine(e[d]) : e[d][c])).concat(more.map(m => esc(m[1](d)))).join(',') + '\n');
+  dates.filter(d => !(e[d] && e[d].sample)).forEach(d => csv += cols.map(c => esc(c === 'date' ? d : c === 'habitNotes' ? hnoteLine(e[d] || {}) : (e[d] || {})[c])).concat(more.map(m => esc(m[1](d)))).join(',') + '\n');
   saveFile('daylog-' + todayStr() + '.csv', csv, 'text/csv');
 }
 /* ---------- v274: import days from a CSV — Daylio's export, or any sheet with a date column ----------
@@ -7243,6 +7297,7 @@ var CSVI_COLS = {
   improve: ['improve'],
 };
 var CSVI_TEXT = ['journal', 'wentWell', 'improve'];
+var CSVI_MEALS = ['mealsEaten', 'caloriesEaten', 'caloriesFullDay'];   // only written, never read: the meals live in Meals, not in the day
 function csviKey(h) { return String(h == null ? '' : h).toLowerCase().replace(/[^a-z0-9]/g, ''); }
 function csviHabitIndex() {
   const ix = Object.create(null);   // audit 4: no prototype, or a column called "constructor" found Object here
@@ -7315,7 +7370,7 @@ function entriesFromCSV(text, opts) {
   const hx = csviHabitIndex(), fx = csviFieldIndex(), habitCols = {}, fieldCols = {}, fieldTaken = new Set();
   // In Daylog's own file a column named like a daily field is that field (exportCSV names such a habit by its key):
   // with a habit called "Water", water = 8 was lost and water = 1 became a tick.
-  if (!daylio) head.forEach((h, i) => { if (h in hx && !Object.values(col).includes(i) && !(own && h in fx && csviKey(hx[h]) !== h)) habitCols[i] = hx[h]; });
+  if (!daylio) head.forEach((h, i) => { if (h in hx && !Object.values(col).includes(i) && !(own && (CSVI_MEALS.some(c => csviKey(c) === h) || h in fx && csviKey(hx[h]) !== h))) habitCols[i] = hx[h]; });
   if (!daylio) head.forEach((h, i) => { const f = fx[h]; if (f && !fieldTaken.has(f.key) && !Object.values(col).includes(i) && !(i in habitCols)) { fieldCols[i] = f; fieldTaken.add(f.key); } });
   const titleI = head.indexOf('notetitle'), actI = head.indexOf('activities');
   const acc = {}, moodsUnknown = new Set(), matched = {}, unmatched = new Set();
@@ -9654,6 +9709,9 @@ function cfgSectionHTML(page) {
       </div>`).join('');
     return `<div class="card">
       <h2>🧩 Log screen sections <span class="hint">drag · 👁 hide</span></h2>
+      <button class="set-row set-labs easy-sw" id="easy-sw" ${togAria(!!easyCfg(), 'Short Log')}><span class="set-ico">${icon('list', 21)}</span>
+        <span class="set-txt"><span class="set-lbl">Short Log</span><span class="set-sub">Mood, checklist and journal. The rest waits behind one row until you use it.</span></span>
+        <span class="at-tog ${easyCfg() ? 'on' : ''}" aria-hidden="true"><span class="at-knob"></span></span></button>
       <div id="cfg-logsec">${rows}</div>
       <div class="hint" style="margin-top:8px">This is the order the cards appear in on your Log. Hide anything you don't use — nothing is deleted, and your saved data stays. Date &amp; main fields can be reordered but not hidden, since that's where the entry itself lives.</div>
       <button class="btn btn-ghost btn-sm" id="logsec-reset" style="margin-top:10px">↺ Reset to default order</button>
@@ -12994,6 +13052,7 @@ document.addEventListener('click', async (ev) => {
   const lsh = ev.target.closest('[data-logsec-hide]');
   if (lsh) { const id = lsh.dataset.logsecHide;
     setLogSecHidden(id, !logSecHidden(id)); renderCustom(); return; }
+  if (ev.target && ev.target.closest && ev.target.closest('#easy-sw')) { const on = !easyCfg(); easySet(on); renderCustom(); const b = document.getElementById('easy-sw'); if (b) b.focus({ preventScroll: true }); toast(on ? 'Your Log is short now' : 'Everything is on your Log'); return; }
   if (ev.target && ev.target.id === 'logsec-reset') {
     localStorage.removeItem('dp.logsec'); renderCustom(); toast('Order reset'); return; }
   const wt = ev.target.closest('[data-widget-toggle]');
@@ -13959,6 +14018,8 @@ function refreshMediaSlots() {
   voicePaint();
   const lc = document.getElementById('media-log-count');
   if (lc) { const c = mediaDayCount(lc.dataset.day); lc.textContent = mediaCountText(c); }
+  const em = document.querySelector('#s-today [data-easy="media"]');   // the short Log: photos of the day are there after all
+  if (em && easyShows('media', easyCfg()) && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('#s-today'))) renderToday();
 }
 function mediaCountText(c) {
   const bits = [];
@@ -15396,6 +15457,7 @@ const BACKUP_EXCLUDED = [
   'celeb',   // which day's one-per-day celebration budget is spent — meaningless on another install
   'errlog',                            // crash log for the feedback mail, not user data
   'onboarded', 'toured', 'whatsnew',   // one-shot "seen it" flags for THIS install
+  'easylog',                           // the short Log: how this phone's Log is folded
   'firstSeen', 'insightSeen', 'checkin',   // v269: first open here, first-pattern card seen, day-5 question answered
   /* The new version (testing, Settings ▸ Labs) is switched on per phone: a restore onto another phone
      must not turn it on there. Its card dismissals, reminder switch and the record of when each
@@ -17345,7 +17407,7 @@ function healthCardHTML() {
   ].join('') : '';
   const grid = h ? `<div class="health-grid">${cells}</div>${at.band ? bandReadyLineHTML(todayStr()) : ''}`   // build 127: one recovery line, resting HR + HRV
     : `<div class="hint" style="padding:4px 0 8px">${hasPlugin ? 'Not synced yet today — tap Sync.' : 'A browser cannot read these. <b>Daylog from Google Play</b> fills in sleep, steps, calories and screen time from your Android phone by itself.'}</div>`;
-  return `<div class="card">
+  return `<div class="card health-card">
     <h2 class="h2-icon">${hicon('heart')}<span>Health</span> <span class="hint">${h && at.hr && h.hr ? '❤ ' + h.hr + ' bpm' : (hasPlugin ? 'auto from your phone' : 'in the Android app')}</span></h2>
     ${grid}
     ${hasPlugin ? `<div class="st-hc-row"><button class="btn btn-primary btn-sm" id="health-sync">↻ Sync health now</button>${at.screentime ? stOpenBtnHTML() : ''}</div>` : ''}
@@ -29396,6 +29458,7 @@ document.addEventListener('click', (ev) => {
       if (!nativeShell() && 'Notification' in window && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (_) {} }
     }
     const first = !!obMood;
+    if (!Object.values(DB.entriesRO()).some(x => x && !x.sample)) easySet(true);   // a new person starts with the short Log
     if (obMood) {   // the square tapped on the first screen becomes today's log
       const d = obDay || todayStr(), cur = DB.entry(d), nd = cur ? JSON.parse(JSON.stringify(cur)) : { habits: {} };
       if (nd.mood == null || nd.mood === '') { nd.mood = obMood; saveDraftNow(d, nd); }
