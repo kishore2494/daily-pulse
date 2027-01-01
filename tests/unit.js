@@ -60,6 +60,7 @@
   // ---- barChart ----
   ok('barChart empty → placeholder', /No data|empty/i.test(barChart([{ x: 'a', y: null }], '#000')));
   ok('barChart draws svg', /<svg/.test(barChart([{ x: 'a', y: 5 }], '#000', { max: 10 })));
+  ok('barChart says its numbers to a screen reader', /role="img" aria-label="Bar chart from [^"]+ to [^"]+: lowest 3, highest 8.5, last 4"/.test(barChart([{ x: '2026-01-01', y: 3 }, { x: '2026-01-02', y: 8.5 }, { x: '2026-01-03', y: 4 }], '#000')), barChart([{ x: '2026-01-01', y: 3 }, { x: '2026-01-02', y: 8.5 }, { x: '2026-01-03', y: 4 }], '#000').slice(0, 160));
 
   // ---- coreCfg backfill flags ----
   const cc = coreCfg();
@@ -1487,6 +1488,25 @@
     ok('hnotes: two notes under one stamp pick the same on both phones', mergeHnotes(T1, T2, {}).hnotes.workout === mergeHnotes(T2, T1, {}).hnotes.workout);
   }
 
+  // ---- v338: the focus finds its button again after a redraw (keyboard and screen readers) ----
+  {
+    const h = document.createElement('div'); document.body.appendChild(h);
+    const rects = Element.prototype.getClientRects; Element.prototype.getClientRects = function () { return [1]; };   // jsdom has no layout
+    const noCSS = typeof CSS === 'undefined'; if (noCSS) window.CSS = { escape: s => String(s) };   // nor CSS.escape
+    try {
+      h.innerHTML = '<button data-a="1">one</button><button data-a="2">two</button><button id="fx">three</button>';
+      const f2 = focusAgain(h.children[1], h), f3 = focusAgain(h.children[2], h);
+      h.innerHTML = '<button data-a="2">two</button><button data-a="1">one</button><button id="fx">three</button>';
+      ok('focus: the same button, wherever it stands now', f2(h) === h.children[0] && f3(h) === h.children[2]);
+      h.innerHTML = '<button data-a="7">earlier</button><button data-a="8">later</button>';
+      ok('focus: its new value does not matter (an "Earlier year" button)', f2(h) === h.children[1]);
+      h.innerHTML = '<button data-b="1">x</button><button data-b="2" disabled>y</button><button data-b="3">z</button>';
+      ok('focus: a card that is gone gives it to the control that took its place', f2(h) === h.children[2]);
+      h.innerHTML = '';
+      ok('focus: nothing left, nothing focused', f2(h) === undefined);
+    } finally { Element.prototype.getClientRects = rects; h.remove(); if (noCSS) delete window.CSS; }
+  }
+
   // ---- v281: Year in pixels moves between years ----
   {
     const eSnap = localStorage.getItem('dp.entries');
@@ -1500,6 +1520,7 @@
       ok('yp: this year offers ‹ to 2024', !!back && /in pixels/.test(host.textContent));
       back.click();
       ok('yp: ‹ shows 2024 with its days', /2024 in pixels/.test(host.textContent) && /15 days/.test(host.textContent) && ypYear === 2024, host.textContent.slice(0, 120));
+      ok('yp: a screen reader hears the year in numbers', /role="img" aria-label="2024 in pixels: 15 days with a mood, average 6\.0, Feb 6\.0"/.test(host.innerHTML), (host.querySelector('.yp-grid') || { outerHTML: '' }).outerHTML.slice(0, 140));
       host.remove(); ypYear = null;
     } finally { if (eSnap == null) localStorage.removeItem('dp.entries'); else localStorage.setItem('dp.entries', eSnap); }
   }
@@ -3631,6 +3652,7 @@
 
       // dropping a habit re-renders, and must not reset the reminder the person just set
       rt.value = '20:30';
+      ok('the welcome: its habits can be ticked with the keyboard and say so', chips[0].getAttribute('role') === 'checkbox' && chips[0].tabIndex === 0 && chips[0].getAttribute('aria-checked') === 'true');
       const dropKey = chips[0].dataset.obHabit;
       chips[0].click();
       ok('tapping a habit drops it', obHideH.has(dropKey) && !ob.querySelector(`[data-ob-habit="${dropKey}"]`).classList.contains('on'));
@@ -6072,6 +6094,149 @@
     }
   })();
 
+  // ---- v338: a damaged store is put aside and what still reads comes back; it is never written over ----
+  (function () {
+    const day = (i, t) => ({ mood: 1 + i % 10, journal: t || 'Day ' + i + ', "quoted" \\ {brace} [x], தமிழ்', habits: { gym: 1 }, list: [1, [2, 3]] });
+    const all = {}; for (let i = 1; i <= 28; i++) all['2026-02-' + String(i).padStart(2, '0')] = day(i);
+    const raw = JSON.stringify(all), J = JSON.stringify;
+    ok('rescue: a whole text gives everything back', J(salvageJSON(raw).v) === raw && salvageJSON(raw).n === 28);
+    let bad = 0, least = 99;
+    for (let c = 1; c < raw.length; c++) {   // cut at every single place
+      let g; try { g = salvageJSON(raw.slice(0, c)); } catch (e) { bad++; continue; }
+      const ks = Object.keys(g.v), whole = Object.keys(all).filter(k => raw.indexOf('"' + k + '":') + J(k).length + 1 + J(all[k]).length <= c);
+      if (!whole.every(k => J(g.v[k]) === J(all[k])) || ks.length > whole.length + 1) bad++;
+      if (c > raw.length / 2) least = Math.min(least, ks.length);
+    }
+    ok('rescue: cut at any place, every day before the cut comes back whole', bad === 0 && least >= 13, { bad, least });
+    const cutIn = raw.indexOf('Day 28') + 4, part = salvageJSON(raw.slice(0, cutIn)).v['2026-02-28'];
+    ok('rescue: a day cut inside its text keeps the words up to there', part && part.mood === all['2026-02-28'].mood && part.journal === 'Day ', part);
+    const mid = raw.indexOf('"2026-02-10"') + 30, holed = raw.slice(0, mid) + '\u0000"\u0001}{' + raw.slice(mid + 9), h = salvageJSON(holed);
+    ok('rescue: garbled in the middle, the days after it come back too', J(h.v['2026-02-09']) === J(all['2026-02-09']) && J(h.v['2026-02-28']) === J(all['2026-02-28']) && h.n >= 26, h.n);
+    const quote = raw.slice(0, mid) + '"' + raw.slice(mid), qv = salvageJSON(quote);
+    ok('rescue: one stray quote costs one day, not all the days after it', qv.n >= 27 && J(qv.v['2026-02-11']) === J(all['2026-02-11']) && J(qv.v['2026-02-28']) === J(all['2026-02-28']), qv.n);
+    ok('rescue: the same for one stray bracket', ['{', '[', '}', ']'].every(c => { const r = salvageJSON(raw.slice(0, mid) + c + raw.slice(mid)); return r.n >= 27 && J(r.v['2026-02-28']) === J(all['2026-02-28']) && Object.keys(r.v).every(k => /^2026-02-\d\d$/.test(k)); }));
+    let few = 99, odd = 0;
+    ['"', '{', ']', '}', '\u0000', '\\', '},"mood":9}'].forEach((c, n) => { for (let i = 1 + n; i < raw.length; i += 11) { const r = salvageJSON(raw.slice(0, i) + c + raw.slice(i), true), ks = Object.keys(r.v); few = Math.min(few, ks.filter(k => J(r.v[k]) === J(all[k])).length); if (!ks.every(k => all[k])) odd++; } });
+    ok('rescue: one wrong character anywhere costs at most two days, and brings no day that never was', few >= 26 && odd === 0, { few, odd });
+    ok('rescue: a list goes on after a stray quote too', J(salvageJSON('[{"id":"a","t":"x"},{"id":"b","t":"y"z"},{"id":"c","t":"w"},{"id":"d"}]').v.map(x => x.id).filter(x => x !== 'b')) === J(['a', 'c', 'd']));
+    ok('rescue: dates inside another part are not taken for days', Object.keys(salvageJSON('{"days":{"2026-01-01":{"a":1},"2026-01-02":{"a":2},"2026-01-03":{"a').v).join() === 'days');
+    ok('rescue: a number cut off is left out, not made into another one', J(salvageJSON('{"2026-01-01":{"mood":4,"sleepHours":7.2').v) === '{"2026-01-01":{"mood":4}}' && J(salvageJSON('{"2026-01-01":{"journal":"at 7.2').v) === '{"2026-01-01":{"journal":"at 7.2"}}');
+    ok('rescue: a yes or no at the very end stays', J(salvageJSON('{"2026-01-01":{"mood":4,"done":true').v) === '{"2026-01-01":{"mood":4,"done":true}}');
+    ok('rescue: a list of words and one of settings go on after a stray quote', J(salvageJSON('["one","tw"o","three","four"]').v) === '["one","three","four"]' && J(salvageJSON('{"a":1,"b":"x"y","c":3,"d":4}').v) === '{"a":1,"c":3,"d":4}');
+    ok('rescue: half a time block is left out, or it would run until today', J(salvageJSON('[{"id":"a","act":"work","start":1,"end":2},{"id":"b","act":"work","start":3,"en').v) === '[{"id":"a","act":"work","start":1,"end":2}]');
+    ok('rescue: a list gives back its whole items', J(salvageJSON('[{"id":"a","t":"x,y"},{"id":"b","n":[1,2]},{"id":"c","t":"zz').v) === J([{ id: 'a', t: 'x,y' }, { id: 'b', n: [1, 2] }, { id: 'c', t: 'zz' }]));
+    ok('rescue: nothing readable gives nothing, and no prototype is touched', salvageJSON('{"2026-').n === 0 && salvageJSON('xx').n === 0 && salvageJSON('').n === 0
+      && salvageJSON('{"__proto__":{"evil":1},"a":1').v.evil === undefined && ({}).evil === undefined);
+
+    const keep = {}; ['dp.entries', 'dp.tasks', 'dp.timelog'].forEach(k => { keep[k] = localStorage.getItem(k); });
+    const setW = Storage.prototype.setItem, was = _rescued, toastW = window.toast, gone = () => Object.keys(localStorage).filter(k => !k.indexOf('dp.damaged.')).forEach(k => localStorage.removeItem(k));
+    try {
+      window.toast = () => {}; gone(); _rescued = null;
+      localStorage.setItem('dp.entries', raw); localStorage.setItem('dp.tasks', '[{"id":"t1","text":"[a}"}]'); localStorage.setItem('dp.timelog', '[]');
+      ok('rescue: sound stores are left as they are', rescueStores() === null && localStorage.getItem('dp.entries') === raw && damagedKeys().length === 0);
+      const cut = raw.slice(0, raw.indexOf('"2026-02-20"') + 5);
+      localStorage.setItem('dp.entries', cut); localStorage.setItem('dp.tasks', '[{"id":"t1","text":"one"},{"id":"t2","te');
+      const r = rescueStores();
+      ok('rescue: a cut diary is back without its last day, and the original is kept', r && r.days === 19 && r.other === 1 && Object.keys(DB.entries()).length === 19 && localStorage.getItem('dp.damaged.entries') === cut, r);
+      ok('rescue: a cut list keeps its items', DB.tasks().map(x => x.id).join().indexOf('t1') === 0 && localStorage.getItem('dp.damaged.tasks') !== null);
+      ok('rescue: the notice names the days, Settings shows the copy, and it is not in a backup', /19 days could be read and are back/.test(rescuedText(r)) && /damaged-save/.test(damagedCardHTML()) && !/damaged/.test(Object.keys(backupBlob()).join()));
+      ok('rescue: a second start finds nothing new', (_rescued = null, rescueStores() === null));
+      localStorage.setItem('dp.entries', cut.slice(0, 900)); _rescued = null; rescueStores();
+      ok('rescue: a second damage keeps its own copy', localStorage.getItem('dp.damaged.entries') === cut && localStorage.getItem('dp.damaged.entries+') === cut.slice(0, 900));
+      ok('rescue: a small store garbled in the middle is found as well', (() => { localStorage.setItem('dp.tasks', '[{"id":"t1","text":"Pay rent"},\u0000\u0000{"id":"t2","text":"Call mum"}]'); _rescued = null; const r3 = rescueStores(); return r3 && r3.other === 1 && DB.tasks().some(x => x.id === 't1'); })());
+      const fb = localStorage.getItem('dp.fbDraft'); localStorage.setItem('dp.fbDraft', '[1] The timer stops. [2] Colours'); _rescued = null;
+      ok('rescue: a text that only looks like a list is left alone', rescueStores() === null && localStorage.getItem('dp.fbDraft') === '[1] The timer stops. [2] Colours');
+      if (fb == null) localStorage.removeItem('dp.fbDraft'); else localStorage.setItem('dp.fbDraft', fb);
+      gone(); localStorage.setItem('dp.entries', cut); _rescued = null;
+      Storage.prototype.setItem = function (k, v) { if (!k.indexOf('dp.damaged.') && v.length > 99) throw new Error('QuotaExceeded'); return setW.call(this, k, v); };
+      localStorage.setItem('dp.tasks', '[{"id":"t1","text":"Pay"},{"id":"t2","text":"Ca"ll' + 'x'.repeat(99) + '"},{"id":"t3","text":"Go"}]');
+      const r4 = rescueStores();
+      ok('rescue: …the small lists read as well while they wait', DB.tasks().map(x => x.id).join() === 't1,t3' && DB.saveTasks([]) === false, DB.tasks());
+      ok('rescue: no room for a copy: the original stays, the readable days are shown, and nothing is saved over it', r4 && r4.nocopy && localStorage.getItem('dp.entries') === cut && Object.keys(DB.entries()).length === 19 && DB.entry('2026-02-05').mood === 6 && DB.putEntry('2026-02-05', { mood: 1 }) === false && localStorage.getItem('dp.entries') === cut, r4);
+      ok('rescue: …and Settings says so and offers a file', /Save the original/.test(damagedCardHTML()) && /until you decide/.test(rescuedToast(r4)));
+      _aside.forEach(rescueWrite); _aside.length = 0;
+      ok('rescue: …going on writes what reads', Object.keys(JSON.parse(localStorage.getItem('dp.entries'))).length === 19 && !_storeLocked.size && !_salvaged.size);
+      Storage.prototype.setItem = setW; gone(); localStorage.setItem('dp.entries', '{"2026-02'); _rescued = null;
+      Storage.prototype.setItem = function (k, v) { if (!k.indexOf('dp.damaged.')) throw new Error('QuotaExceeded'); return setW.call(this, k, v); };
+      rescueStores();
+      ok('rescue: nothing readable and no room for a copy: the store is left alone and refuses a save', _rescued.nocopy && safeSet('dp.entries', '{}') === false && localStorage.getItem('dp.entries') === '{"2026-02');
+      Storage.prototype.setItem = setW; _storeLocked.clear(); _salvaged.clear(); _aside.length = 0; _rescued = null; const r2 = rescueStores();
+      ok('rescue: with room again the text goes aside and a new diary can start', r2 && r2.days === 0 && localStorage.getItem('dp.entries') === null && safeSet('dp.entries', '{}') === true && /None could be read/.test(rescuedText(r2)));
+    } finally {
+      Storage.prototype.setItem = setW; _storeLocked.clear(); _salvaged.clear(); _aside.length = 0; gone(); _rescued = was; window.toast = toastW;
+      Object.keys(keep).forEach(k => { if (keep[k] == null) localStorage.removeItem(k); else localStorage.setItem(k, keep[k]); });
+    }
+  })();
+
+  // ---- v338: words that did not fit on a full phone stay in the Log until they do ----
+  (function () {
+    const snap = localStorage.getItem('dp.entries'), setW = Storage.prototype.setItem, dateW = logDate, toastW = window.toast, d1 = '2026-03-03', d2 = '2026-03-04';
+    let full = false;
+    try {
+      window.toast = () => {}; flushAutosave();
+      localStorage.setItem('dp.entries', JSON.stringify({ [d1]: { mood: 4, journal: 'old', habits: { gym: 1 } } }));
+      Storage.prototype.setItem = function (k, v) { if (full && k === 'dp.entries') throw new Error('QuotaExceeded'); return setW.call(this, k, v); };
+      logDate = d1; loadDraft(); full = true;
+      draft.journal = 'new words'; autosaveDraft(); flushAutosave();
+      ok('full phone: the save is known to have failed', DB.entry(d1).journal === 'old' && _unsaved.has(d1));
+      logDate = d2; loadDraft(); ok('full phone: another day opens empty', !draft.journal);
+      logDate = d1; loadDraft();
+      ok('full phone: back on the day, the words are still there', draft.journal === 'new words' && draft.mood === 4, draft);
+      draft.energy = 7; autosaveDraft(); flushAutosave();
+      ok('full phone: a second failed save loses nothing', draft.journal === 'new words' && draft.energy === 7 && _unsaved.has(d1));
+      const e = DB.entries(); e[d1].stress = 3; full = false; DB.saveEntries(e); full = true;   // another screen wrote the day meanwhile
+      full = false; logDate = d2; loadDraft(); logDate = d1; loadDraft(); flushAutosave();
+      const got = DB.entry(d1);
+      ok('full phone: with room again it is stored, with what came in between', got.journal === 'new words' && got.energy === 7 && got.stress === 3 && got.mood === 4 && !_unsaved.has(d1), got);
+      // from Home, a habit note, the widget: a whole copy of the day, without a base
+      const put = o => { full = false; const x = DB.entries(); x[d1] = Object.assign({}, x[d1], o); DB.saveEntries(x); }, copyOf = f => { const c = JSON.parse(JSON.stringify(DB.entry(d1))); f(c); return c; };
+      put({ journal: 'old words', energy: 5 }); logDate = d2; loadDraft(); full = true;
+      saveDraftNow(d1, copyOf(c => { c.habits.read = true; c.habitsAt = { read: 5 }; }));
+      put({ journal: 'NEWER words' }); logDate = d1; loadDraft(); flushAutosave();
+      ok('full phone: a tick from Home that waited does not bring the old day back', DB.entry(d1).journal === 'NEWER words' && DB.entry(d1).habits.read === true && !_unsaved.has(d1), DB.entry(d1));
+      full = true; draft.journal = 'typed on a full phone'; autosaveDraft(); flushAutosave();
+      saveDraftNow(d1, copyOf(c => { c.mood = 9; }));
+      ok('full phone: words from the Log and a mood from Home wait together', _unsaved.get(d1).journal === 'typed on a full phone' && _unsaved.get(d1).mood === 9);
+      full = false; saveDraftNow(d1, copyOf(c => { c.energy = 2; }));
+      const both = DB.entry(d1); ok('full phone: …and are stored together with the next save', both.journal === 'typed on a full phone' && both.mood === 9 && both.energy === 2 && both.habits.read === true && !_unsaved.has(d1), both);
+    } finally {
+      full = false; Storage.prototype.setItem = setW; _unsaved.clear(); clearTimeout(_autosaveTimer); _autosaveTimer = null; _pendingSave = null;
+      if (snap == null) localStorage.removeItem('dp.entries'); else localStorage.setItem('dp.entries', snap);
+      logDate = dateW; loadDraft(); window.toast = toastW;
+    }
+  })();
+
+  // ---- v338: a link can ring the alarm, but not put its own words on the screen ----
+  (function () {
+    const r = localStorage.getItem('dp.reminders'), e = localStorage.getItem('dp.events');
+    try {
+      localStorage.setItem('dp.reminders', JSON.stringify([{ id: 'r1', label: 'Drink water', time: '09:00', enabled: true }]));
+      localStorage.setItem('dp.events', JSON.stringify([{ id: 'e1', label: 'Dentist', date: '2026-12-01', time: '10:00' }]));
+      ok('alarm link: your own names show, others do not', alarmLabel('Drink water') === 'Drink water' && alarmLabel('📌 Dentist') === '📌 Dentist'
+        && alarmLabel('Your account is locked, call 123') === 'Reminder' && alarmLabel('') === 'Reminder' && alarmLabel(null) === 'Reminder');
+    } finally { if (r == null) localStorage.removeItem('dp.reminders'); else localStorage.setItem('dp.reminders', r); if (e == null) localStorage.removeItem('dp.events'); else localStorage.setItem('dp.events', e); }
+    ok('start link: only the app\'s own screens open', !Object.prototype.hasOwnProperty.call(RENDER, 'constructor') && !Object.prototype.hasOwnProperty.call(RENDER, '__proto__') && Object.prototype.hasOwnProperty.call(RENDER, 'settings'));
+  })();
+
+  // ---- v338: an old engine is named once, a current one never ----
+  (function () {
+    const C = window.CSS, was = localStorage.getItem('dp.oldEngine');
+    try {
+      window.CSS = { supports: () => true }; ok('old engine: a current one says nothing', oldEngineNote() === '');
+      window.CSS = { supports: () => false }; localStorage.removeItem('dp.oldEngine'); const t = oldEngineNote();
+      ok('old engine: named once', /old \(version/.test(t) && oldEngineNote() === '', t);
+    } finally { window.CSS = C; if (was == null) localStorage.removeItem('dp.oldEngine'); else localStorage.setItem('dp.oldEngine', was); }
+  })();
+
+  // ---- v338: Excel's plain "CSV" on Windows is Windows-1252 ----
+  (function () {
+    const w = new Uint8Array([100, 97, 116, 101, 44, 106, 10, 50, 44, 99, 97, 102, 0xe9, 32, 0x80, 53, 32, 0xfc, 98, 101, 114]);   // date,j / 2,café €5 über
+    ok('csv windows: café, € and ü read right', csvDecode(w.buffer) === 'date,j\n2,café €5 über', csvDecode(w.buffer));
+    const u = new TextEncoder().encode('naïve café, தமிழ்'), one = new Uint8Array(u.length + 1); one.set(u); one[u.length] = 0xe9;
+    ok('csv windows: a \ufffd that is really in the file does not count', csvDecode(new TextEncoder().encode('caf\ufffd cr\u00e8me \ufffd\ufffd').buffer) === 'caf\ufffd cr\u00e8me \ufffd\ufffd');
+    ok('csv windows: UTF-8 with one broken byte stays UTF-8', /^naïve café, தமிழ்/.test(csvDecode(one.buffer)));
+  })();
+
   // ---- open322: a CSV saved by Excel as "Unicode text" (UTF-16 with a byte order mark) reads right ----
   (function () {
     const txt = 'date\tmood\tjournal\r\n2026-12-01\t7\tதமிழ் café 😀\r\n', want = JSON.stringify([['date', 'mood', 'journal'], ['2026-12-01', '7', 'தமிழ் café 😀']]);
@@ -6738,6 +6903,27 @@
       const r = restoreItems([{ id: 'a', v: 2 }, { id: 'c', v: 1 }, { id: 'd', v: 1 }], before, new Set(['b']));
       ok('restoreItems: the deleted item returns where it was, later edits and additions are kept',
         r.map(x => x.id + x.v).join() === 'a2,b1,c1,d1', JSON.stringify(r));
+
+      // review 7: five deletes were one tap with no way back
+      (function () {
+        const K = ['dp.timelog', 'dp.timelogDel', 'dp.events', 'dp.docs', 'dp.fintx', 'dp.finaccts', 'dp.tlDirty'], was = K.map(k => localStorage.getItem(k)), d0 = new Date(todayStr() + 'T00:30:00').getTime();
+        const press = (scr, attr, v) => { const b = document.createElement('button'); b.setAttribute(attr, v); document.getElementById(scr).appendChild(b); b.click(); b.remove(); };
+        try {
+          DB.saveTimelog([{ id: 's1', act: 'work', start: d0, end: d0 + 6e5, upd: 5 }, { id: 's2', act: 'read', start: d0 + 6e5, end: d0 + 12e5, upd: 5 }]); navigateTo('time'); ttSelSeg = 's1'; press('s-time', 'id', 'seg-del');
+          ok('undo: a deleted time block', DB.timelog().length === 1 && timelogDels().s1 > 0 && !!undo()); undo().click();
+          const s1 = DB.timelog().find(x => x.id === 's1'); ok('undo: …comes back as it was, newer than its own deletion', !!s1 && s1.end === d0 + 6e5 && s1.upd > 5 && !timelogDels().s1, [s1, timelogDels()]);
+          DB.saveTimelog([{ id: 'r1', act: 'work', start: Date.now() - 6e4, end: null, upd: 5 }]); ttSelSeg = 'r1'; press('s-time', 'id', 'seg-del'); DB.saveTimelog([{ id: 'r2', act: 'read', start: Date.now() - 1e3, end: null, upd: 6 }]); undo().click();
+          ok('undo: a running block that comes back after another was started is not a second running one', DB.timelog().filter(x => x.end == null).map(x => x.id).join() === 'r2' && DB.timelog().length === 2, DB.timelog());
+          DB.saveEvents([{ id: 'e1', date: todayStr(), time: '', label: 'Dentist', alarm: false }]); navigateTo('cal'); press('s-cal', 'data-ev-del', 'e1'); ok('undo: a deleted event', DB.events().length === 0); undo().click(); ok('undo: …comes back', DB.events().map(x => x.label).join() === 'Dentist');
+          DB.saveReminders([{ id: 'm1', time: '21:00', label: 'Log my day', enabled: true }]); navigateTo('settings'); press('s-settings', 'data-rem-del', 'm1'); ok('undo: a deleted reminder', DB.reminders().length === 0); undo().click(); ok('undo: …comes back', DB.reminders().map(x => x.time).join() === '21:00');
+          finSaveTx([{ id: 'x1', ac: 'a1', d: todayStr(), t: 'out', amt: 20 }, { id: 'x2', ac: 'a1', d: todayStr(), t: 'out', amt: 5 }]); navigateTo('money'); press('s-money', 'data-mn-tx-del', 'x1'); ok('undo: a deleted money record', finTx().map(x => x.id).join() === 'x2'); undo().click(); ok('undo: …comes back where it was', finTx().map(x => x.id).join() === 'x1,x2');
+          DB.saveDocs([{ id: 'd1', title: 'T', blocks: [{ id: 'b1', t: 'p', text: 'one' }, { id: 'b2', t: 'p', text: 'two' }, { id: 'b3', t: 'p', text: '' }], created: todayStr(), updated: '2026-01-01T00:00:00.000Z' }]); navigateTo('write'); curDoc = 'd1'; renderWrite();
+          press('s-write', 'data-blkdel', 'b1'); ok('undo: a deleted paragraph', DB.docs()[0].blocks.map(x => x.id).join() === 'b2,b3'); undo().click(); ok('undo: …comes back in its place', DB.docs()[0].blocks.map(x => x.id).join() === 'b1,b2,b3');
+          const t = document.getElementById('toast'); t.innerHTML = ''; press('s-write', 'data-blkdel', 'b3'); ok('undo: an empty one goes without a word', !undo() && DB.docs()[0].blocks.length === 2); curDoc = null;
+        } finally { K.forEach((k, i) => was[i] == null ? localStorage.removeItem(k) : localStorage.setItem(k, was[i])); ttSelSeg = null; }
+      })();
+      ok('a tag is found as before, with and without one in the text', hasTag('Walk #calm.', '#calm') && hasTag('#Calm', '#calm') && !hasTag('#calmness', '#calm') && !hasTag('calm', '#calm') && !hasTag('', '#calm') && hasTag('#தமிழ் day', '#தமிழ்') && !hasTag('#தமிழ்', '#தம'));
+      ok('in January the year in review comes before the film of December', /jan && yrCardY\(\)\) return 'year'[\s\S]*?filmCardYM\(\)/.test(nudgeCardKind.toString()) && /=== '01' && yrCardY\(\)[\s\S]*?filmCardYM\(\)/.test(nvCardKind.toString()));
 
       // a task delete can be undone, and the restored task wins over its delete record
       DB.saveTasks([{ id: 't1', text: 'one', done: false }, { id: 't2', text: 'two', done: true }]);
@@ -8092,7 +8278,7 @@
         _fs.el.getAttribute('role') === 'region' && !_fs.el.hasAttribute('aria-modal') && hcl('fs-dock') && !hcl('fs-on') && _fs.el.nextElementSibling === document.getElementById('nav'));
       ok('…its top bar holds the Focus space / Timebox switch, the speaker and full screen', q('.fs-top [data-focusmode="space"]').getAttribute('aria-pressed') === 'true' && !!q('.fs-top [data-focusmode="timebox"]') && !!q('.fs-top [data-fs-mute]') && q('.fs-top [data-fs-full]').getAttribute('aria-pressed') === 'false');
       ok('…with a small Simple timer button, and no Pomodoro card on the screen under it', !!q('.fs-mid [data-focusmode="pomo"]') && /Simple timer/.test(q('.fs-mid [data-focusmode="pomo"]').textContent) && !sfx().querySelector('.pomo-card'));
-      ok('…on the scene last used', q('.fs-scene-n').textContent === 'Ocean deck' && _fs.scene === 'ocean');
+      ok('…on the scene last used', q('.fs-scene-n').textContent === 'Ocean pier' && _fs.scene === 'ocean');
       ok('…showing the running Pomodoro: phase, round and the time left', q('.fs-phase').textContent === 'Focus · round 2 of 4' && /^(09:5\d|10:00)$/.test(q('.fs-time').textContent), [q('.fs-phase').textContent, q('.fs-time').textContent]);
       ok('…with its controls (pause, skip, end)', !!q('[data-fsp="pause"]') && !!q('[data-fsp="skip"]') && !!q('[data-fsp="reset"]') && !q('[data-fsp="start"]'));
       show('focus');   // a re-render (a Pomodoro tap, a sync) keeps the same space
@@ -10484,6 +10670,42 @@
       clock('2029-01-01T12:00:00'); logDate = todayStr(); localStorage.setItem('dp.entries', JSON.stringify({ '2028-01-01': { mood: 7, journal: 'right day' }, '2028-01-02': { mood: 7, journal: 'wrong day' } })); { const tb = txt(throwbackHTML()); ok('On this day: a year ago is the same date after a leap year', /A year ago/.test(tb) && /right day/.test(tb), tb.slice(0, 200)); }
     } finally {
       window.Date = Real; logDate = sLog; keys.forEach(k => { if (snap[k] != null) localStorage.setItem(k, snap[k]); else localStorage.removeItem(k); }); reloadCfg(); loadDraft();
+    }
+  })();
+
+  /* v338: the icons in Android's own bars, and the two editions */
+  (() => {
+    const cap = window.Capacitor, el = document.documentElement, mode = el.getAttribute('data-mode'), top = '--safe-area-inset-top', was = el.style.getPropertyValue(top), sent = [];
+    try {
+      window.Capacitor = undefined; ok('bars: a browser has none', barsSync() === '');
+      window.Capacitor = { Plugins: { SystemBars: { setStyle: o => { sent.push(o.style); return Promise.reject(new Error('old')); } } } };
+      const on = (m, px) => { el.setAttribute('data-mode', m); el.style.setProperty(top, px); return barsSync(); };
+      ok('bars: a light page under the clock gets dark icons', on('light', '24px') === 'LIGHT'); ok('bars: a dark page gets light icons', on('navy', '24px') === 'DARK' && on('black', '24px') === 'DARK');
+      ok('bars: the navy window behind an old Android gets light icons', on('light', '0px') === 'DARK' && on('light', '') === 'DARK'); ok('bars: the phone is told', sent.join() === 'LIGHT,DARK,DARK,DARK,DARK', sent);
+      const sp = document.createElement('div'); sp.id = 'splash'; const had = document.getElementById('splash'); if (!had) document.body.appendChild(sp); ok('bars: light icons on the opening screen', on('light', '24px') === 'DARK'); if (!had) sp.remove();
+      sent.length = 0; on('light', '24px'); applyTheme(); ok('bars: a new theme tells them too', sent.length === 2, sent);
+    } finally { window.Capacitor = cap; if (was) el.style.setProperty(top, was); else el.style.removeProperty(top); if (mode) el.setAttribute('data-mode', mode); applyTheme(); }
+    ok('edition: the website and the Play app are not the F-Droid one', FOSS === false);
+    /* What comes from outside: HTML in an id, a key, a colour, a number, a date becomes harmless; what people wrote stays letter for letter */
+    {
+      const X = '"><img src=x onerror=alert(1)>', Q = 'She said "2 < 3 > 1" & \'ok\'';
+      const mine = () => ({ _at: 1, entries: { '2026-12-01': { mood: 7, journal: Q, wentWell: Q, cf1700000000001: Q, habits: { read: true }, hnotes: { read: Q }, topics: { [Q]: true }, tasks: Q, updatedAt: '2026-12-01T10:00:00.000Z' } },
+        habitcfg: [{ key: 'ch1', label: Q, emoji: '💪', cue: Q, unit: Q }], docs: [{ id: 'd1', title: Q, blocks: [{ id: 'b1', t: 'p', text: Q }], people: [Q], tags: [Q], place: Q }], notes: [{ id: 'n1', text: Q, color: 'blue' }],
+        plans: [{ id: 'p1', name: Q, items: [{ id: 'i1', text: Q }] }], projects: [{ id: 'pj1', name: Q, outcome: Q, color: '#5570dd', notes: [{ id: 'x', at: 5, text: Q }], links: [{ id: 'l', label: Q, url: 'https://example.com/?a=1&b="2"' }, { id: 'l3', label: Q, url: 'example.org/wiki' }] }],
+        events: [{ id: 'e1', date: '2027-01-01', time: '18:30', label: Q, note: Q }], timelog: [{ id: 's1', act: 'work', start: 1, end: 2, note: Q, t: Q }], fintx: [{ id: 'f1', n: Q, a: 5 }], finaccts: [{ id: 'a1', name: Q }], letters: [{ id: 'L1', text: Q }],
+        gym: { '2026-12-01': { done: { 'day1/ex_a': true }, log: { 'day1/ex_a': Q } } }, meallib: [{ id: 'm1', name: Q, ing: Q, tags: [Q] }], mirror: [{ id: 't1', s: Q, w: [Q, ''], a: 80 }, { id: 'b1', a: [Q] }], thoughts: [{ id: 'h:1', key: 'too late', say: Q, t: Q }],
+        reminders: [{ id: 'r1', time: '21:00', label: Q }], chapters: [{ id: 'c1', name: Q, start: '2026-01-01', end: '' }], pjnames: { pj9: Q }, appmeta: { 'com.a': { l: Q, c: 'news' } }, settings: { name: Q, syncUrl: '' }, deepcfg: [{ id: 'work', title: Q, texts: [{ key: 'cf2', label: Q }], options: [Q] }],
+        trips: [{ id: 't', kind: 'run', name: Q, note: Q, pts: 'oakyHbp`@?m@qHAuBA~}|{' }], exercises: [{ id: 'ex1', name: Q, target: Q, group: 'neck' }], timeacts: [{ id: 'ta1', name: Q, emoji: '🎈', color: 'hsl(20, 50%, 40%)' }] });
+      const m = mine(), was = JSON.stringify(m); tameIn(m);
+      ok('from outside: everything people wrote comes through letter for letter, and so does what Daylog made', JSON.stringify(m) === was, (() => { const o = []; const cmp = (a, b, p) => { if (typeof a === 'string') { if (a !== b) o.push(p); } else if (a && typeof a === 'object') Object.keys(a).forEach(k => cmp(a[k], (b || {})[k], p + '.' + k)); }; cmp(mine(), m, ''); return o; })());
+      const bad = JSON.parse(JSON.stringify({ tasks: [{ id: X, text: 'x', done: false }], actcfg: [{ id: X, name: 'x', emoji: X, color: X }], entries: { '2026-12-01': { mood: X, energy: X, workoutsDone: X, habits: { [X]: true }, updatedAt: X, journal: 'x' } },
+        habitcfg: [{ key: X, label: 'x', goal: { n: X } }], events: [{ id: 'e', date: X, time: X }], navcfg: [{ k: X, ico: X }], projects: [{ id: 'p', color: 'red;background:url(//evil.example/x)', notes: [{ id: X, at: X, text: 'x' }], links: [{ id: X, url: 'javascript:alert(1)' }, { id: 'l2', url: X }] }], pomohist: { [X]: X }, finset: { cur: X }, waves: { carrier: X } }));
+      tameIn(bad); const j = JSON.stringify(bad);
+      ok('from outside: no < > or " is left in an id, a key, a number, a date, an icon; no odd colour, no javascript link', !/[<>]|\\"|evil|javascript/.test(j) && bad.tasks[0].text === 'x' && Object.keys(bad.pomohist).length === 1, j.slice(0, 500));
+      const pp = JSON.parse('{"tasks":[{"id":"a","__proto__":{"x":1}}]}'); tameIn(pp); ok('from outside: a hidden __proto__ is dropped', !Object.keys(pp.tasks[0]).includes('__proto__') && !('x' in pp.tasks[0]));
+      let r = 0; try { [null, 5, 'x', [], [[['"<']]], { a: null }, { entries: [] }, { entries: { '2026-12-01': null } }, { corecfg: 'x', deepcfg: [null, 5] }].forEach(v => { tameIn(v); r++; }); } catch (e) { r = String(e); } ok('from outside: anything at all may be in it', r === 9, r);
+      const cur = [0, JSON.stringify(DEFAULT_CORE_FIELDS), JSON.stringify(DEFAULT_DEEP_SECTIONS)]; const own = { corecfg: JSON.parse(cur[1]), deepcfg: JSON.parse(cur[2]) }; const b4 = JSON.stringify(own); tameIn(own);
+      ok('from outside: Daylog’s own lists stay as they are', JSON.stringify(own) === b4);
     }
   })();
 

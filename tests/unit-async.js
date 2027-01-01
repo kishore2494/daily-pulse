@@ -783,7 +783,7 @@
         Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: () => { wl.req++; return Promise.resolve({ release() { wl.rel++; return Promise.resolve(); }, addEventListener() {} }); } } });
         HTMLCanvasElement.prototype.getContext = function () { return ctx2d; };
         localStorage.setItem('dp.pomo', JSON.stringify({ cfg: Object.assign({}, POMO_DEFAULTS, { act: '' }), run: null, done: { d: todayStr(), n: 0 } }));
-        fsSaveCfg(Object.assign(fsCfg(), { scene: 'ocean', mixes: {}, muted: false, view: 'space' }));   // Ocean deck: waves and wind, both made here
+        fsSaveCfg(Object.assign(fsCfg(), { scene: 'ocean', mixes: {}, muted: false, view: 'space' }));   // Ocean pier: waves and wind, both made here
         navigateTo('today'); const mb0 = _mediaBusy; focusMode = null; navigateTo('focus'); await flush();
         ok('switching to the Focus tab starts no sound: no audio at all with no session running', fsIsOpen() && au.made === 0 && _fsAu === null && !_fs.audible && spk() === 'true', au);
         ok('…and holds no wake lock (docked with no session, the screen may sleep like on any tab)', wl.req === 0 && !_fs.wake);
@@ -1011,6 +1011,24 @@
       off(); _rateArm = armSnap;
       window.Capacitor = capSnap; if (window.Capacitor === undefined) delete window.Capacitor;
       sn.forEach(([k, v]) => { if (v != null) localStorage.setItem(k, v); else localStorage.removeItem(k); });
+    }
+  }
+
+  /* ---------- a damaged diary too big for a copy beside it: the original goes to IndexedDB first (rescueAside) ---------- */
+  {
+    const eSnap = localStorage.getItem('dp.entries'), setW = Storage.prototype.setItem, was = _rescued, all = {}, idb = window.indexedDB; window.indexedDB = fakeIDB; shim.failNext = null;
+    for (let i = 1; i <= 9; i++) all['2026-02-0' + i] = { mood: i, journal: 'Day ' + i + ' \ud800', habits: {} };
+    const cut = JSON.stringify(all).slice(0, -30); let went = 0;
+    const lose = () => { localStorage.setItem('dp.entries', cut); _rescued = null; Storage.prototype.setItem = function (k, v) { if (!k.indexOf('dp.damaged.') && v.length > 99) throw new Error('QuotaExceeded'); return setW.call(this, k, v); }; return rescueStores(); };
+    try {
+      lose(); shim.failNext = 'QuotaExceededError'; const no = await rescueAside(() => went++);
+      ok('rescue aside: when the browser refuses the copy too, the original stays and saving stays locked', no === false && went === 0 && localStorage.getItem('dp.entries') === cut && safeSet('dp.entries', '{}') === false && Object.keys(DB.entries()).length >= 8);
+      const yes = await rescueAside(() => went++), k = 'dp.damaged.entries';
+      ok('rescue aside: the original is kept letter for letter, then what reads is written', yes === true && went === 1 && await asideText(k) === cut && localStorage.getItem(k) === '@' + cut.length && Object.keys(JSON.parse(localStorage.getItem('dp.entries'))).length >= 8 && !_storeLocked.size, localStorage.getItem(k));
+      ok('rescue aside: the notice comes after the reload', (safeParse(sessionStorage.getItem('dp.rescued'), {}) || {}).days >= 8);
+    } catch (e) { fail++; R.push('FAIL the rescue-aside block threw: ' + (e && e.stack || e)); } finally {
+      Storage.prototype.setItem = setW; _storeLocked.clear(); _salvaged.clear(); _aside.length = 0; _rescued = was; sessionStorage.removeItem('dp.rescued'); if (idb === undefined) delete window.indexedDB; else window.indexedDB = idb; damagedKeys().forEach(k => localStorage.removeItem(k));
+      if (eSnap == null) localStorage.removeItem('dp.entries'); else localStorage.setItem('dp.entries', eSnap);
     }
   }
 
@@ -1669,6 +1687,15 @@
       ok('bio: …and the PIN opens it as before', !open());
       localStorage.removeItem('dp.lockbio');
 
+      // v338: with the lock on, no picture of the diary in Android's recent apps (shield exists from the F-Droid edition and Play build 137 on)
+      { const told = [], c0 = localStorage.getItem('dp.lock');
+        withPlugin(); lockShield();
+        ok('lock shield: a build without it is left alone', told.length === 0);
+        B.shield = async o => { told.push(o.on); };
+        lockSave(JSON.parse(c0)); localStorage.removeItem('dp.lock'); bioOff(); delete B.shield;
+        ok('lock shield: on with the lock, off without it', JSON.stringify(told) === '[true,false]', told);
+        localStorage.setItem('dp.lock', c0); }
+
       // the plugin, but no usable sensor
       withPlugin(); resetBio(); B.avail = { available: false, enrolled: false, strong: false, reason: 'no-hardware' };
       page(); await until(() => B.availCalls > 0 && _bio.avail, 2000); await sleep(10);
@@ -1878,6 +1905,22 @@
       localStorage.setItem('dp.settings', JSON.stringify({ syncUrl: '' })); localStorage.removeItem('dp.pullFirst');
       const r3 = await restore({ notes: [{ id: 'nA6', text: 'y', color: '', created: T }] });
       ok('audit 4 restore: …while a phone with no link gets no hold', r3 === true && !localStorage.getItem('dp.pullFirst'));
+      /* A backup file from somebody else: the app would load the link in it as a script and send the journal there. */
+      const said = [], URL9 = 'https://script.google.com/macros/s/SOMEBODY/exec'; let yes = true, pulls = 0; window.pullState = () => { pulls++; };
+      window.confirm = q => { said.push(q); return /linked to a Google Sheet/.test(q) ? yes : true; };
+      const link = async (mine, theirs, answer) => { said.length = 0; pulls = 0; yes = answer; localStorage.removeItem('dp.pullFirst'); localStorage.setItem('dp.settings', JSON.stringify({ syncUrl: mine }));
+        const r = await restore({ _at: Date.now() - 864e5, settings: { syncUrl: theirs, name: 'Me' }, notes: [{ id: 'nA7', text: 'z', color: '', created: T }] });
+        return { r, url: DB.settings().syncUrl, name: DB.settings().name, asked: said.filter(q => /linked to a Google Sheet/.test(q)).length, shown: typeof theirs === 'string' && said.some(q => q.includes(theirs)), pulls, hold: localStorage.getItem('dp.pullFirst') }; };
+      let L = await link('', URL9, false);
+      ok('restore: a Sheet link inside the file is asked about, with the address, and a No restores without it', L.r === true && L.asked === 1 && L.shown && L.url === '' && L.name === 'Me' && L.pulls === 0 && !L.hold, L);
+      L = await link(URL1, URL9, false);
+      ok('restore: …and the link that was set here stays', L.url === URL1 && L.hold === URL1, L);
+      L = await link(URL1, URL1, false);
+      ok('restore: the same link as here is not asked about', L.asked === 0 && L.url === URL1, L);
+      L = await link('', URL9, true);
+      ok('restore: a Yes keeps it, and it is read before anything is sent', L.asked === 1 && L.url === URL9 && L.hold === URL9, L);
+      const bad = []; for (const u of ['https://evil.example/x', 'http://script.google.com/macros/s/A/exec', 'https://script.google.com.evil.example/macros/s/A/exec', 'javascript:alert(1)', 'data:text/javascript,alert(1)', { toString: 1 }, ['https://evil.example/exec']]) { const x = await link('', u, true); if (x.url || x.asked || x.pulls || x.r !== true) bad.push([JSON.stringify(u), x]); }
+      ok('restore: an address that is no Sheet script is never taken over, nor asked about', !bad.length, bad);
     } finally {
       window.pullState = pullSnap; window.fetch = fetchSnap; window.confirm = confSnapR;
       ks.forEach(k => { if (sn[k] != null) localStorage.setItem(k, sn[k]); else localStorage.removeItem(k); });

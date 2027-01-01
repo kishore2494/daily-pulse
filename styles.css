@@ -290,6 +290,7 @@ textarea { resize: vertical; min-height: 64px; }
 
 /* History */
 .hist-item { display: flex; align-items: center; gap: 12px; padding: 13px 4px; border-bottom: 1px solid var(--border); cursor: pointer; transition: background .15s; }
+.hist-item:nth-of-type(n+120) { content-visibility: auto; contain-intrinsic-size: auto 64px; }   /* years of days: rows far out of sight are not laid out (the first ones are, so that coming back lands at the same place in every browser) */
 .hist-item:last-child { border-bottom: none; }
 .card h2.hist-year { margin: 20px 4px 4px; font-size: 13px; font-weight: 700; color: var(--text-dim); }
 .card h2.hist-year:first-child { margin-top: 4px; }
@@ -572,7 +573,7 @@ textarea { resize: vertical; min-height: 64px; }
 /* Speed (v298): a hidden screen keeps its styles and layout instead of display:none, so going
    back to it does not recompute the whole screen (~100 ms less per tab switch on a phone). */
 @supports (content-visibility: hidden) {
-  .screen:not(.on) { display: block !important; content-visibility: hidden; height: 0 !important; min-height: 0 !important; padding: 0 !important; margin: 0 !important; border: 0 !important; overflow: hidden; }
+  .screen:not(.on) { display: block !important; content-visibility: hidden; height: 0 !important; min-height: 0 !important; padding: 0 !important; margin: 0 !important; border: 0 !important; overflow: hidden; overflow: clip; }   /* clip: with hidden, Tab stopped on the empty Log of every other screen */
 }
 @keyframes fade { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 .sync-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-left: 6px; vertical-align: middle; }
@@ -604,7 +605,7 @@ code { background: var(--bg-input); padding: 2px 6px; border-radius: 5px; font-s
 }
 .act-chip:active { transform: scale(.96); }
 .act-chip .emoji { font-size: 17px; }
-.act-chip span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-chip span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; text-align: left; }   /* two lines: with large text the names were "Get…", "Trav…" */
 .act-chip.on {
   background: var(--bg-elev);   /* fallback for old WebViews without color-mix() */
   background: color-mix(in srgb, var(--c) 17%, var(--bg-input));
@@ -899,6 +900,7 @@ img, svg, table, pre, .chart { max-width: 100%; }
   --text-faint: #646b79;
 }
 /* light: fix elements that hard-code dark colours */
+:where(:root[data-mode="light"]) ::placeholder { color: var(--text-faint); opacity: 1; }   /* the browser's own grey was 4.2:1 on the field */
 :root[data-mode="light"] body::before { opacity: .5; }
 :root[data-mode="light"] body::after { opacity: .025; }
 :root[data-mode="light"] .topbar { background: linear-gradient(180deg, rgba(244,246,251,.92) 55%, transparent); }
@@ -915,6 +917,7 @@ img, svg, table, pre, .chart { max-width: 100%; }
 .autosave-hint { text-align: center; font-size: 12px; color: var(--text-faint); margin: 6px 0 10px; }
 .autosave-dot { color: var(--good-ink); font-weight: 700; margin-left: 4px; opacity: 0; transition: opacity .2s; }
 .autosave-dot.show { opacity: 1; }
+.autosave-dot.bad { color: var(--bad-ink); }
 /* even out checklist chip heights so 1-line and 2-line items align in the grid */
 .habit { min-height: 46px; }
 /* reminders: let each row breathe on narrow screens */
@@ -1448,7 +1451,7 @@ input[type="range"] { height: 30px; }
 /* [label-squeezed] Two habit columns leave only ~23px of label at 320px, and less once a
    streak badge appears — the name became "R…". Below 380px the grid goes single-column,
    which gives the label ~200px. Wider screens keep two columns. */
-/* Two columns from 340px up (Kishore's call: smaller text over a taller list); only
+/* Two columns from 340px up (smaller text rather than a taller list); only
    genuinely tiny screens go single-column, where 2-up left ~23px of label. */
 /* Two columns only from 400px up. Measured: at 360px a 2-up chip leaves too little for
    a real habit name ("No phone in the first hour" cut even with a 2-line clamp), and a
@@ -3189,7 +3192,7 @@ body:has(#now-pill) .toast { bottom: calc(140px + var(--safe-bottom)); }
 
 /* ======================================================================
    POLISH PASS (2026-11-15) — depth, motion and finish.
-   Kishore: "not modern… we need to wow the users". Overrides only — nothing above moved.
+   Overrides only — nothing above moved.
    Midnight (the default, light + dark) gets the full card/field treatment; every style
    gets the shared motion (entrance, press, tick, ring, nav pill) and keeps its identity.
    Motion: transform/opacity only; one continuous animation (the Log hero mesh), paused
@@ -4795,7 +4798,7 @@ html:not(.desk) .set-back, html:not(.desk) #custom-back { display: none; }   /* 
 /* ===== end Screen time ===== */
 
 /* ======================================================================
-   v268 — three more UI styles (Kishore 2026-11-23): CLAY (warm ivory and
+   v268 — three more UI styles (2026-11-23): CLAY (warm ivory and
    terracotta, serif titles), DOT (pure black, dot-matrix numbers, one red
    light) and GLASS (frosted bars, grouped grey, crisp blue; light or dark).
    Written last on purpose so each style's rules win over the shared ones.
@@ -6045,3 +6048,13 @@ html.apple [data-mic] { display: none !important; }
 .hm-tile i { color: var(--text-dim); margin-bottom: 6px; } .hm-tile.live i { color: var(--accent); } .hm-tile b { font-size: 16px; } .hm-tile span { font-size: 14px; line-height: 1.3; color: var(--text-dim); overflow-wrap: anywhere; } .hm-tile.live span { color: var(--text); }
 .hm-cam { position: absolute; top: 6px; right: 6px; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 13px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); cursor: pointer; } .hm-all { display: block; margin: 12px auto 4px; }
 #s-home button:active { transform: scale(.98); } @media (max-width: 639px) { .hm-tile:last-child:nth-child(odd) { grid-column: 1 / -1; } } @media (min-width: 640px) { .hm-tiles, .hm-hs { grid-template-columns: repeat(3, 1fr); } } @media (max-width: 330px) { .hm-hs { grid-template-columns: 1fr; } }
+
+/* An engine from before 2021 (an Android System WebView that never got an update) knows no aspect-ratio: without a height the mood
+   grid was a few thin lines. The app also says what to update (oldEngineNote). */
+@supports not (aspect-ratio: 1) {
+  .mm-cell, .cal-cell { min-height: 42px; }
+  .heat .cell, .ch-cal-c, .ch-cal-pad { min-height: 11px; }
+  .more-card, .mthumb, .mem-tile .blk-nopic, .lift-mem-c { min-height: 100px; }
+  .fs-tile, .mem-cover, .trip-map { min-height: 150px; }
+  .ob-mood i { min-height: 44px; }
+}

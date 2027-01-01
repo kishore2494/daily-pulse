@@ -5,11 +5,15 @@
 
 'use strict';
 
-const APP_VERSION = 'v337';   // shown in More ▸ About so you can confirm the build on each device
+const APP_VERSION = 'v338';   // shown in More ▸ About so you can confirm the build on each device
+/* The edition from F-Droid: its pages are inside the app and nothing of Google's is in it, so nothing here may offer it (Google Play, Drive,
+   Sheet). The build of that edition puts the flag into its index.html and leaves drive.js and drive-media.js out. Everywhere else: false. */
+const FOSS = window.DAYLOG_EDITION === 'foss', HOME_URL = 'https://kishore2494.github.io/daily-pulse/landing.html';
 
 /* Corruption-proof localStorage reads: one interrupted write (force-kill mid-save is a
    real Android failure mode) must degrade to defaults, never white-screen the boot. */
-function safeParse(raw, fb) { if (raw == null) return fb; try { const v = JSON.parse(raw); return v == null ? fb : v; } catch (e) { return fb; } }
+function safeParse(raw, fb) { if (raw == null) return fb; try { const v = JSON.parse(raw); return v == null ? fb : v; } catch (e) { return _salvaged.has(raw) ? JSON.parse(_salvaged.get(raw)) : fb; } }
+const _salvaged = new Map();   // the text of a damaged store that could not be put aside yet -> what still reads of it (rescueStores)
 /* A parsed store, cached for as long as storage holds exactly the same text. Stats, the Calendar
    and streaks re-read the same store once per day or per habit: with three years of data that
    was 4,400 time segments parsed for every day drawn, 60–70% of a Stats render. The value is
@@ -30,6 +34,126 @@ function roParse(key, fb) {
   _roCache.set(key, { raw, v });
   return v;
 }
+
+/* ---------- A damaged store is put aside, never written over ----------
+   A store that no longer parses reads as empty (safeParse), and the next tap would save that emptiness over the whole
+   diary. So before anything is read, let alone saved: the text as it is goes to dp.damaged.<key> (Settings ▸ Backup can save or
+   remove it), and every day or item that still reads goes back. localStorage holds about 5 million characters, so beside a
+   diary of more than half of that no copy fits: then the store stays locked (safeSet refuses it, reads get what still reads) until
+   the original is in the browser's own database (rescueAside), and dp.damaged.<key> only says so: "@" and its length. */
+const DAMAGED = 'dp.damaged.', _storeLocked = new Set(), _aside = [];
+const RAW_STORES = ['dp.fbDraft', 'dp.pausedAct', 'dp.pausedPid'];   // plain text, not JSON: a "[1] …" in there is not damage
+let _rescued = null;   // { days, other, nocopy } when this start found something
+/* The members of a cut or garbled {…} or […] that still parse: { v, n }. A member cut off at the end is closed as well as it goes. */
+function salvageJSON(raw, byDay) {
+  const s = String(raw), arr = s[0] === '[', v = arr ? [] : {}; let n = 0;
+  if (!arr && s[0] !== '{') return { v: {}, n };
+  byDay = byDay || /^\{\W*\d{4}-\d\d-\d\d\W/.test(s);
+  // where the next item, day or field starts, for the way past a garbled one
+  const next = arr ? (s.includes('{"id":') ? /\{"id":/g : /^\[\s*\{/.test(s) ? /\{"/g : /,"/g) : byDay ? /"\d{4}-\d\d-\d\d":\{/g : /,"/g;
+  const words = x => x.start == null && [x.text, x.title, x.name, x.label, x.t, x.note].some(Boolean);   // half an item of a list is only worth it for what was written (half a time block would run for ever)
+  const take = (t, half) => {
+    let m; try { m = JSON.parse(arr ? '[' + t + ']' : '{' + t + '}'); } catch (e) { return false; }
+    if (arr) m.forEach(x => { if (x != null && (!half || words(x))) { v.push(x); n++; } });
+    else Object.keys(m).forEach(k => { if (k !== '__proto__' && (!byDay || /^\d{4}-\d\d-\d\d$/.test(k))) { v[k] = m[k]; n++; } });
+    return true;
+  };
+  for (let i = 1; i < s.length;) {
+    let q = false, st = '', cut = -1, cutSt = '', j = i;   // st: the brackets still open, the closers in order
+    for (; j < s.length; j++) {
+      const c = s[j];
+      if (q) { if (c === '\\') j++; else if (c === '"') q = false; continue; }
+      if (c === '"') q = true;
+      else if (c === '{') st = '}' + st; else if (c === '[') st = ']' + st;
+      else if (c === '}' || c === ']') { if (!st) break; st = st.slice(1); }
+      else if (c === ',') { if (!st) break; cut = j; cutSt = st; }
+    }
+    const ended = j < s.length; let from = i;   // from: how far it was good
+    if (ended) { if (take(s.slice(i, j))) { if (s[j] === ',') { i = j + 1; continue; } from = j; } }
+    else if ((q || !/[\d.+-]$|\d[eE]$/.test(s)) && take(s.slice(i) + (q ? '"' : '') + st, true)) break;   // cut off here (not inside a number: 7.25 is not 7.2)
+    else if (cut > 0 && take(s.slice(i, cut) + cutSt, true)) from = cut;
+    next.lastIndex = Math.max(from, i + 1); const m = next.exec(s);   // garbled, or a stray quote or bracket swallowed all the rest
+    if (m) i = m.index + (m[0][0] === ',' ? 1 : 0); else if (arr && ended && s[j] === ',') i = j + 1; else break;
+  }
+  return { v, n };
+}
+function rescueStores() {
+  let keys; try { keys = Object.keys(localStorage); } catch (e) { return null; }
+  keys.forEach(k => {
+    if (k.indexOf('dp.') || !k.indexOf(DAMAGED) || RAW_STORES.includes(k)) return;
+    const raw = localStorage.getItem(k) || '', big = k === 'dp.entries' || k === 'dp.timelog';
+    if (big ? !raw : !/^(\{\s*"|\[\s*[[{"\d])/.test(raw)) return;
+    try { const v = JSON.parse(raw); if (big) _roCache.set(k, { raw, v: v == null ? (k === 'dp.entries' ? {} : []) : v }); return; } catch (e) {}   // the two big ones are read once anyway
+    const got = salvageJSON(raw, k === 'dp.entries'); let copy = DAMAGED + k.slice(3), kept = true;
+    while (localStorage.getItem(copy) != null) copy += '+';
+    _rescued = _rescued || { days: null, other: 0 };
+    if (k === 'dp.entries') _rescued.days = got.n; else _rescued.other++;
+    try { localStorage.setItem(copy, raw); } catch (e) { kept = false; }
+    if (kept) try { if (got.n) localStorage.setItem(k, JSON.stringify(got.v)); else localStorage.removeItem(k); return; } catch (e) {}
+    _storeLocked.add(k); _salvaged.set(raw, JSON.stringify(got.v)); _rescued.nocopy = true;
+    _aside.push({ k, raw, copy, kept, n: got.n });
+  });
+  return _rescued;
+}
+const asideDB = (mode, f) => new Promise((ok, no) => {
+  const o = indexedDB.open('daylog-damaged', 1); o.onupgradeneeded = () => o.result.createObjectStore('t'); o.onerror = () => no(o.error);
+  o.onsuccess = () => { const db = o.result, t = db.transaction('t', mode), r = f(t.objectStore('t')); t.oncomplete = () => { db.close(); ok(r.result); }; t.onerror = t.onabort = () => { db.close(); no(t.error); }; };
+});
+const asideText = async k => { const t = localStorage.getItem(k) || ''; return /^@\d+$/.test(t) ? await asideDB('readonly', s => s.get(k)) : t; };
+function asideForget() { try { indexedDB.deleteDatabase('daylog-damaged'); } catch (e) {} return true; }
+/* What reads takes the place of the original. Only once the original is safe, or when the person says so. */
+function rescueWrite(x) {
+  if (localStorage.getItem(x.k) === x.raw) { if (x.n) localStorage.setItem(x.k, _salvaged.get(x.raw)); else localStorage.removeItem(x.k); }   // another tab may have done it already
+  _storeLocked.delete(x.k); _salvaged.delete(x.raw);
+}
+async function rescueAside(reload) {
+  try {
+    for (const x of _aside) if (!x.kept) { await asideDB('readwrite', s => s.put(x.raw, x.copy)); if (await asideDB('readonly', s => s.get(x.copy)) !== x.raw) throw new Error('not kept'); }
+    _aside.forEach(x => { rescueWrite(x); if (!x.kept) try { localStorage.setItem(x.copy, '@' + x.raw.length); } catch (e) {} });
+    _aside.length = 0; delete _rescued.nocopy; sessionStorage.setItem('dp.rescued', JSON.stringify(_rescued));
+  } catch (e) { return false; }   // it stays locked; Settings offers to save the original to a file and go on
+  reload(); return true;
+}
+rescueStores();
+if (_aside.length) rescueAside(() => location.reload());
+else try { _rescued = _rescued || safeParse(sessionStorage.getItem('dp.rescued'), null); sessionStorage.removeItem('dp.rescued'); } catch (e) {}
+function damagedKeys() { return Object.keys(localStorage).filter(k => !k.indexOf(DAMAGED)); }
+function rescuedText(r) {
+  return r.days != null ? 'Your saved days were damaged. ' + (r.days ? r.days + (r.days === 1 ? ' day' : ' days') + ' could be read and ' + (r.days === 1 ? 'is' : 'are') + ' back' : 'None could be read. Restore your last backup')
+    : 'Some saved data was damaged. What could be read is back';
+}
+const rescuedToast = r => r.nocopy ? 'Saved data is damaged, and there is no room to keep a copy of it. Nothing new is saved until you decide' : rescuedText(r);
+function damagedCardHTML() {
+  const ks = damagedKeys(), size = ks.reduce((a, k) => { const t = localStorage.getItem(k); return a + (/^@\d+$/.test(t) ? +t.slice(1) : t.length); }, 0);
+  if (_aside.length) return `<div class="card" id="damaged-card">
+      <h2>🩹 Saved data is damaged</h2>
+      <div class="hint" style="margin-bottom:8px">Daylog could not read all of it, and there is no room here to keep the original beside what is readable. So nothing new is saved over it for now. Save the original to a file first, then go on.</div>
+      <div class="btn-row"><button class="btn btn-primary btn-sm" id="damaged-save">⬇ Save the original</button>
+      <button class="btn btn-ghost btn-sm" id="damaged-go">Go on with what reads</button></div>
+    </div>`;
+  if (!ks.length) return '';
+  return `<div class="card" id="damaged-card">
+      <h2>🩹 A damaged copy</h2>
+      <div class="hint" style="margin-bottom:8px">Daylog found saved data it could not read in full (${fmtBytes(size)}). Everything readable is back in the app; this is the original, as it was. If days are missing, restore your last backup. Save this copy first if you want to keep it.</div>
+      <div class="btn-row"><button class="btn btn-primary btn-sm" id="damaged-save">⬇ Save the damaged copy</button>
+      <button class="btn btn-ghost btn-sm" id="damaged-remove">Remove it</button></div>
+    </div>`;
+}
+document.addEventListener('click', async (ev) => {
+  if (ev.target.id === 'damaged-save') {
+    const o = {}; _aside.forEach(x => { o[x.copy] = x.raw; });
+    try { for (const k of damagedKeys()) o[k] = await asideText(k); } catch (e) { toast('Could not read the copy. Close Daylog and try again', true); return; }
+    saveFile('daylog-damaged-' + todayStr() + '.txt', JSON.stringify(o), 'text/plain');
+  }
+  if (ev.target.id === 'damaged-remove') {
+    if (!confirm('Remove the damaged copy? If days are missing, save it first.')) return;
+    damagedKeys().forEach(k => localStorage.removeItem(k)); asideForget(); renderSettings(); toast('Removed');
+  }
+  if (ev.target.id === 'damaged-go') {
+    if (!confirm('Go on with what could be read? The damaged original is replaced, so save it to a file first.')) return;
+    try { _aside.splice(0).forEach(rescueWrite); } catch (e) {} location.reload();
+  }
+});
 
 /* ---------- Config: your habits (from the Daylog form) ----------
    DEFAULT_HABITS is only the starting point — the Customize screen
@@ -283,8 +407,8 @@ document.addEventListener('click', (ev) => {
   if (ev.target.closest('#crash-backup')) { try { exportData(); } catch (_) {} return; }
   if (ev.target.closest('#crash-report')) {
     const log = safeParse(localStorage.getItem('dp.errlog'), []);
-    const body = encodeURIComponent('What I was doing:\n\n\n--- technical details ---\n' + JSON.stringify(log.slice(0, 3), null, 1));
-    location.href = 'mailto:' + FEEDBACK_EMAIL + '?subject=' + encodeURIComponent('Daylog crash (' + APP_VERSION + ')') + '&body=' + body;
+    const body = ('What I was doing:\n\n\n--- technical details ---\n' + JSON.stringify(log.slice(0, 3), null, 1));
+    location.href = makerLink('Daylog crash (' + APP_VERSION + ')', body);
     return;
   }
 });
@@ -296,7 +420,7 @@ document.addEventListener('click', (ev) => {
 let _setFails = 0;   // writes that did not fit (drive.js: a merge that was not stored in full must not count as read)
 function safeSet(key, value) {
   if (_wiped) return true;   // everything was just erased, here or in another tab: nothing old is written back before the reload
-  try { localStorage.setItem(key, value); return true; }
+  try { if (_storeLocked.has(key)) throw new Error('damaged'); localStorage.setItem(key, value); return true; }   // see rescueStores
   catch (e) {
     _setFails++;
     try {
@@ -643,7 +767,7 @@ const DB = {
   timeacts() { const v = safeParse(localStorage.getItem('dp.timeacts'), []); return Array.isArray(v) ? emojiClean(v) : []; },   // custom activities
   saveTimeacts(a) { rememberActNames(a); const ok = listSave('dp.timeacts', a); pushState(); return ok; },
 
-  settings() { return Object.assign({ syncUrl: '', reminderTime: '', name: '' }, safeParse(localStorage.getItem('dp.settings'), {})); },
+  settings() { return Object.assign({ syncUrl: '', reminderTime: '', name: '' }, safeParse(localStorage.getItem('dp.settings'), {}), FOSS ? { syncUrl: '' } : null); },   // F-Droid: there is no Sheet sync, whatever a backup from the other edition says
   saveSettings(s) { const ok = safeSet('dp.settings', JSON.stringify(s)); _weekFirst = null; return ok; },
 };
 
@@ -769,7 +893,9 @@ function lockRender() {
     ${k.mode === 'unlock' && c && c.rh ? '<button class="lk-link" id="lk-forgot">Forgot PIN?</button>' : ''}${cancel}`;
   k.shake = false;
 }
-function lockSave(c) { return safeSet('dp.lock', JSON.stringify(c)); }
+function lockSave(c) { const ok = safeSet('dp.lock', JSON.stringify(c)); lockShield(); return ok; }
+/* With the lock on, Android's list of recent apps shows no picture of the diary (the app from F-Droid, Play build 137+). */
+function lockShield() { try { const p = bioPlugin(); if (p && typeof p.shield === 'function') Promise.resolve(p.shield({ on: lockOn() })).catch(() => {}); } catch (e) {} }
 async function lockKey(d) {
   const k = _lk; if (!k || k.busy || k.mode === 'code' || k.mode === 'recover') return;
   if ((k.mode === 'unlock' || k.mode === 'verify') && lockWaitMs()) return;
@@ -936,7 +1062,7 @@ function lockBoot() {
 }
 function lockCardHTML() {
   const c = lockCfg();
-  const note = `<p class="hint lk-note">It keeps out someone holding your phone. It does not encrypt your data, and a backup file or your Google Sheet opens without it.</p>`;
+  const note = `<p class="hint lk-note">It keeps out someone holding your phone. It does not encrypt your data, and a backup file${FOSS ? '' : ' or your Google Sheet'} opens without it.</p>`;
   if (!c) return `<div class="card">
       <h2>🔒 App lock <span class="hint">off</span></h2>
       <p class="hint">Daylog asks for a PIN when it opens, and again when you come back to it.</p>
@@ -958,7 +1084,7 @@ function lockCardHTML() {
       ${note}</div>`;
 }
 /* ---------- build 124: fingerprint unlock, on top of the PIN (build 126: face unlock too) ----------
-   Build 126 (Kishore, 2026-12-08): the native side accepts any Class 2 or Class 3 biometric, so most
+   Build 126 (2026-12-08): the native side accepts any Class 2 or Class 3 biometric, so most
    Android face unlock works as well as a fingerprint; the words say "fingerprint or face". The store
    key (dp.lockbio) and the function names (bio*) did not change.
    DaylogBiometric (BiometricPlugin.java) exists only in native builds 124+. Older builds
@@ -984,7 +1110,7 @@ function bioPlugin() {
   } catch (e) { return null; }
 }
 function bioOn() { return lockOn() && !!bioPlugin() && objOf(safeParse(localStorage.getItem('dp.lockbio'), null)).on === true; }
-function bioOff() { localStorage.removeItem('dp.lockbio'); }
+function bioOff() { localStorage.removeItem('dp.lockbio'); lockShield(); }
 function bioBusy() { return _bio.busy && lockMono() - _bio.busyAt < BIO_STALE_MS; }
 /* What the phone can do: asked once, and again on every return to Daylog (a fingerprint may have
    been added or removed in Android Settings meanwhile). */
@@ -1076,7 +1202,7 @@ async function bioToggle() {
   if (!cfgSave('dp.lockbio', { on: true })) { toast('Could not save that', true); return; }
   lockSettingsRefresh(); toast('Fingerprint or face unlock is on. Your PIN still works too.');
 }
-/* 2026-12-10, Kishore: "people cannot type the PIN every time they open the app". The switch used
+/* 2026-12-10: nobody wants to type a PIN at every open. The switch used
    to wait in Settings ▸ App lock, where few find it. Daylog now offers it once per phone: a few
    seconds after a new lock is set, or else after the first PIN unlock on a phone with a fingerprint
    or face saved. It is a toast with a "Turn on" button, so ignoring it costs nothing; turning it on
@@ -1260,6 +1386,11 @@ function restoreItems(cur, before, ids) {
   return out;
 }
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+/* After a delete: say so and offer to take it back. `list` reads the store as it is at that moment, `save` writes it, `draw` shows it. */
+function deletedToast(ok, msg, before, id, list, save, draw) {
+  if (ok === false) return savedToast(ok, msg);
+  undoToast(msg, () => { savedToast(save(restoreItems(list(), before, new Set([id]))), 'It is back'); draw(); });
+}
 
 /* ---------- Streaks ---------- */
 /* A day counts as LOGGED only if something was actually recorded on it. An entry object can
@@ -1540,7 +1671,7 @@ function habitWeekStreak(key, n, ents) {
    habit (Loop Habit Tracker's model). One perfect day can't max it and one miss can't
    zero it — it measures the trend, not the last tick. Skipped days are passed over. */
 function habitStrength(key, ents) {
-  const e = ents || DB.entries(); const dates = Object.keys(e).sort();
+  const e = ents || DB.entriesRO(); const dates = Object.keys(e).sort();
   if (!dates.length) return 0;
   const mult = Math.pow(0.5, 1 / 13);
   const end = todayStr();
@@ -1588,59 +1719,6 @@ async function resyncAll() {
   // every tab the Sheet has: Calendar events and Write articles were left out of "Push all"
   syncReminders(); syncNotes(); syncTimelog(); syncEvents(); syncDocs(); pushState(true);
   toast(`Pushed ${ok} day(s) to your Sheet`);
-}
-
-/* ---------- PIS (Personal Intelligence System) direct push ---------- */
-function pisUrl() {
-  return (DB.settings().pisUrl || 'http://127.0.0.1:5001').replace(/\/+$/, '');
-}
-
-async function pisCheck() {
-  const st = document.getElementById('pis-status');
-  const res = document.getElementById('pis-result');
-  if (st) st.textContent = 'checking…';
-  try {
-    const r = await fetch(pisUrl() + '/api/integrations/daily-pulse/status', { mode: 'cors' });
-    if (!r.ok) throw new Error('PIS replied ' + r.status);
-    const d = await r.json();
-    if (st) st.textContent = 'connected ✓';
-    if (res) res.innerHTML = d && d.app ? '<span style="color:var(--green,#4ade80)">✓ ' + escapeHtml(d.app) +
-      ' is running — ' + d.days_in_pis + ' day(s), ' + d.habits_in_pis + ' habit(s) already inside.' +
-      (d.last_import_at ? '<br>Last import: ' + escapeHtml(d.last_import_at.replace('T', ' ').slice(0, 16)) : '') + '</span>' : '';
-    toast('PIS connected ✅');
-  } catch (e) {
-    if (st) st.textContent = 'offline';
-    if (res) res.innerHTML = '<span style="color:var(--red,#f87171)">✗ ' + escapeHtml(e.message || e) +
-      '<br>Is the PIS server running on this computer? (cd PIS && ./start_pis.sh)</span>';
-    toast('Could not reach PIS', true);
-  }
-}
-
-async function pisPush() {
-  const res = document.getElementById('pis-result');
-  if (res) res.textContent = 'Pushing to PIS…';
-  try {
-    const blob = backupBlob().data;
-    const r = await fetch(pisUrl() + '/api/integrations/daily-pulse/import', {
-      method: 'POST',
-      mode: 'cors',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ backup: blob })
-    });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.error || ('PIS replied ' + r.status));
-    const st = document.getElementById('pis-status');
-    if (st) st.textContent = 'connected ✓';
-    if (res) res.innerHTML = '<span style="color:var(--green,#4ade80)">✓ Imported ' +
-      (d.days || 0) + ' day(s) into PIS — ' + (d.habits_synced || 0) + ' habit log(s)' +
-      (d.habits_created ? ', ' + d.habits_created + ' new habit(s)' : '') +
-      (d.skipped && d.skipped.length ? ', ' + d.skipped.length + ' skipped' : '') +
-      '.</span>';
-    toast('Pushed to PIS 🧠');
-  } catch (e) {
-    if (res) res.innerHTML = '<span style="color:var(--red,#f87171)">✗ ' + escapeHtml(e.message || e) + '</span>';
-    toast('Push failed', true);
-  }
 }
 
 /* ---------- Multi-device sync: full-state push + JSONP pull ----------
@@ -2039,6 +2117,7 @@ function applyRemoteState(remote) {
   flushAutosave();   // merge what was just typed, rather than re-render it away
   flushGymSave();    // …in the Gym too: a late save would write back the day as it was before the pull
   if (!remote || !remote.touched) return;            // nothing in the cloud yet
+  tameIn(remote);
   const fails = _setFails;
   const localTouched = +(localStorage.getItem('dp.touched') || 0);
   const remoteNewer = remote.touched > localTouched; // the other device changed more recently
@@ -2390,12 +2469,18 @@ function trackedSleepHours(date) {
 function fmtH(v) { return v == null ? '' : Math.floor(v) + 'h ' + Math.round((v - Math.floor(v)) * 60) + 'm'; }
 /* When this habit last changed on this day — what the sync merge compares (mergeHabits). */
 function habitTouch(k) { draft.habitsAt = draft.habitsAt || {}; draft.habitsAt[k] = Math.max(Date.now(), (+draft.habitsAt[k] || 0) + 1); }   // as entryFieldStamp
+/* Days whose last save did not fit (storage full), by date: the Log shows them as they were typed and tries again with the
+   next change. Before, the words were gone as soon as another screen was opened. */
+const _unsaved = new Map(), UNSAVED_TEXT = 'Not saved: storage is full';
 function loadDraft() {
   flushAutosave();
-  const existing = DB.entry(logDate);
-  draft = existing ? JSON.parse(JSON.stringify(existing)) : { habits: {} };
+  const existing = DB.entry(logDate), kept = _unsaved.get(logDate);
+  if (kept) { draft = kept; autosaveDraft(); }   // its base stays the day as it was opened; there may be room by now
+  else {
+    draft = existing ? JSON.parse(JSON.stringify(existing)) : { habits: {} };
+    _draftBase.set(draft, existing ? JSON.parse(JSON.stringify(existing)) : {});
+  }
   if (!draft.habits) draft.habits = {};
-  _draftBase.set(draft, existing ? JSON.parse(JSON.stringify(existing)) : {});
   trackedInfo = { sleep: trackedSleepHours(logDate), work: trackedHours(logDate, 'work') };
   if ((draft.sleepHours == null || draft.sleepHours === '') && trackedInfo.sleep) draft.sleepHours = trackedInfo.sleep;
   if ((draft.deepWorkHours == null || draft.deepWorkHours === '') && trackedInfo.work) draft.deepWorkHours = trackedInfo.work;
@@ -2513,8 +2598,11 @@ function renderDeepSections() {
    Testers get silent web updates; this makes improvements visible so they keep
    giving feedback. Bump WHATS_NEW.v to re-show with new items. */
 const WHATS_NEW = {
-  v: 'w75',
+  v: 'w76',
   items: [
+    '🔓 <b>Daylog is open source</b> — the whole app can be read by anyone, so you do not have to take our word for what happens to your diary. The code is at github.com/kishore2494/daylog, and every borrowed part is named in Settings ▸ Licences.',
+    '🛡️ <b>Safer restore</b> — a backup file can only bring back your days now. If it also holds a link to a Sheet, Daylog shows you the address and asks first, and hidden code in a file from someone else cannot run. And should the saved data itself ever be damaged, Daylog brings back every day it can still read and keeps the original.',
+    '↩️ <b>Deleted by mistake?</b> Tap Undo — it now also brings back a time block, a calendar event, a reminder, a money record and a paragraph. And with years of days in it, Daylog opens History, Stats, Habits and the Log two to four times faster.',
     '📥 <b>All the AI in one place</b> — Settings ▸ AI on this phone: calories from a photo, your voice as text, and understanding what you write. Download all three at once or only the ones you want, see what is ready, and delete them again. Each works without internet, and nothing you log is sent.',
     '🏠 <b>A home page, if you want to try it</b> — Settings ▸ Labs ▸ Home page. Daylog then opens on one page: your mood in one tap, your checklist, and a tile for every part with today’s number on it. Switch it off any time.',
     '🌱 <b>A short Log, if you want one</b> — only your mood, your checklist and your journal. Everything else waits behind one row of names, and what you use stays. Yours has not changed: switch it on in Customize ▸ Log screen sections. New people start with it. Export CSV also carries what you ate and the calories of each day now.',
@@ -2639,7 +2727,7 @@ const WHATS_NEW = {
     '📅 <b>Weekly streaks</b> — a week counts once you log any 3 of its days, and the today-ring card tells you the moment this week is banked. A daily streak makes one bad day a failure; a weekly one absorbs real life. There are tiered awards for 2, 4, 8, 12, 26 and 52 weeks in a row.',
     '📍 <b>Plan a when &amp; where</b> — give any habit a cue like “after my morning coffee, at my desk”. It shows on that habit\'s chip until you tick it off. This is the best-evidenced habit trick there is: naming <i>when</i> and <i>where</i> beats naming the habit. Set one in Customize ▸ Checklist habits, or tap 📍 on the Habits screen.',
     '📈 <b>You vs you</b> — Stats ▸ Overview now compares your last week, last 4 weeks, or the same 4 weeks a year ago against your own past. No leaderboards and no other people: the only person on the other side is you. When there isn\'t enough history it tells you the date it unlocks instead of guessing.',
-    '🏆 <b>Trophy case</b> — Stats ▸ Awards. 60 awards across 9 families, tiered so a big goal pays out along the way. Worked out from your own log, so nothing can be faked and nothing is ever taken away. “Next up” shows how close you are.',
+    '🏆 <b>Trophy case</b> — ☰ Menu ▸ Awards. 60 awards across 9 families, tiered so a big goal pays out along the way. Worked out from your own log, so nothing can be faked and nothing is ever taken away. “Next up” shows how close you are.',
     '🖼️ <b>Share cards</b> — turn a streak, your year in pixels, your habits, an insight or an award into a picture. Drawn on your phone from your own data; only the image is ever shared.',
     '❤️ <b>Real auto-tracking</b> — steps, distance, calories, sleep, workouts and heart rate now come from <b>Health Connect</b>, alongside the automatic screen time. Settings ▸ Auto-tracking ▸ Connect Health Connect. Every metric is a separate switch, and anything you don\'t allow simply stays blank.',
     '🔔 <b>Pick your own alarm sound</b> — Customize ▸ Alarm sound. Choose any alarm tone on your phone (or your own audio file), preview it, and turn vibration on or off. Needs the Play Store update.',
@@ -2739,7 +2827,7 @@ function showWhatsNewPopup() {
   /* The list had grown to 60 items and 3,000 words with the only way out at the bottom, 13
      screens down. Now: the newest few, the rest one tap away, and the box scrolls inside
      itself so Got it, the ✕ and a tap outside always close it. */
-  const items = WHATS_NEW.items, FIRST = 4;
+  const items = FOSS ? WHATS_NEW.items.filter(t => !/Google|\bPlay\b|\bDrive\b|Windows|iPhone/.test(t)) : WHATS_NEW.items, FIRST = 4;
   m.innerHTML = `<div class="copy-box wn-box">
     <div class="wn-head"><h2 class="h2-icon">${hicon('sparkle')}<span>What's new in Daylog</span></h2>
       <button type="button" class="wn-x" id="wn-x" aria-label="Close">✕</button></div>
@@ -2778,7 +2866,7 @@ function openToday() {
   _todayKey = todayCacheKey();
 }
 /* ---------- Throwback ("On this day") ----------
-   Journey paywalls this and Daylio ships it inline; it's the cheapest retention
+   Others charge for this or put it in the log itself; it is the cheapest reason to come back
    mechanic there is because it makes old entries pay rent. Purely local. */
 /* v281 Rediscover: On this day only looks back a week, a month, 3 months and a year, so most of a
    long log never comes back. One more card brings back a random older day you wrote about (or took
@@ -2873,8 +2961,11 @@ document.addEventListener('click', (ev) => {
 
 /* "#calm" is in the text as a tag of its own, not as the start of "#calmness" */
 function hasTag(text, tag) {   // \p{M}: the vowel signs of Tamil, Hindi … are part of a word (audit 4: "#தம" matched inside "#தமிழ்")
-  return new RegExp('(^|[^\\p{L}\\p{M}\\p{N}_#-])' + tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{M}\\p{N}_-])', 'iu').test(String(text || ''));
+  const s = String(text || ''); if (tag[0] === '#' && !s.includes('#')) return false;   // most days have no tag at all
+  let re = _tagRe.get(tag); if (!re) { if (_tagRe.size > 300) _tagRe.clear(); _tagRe.set(tag, re = new RegExp('(^|[^\\p{L}\\p{M}\\p{N}_#-])' + tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{M}\\p{N}_-])', 'iu')); }
+  return re.test(s);
 }
+const _tagRe = new Map();
 /* The #tags in a text, read with hasTag's edges, so a tag counted on Your topics, Your year, a
    chapter or a day page always finds its days on its Threads page (audit 4: "#self-care" was
    counted as "#self" and "#café" as "#caf", and their pages found no day at all). Any script
@@ -3023,7 +3114,7 @@ const LOG_SECTIONS_DEF = [
   { id: 'meals',     label: "Today's meals",    sub: 'tick off what you planned, or swap it', get off() { return !mealsAny(); } },
   { id: 'workout',   label: 'Workout',          sub: "link to today's gym log" },
   { id: 'health',    label: 'Health',           sub: 'auto-tracked steps, sleep, screen time' },
-  /* Trips used to be reachable only from ☰ and Stats ▸ Health, and Kishore could not find it
+  /* Trips used to be reachable only from ☰ and Stats ▸ Health, where nobody finds it
      (2026-12-10). It shows only where a trip can be recorded or one exists (tripLogCardHTML). */
   { id: 'trips',     label: 'Trips',            sub: 'record a walk, run or ride with GPS' },
   { id: 'reflection',label: 'Reflection',       sub: 'wins, improvements, journal' },
@@ -3128,7 +3219,7 @@ document.addEventListener('click', ev => {
     localStorage.removeItem(k);
   });
   if (touched) saveLogSec(list);
-  localStorage.setItem('dp.logsecMigrated', '1');
+  try { localStorage.setItem('dp.logsecMigrated', '1'); } catch (e) {}   // a full phone: again next time
 })();
 
 /* The mood grid replaced the two separate 1-10 sliders: one tap sets mood AND energy, where
@@ -3317,39 +3408,42 @@ function yearPixelsHTML(year) {
   if (!year && ypYear && !ypYears().includes(ypYear)) ypYear = null;   // audit 4: its moods went (a restore, a wipe): back to this year, not a card with both arrows off
   const y = year || ypYear || ypDefault();
   const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  let logged = 0, sum = 0, rows = ''; const now = todayStr();
+  let logged = 0, sum = 0, rows = '', say = ''; const now = todayStr();
   // 31 columns (days) x 12 rows (months) — reads like a calendar and stays compact.
   // The other way round (12 x 31) is 700px tall on a phone, which swamps the screen.
   for (let mon = 0; mon < 12; mon++) {
-    let cells = '';
+    let cells = '', mn = 0, ms = 0;
     for (let day = 1; day <= 31; day++) {
       const valid = new Date(y, mon, day).getMonth() === mon;
       if (!valid) { cells += '<i class="yp-x"></i>'; continue; }
       const ds = `${y}-${String(mon + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
       const en = e[ds];
       const m = en && en.mood != null && en.mood !== '' ? +en.mood : null;
-      if (m != null) { logged++; sum += m; }
+      if (m != null) { logged++; sum += m; mn++; ms += m; }
       const col = moodColor(m);
       cells += `<i class="yp${m != null ? ' yp-on' : ''}${ds === now ? ' yp-now' : ''}" data-yp="${ds}"
         style="${col ? `background:${col}` : ''}" title="${ds}${m != null ? ' · mood ' + m : ''}"></i>`;
     }
+    if (mn) say += `, ${MON[mon]} ${(ms / mn).toFixed(1)}`;
     rows += `<div class="yp-row"><span class="yp-mon">${MON[mon]}</span><div class="yp-days">${cells}</div></div>`;
   }
   const avgM = logged ? (sum / logged).toFixed(1) : '–';
+  // For a screen reader the squares are one picture with its numbers (a day itself opens from History).
+  const grid = `<div class="yp-grid" role="img" aria-label="${y} in pixels: ${logged ? `${logged} day${logged === 1 ? '' : 's'} with a mood, average ${avgM}${say}` : 'no moods yet'}">${rows}</div>`;
   // One square a day is what the store page and the first minute promise, so the picture is there from the first square
   // (until 28 Dec 2026 it said "Log 9 more days"). No average and no Share button before 10 days.
   if (logged < 10) {
     return `<div class="card yp-card">
       <h2 class="h2-icon">${hicon('calendar')}<span>${y} in pixels</span>${ypNavHTML(y)}</h2>
       <div class="hint yp-sub">${logged ? `${logged} square${logged === 1 ? '' : 's'} so far. One a day, in the colour of your mood.` : 'Give today a mood on the Log, and its square gets a colour.'}</div>
-      <div class="yp-grid">${rows}</div>
+      ${grid}
     </div>`;
   }
   return `<div class="card yp-card">
     ${(() => { const nav = ypNavHTML(y); return nav
       ? `<h2 class="h2-icon">${hicon('calendar')}<span>${y} in pixels</span>${nav}</h2><div class="hint yp-sub">${logged} days · avg ${avgM}</div>`
       : `<h2 class="h2-icon">${hicon('calendar')}<span>${y} in pixels</span><span class="hint" style="margin-left:auto">${logged} days · avg ${avgM}</span></h2>`; })()}
-    <div class="yp-grid">${rows}</div>
+    ${grid}
     <div class="yp-legend"><span class="hint">low</span>
       ${MOOD_SCALE.map(c => `<i style="background:${c}"></i>`).join('')}
       <span class="hint">high</span>
@@ -3860,12 +3954,12 @@ function renderToday() {
       <h2 class="h2-icon">${hicon('check')}<span>Tasks</span> <span class="hint">${tc.done + ' of ' + tc.planned + ' done'}</span></h2>
       <div class="task-summary"><div class="ts-cell"><div class="ts-n">${tc.done}</div><div class="ts-l">done</div></div><div class="ts-cell"><div class="ts-n">${tc.planned}</div><div class="ts-l">planned</div></div></div>
       <div class="task-add">
-        <input type="text" id="log-task-input" placeholder="Add a task…" autocomplete="off">
+        <input type="text" id="log-task-input" aria-label="Add a task" placeholder="Add a task…" autocomplete="off">
         <button class="btn btn-primary btn-sm" id="log-task-add">Add</button>
       </div>
     </div>` : `<div class="card task-slim">
       <label class="tsl-row"><span class="tsl-ico" aria-hidden="true">${icon('plus', 16)}</span>
-        <input type="text" id="log-task-input" placeholder="Add a task" autocomplete="off" enterkeyhint="done"></label>
+        <input type="text" id="log-task-input" aria-label="Add a task" placeholder="Add a task" autocomplete="off" enterkeyhint="done"></label>
       <button class="btn btn-primary btn-sm" id="log-task-add">Add</button>
       <div class="tsl-hint">It goes on your Tasks tab, and today's done / planned count fills itself in.</div>
     </div>`),
@@ -3926,7 +4020,7 @@ function renderToday() {
     ${secHTML}
 
     <div class="log-footer">
-      <div class="autosave-hint">✓ Saves automatically as you go <span id="autosave-dot" class="autosave-dot"></span></div>
+      <div class="autosave-hint">✓ Saves automatically as you go <span id="autosave-dot" class="autosave-dot${_unsaved.has(logDate) ? ' show bad' : ''}">${_unsaved.has(logDate) ? UNSAVED_TEXT : ''}</span></div>
       <button class="btn btn-ghost" id="save-entry">Done</button>
     </div>
     <div style="height:14px"></div>
@@ -4283,7 +4377,7 @@ function rateState() { return safeParse(localStorage.getItem('dp.rateAsk'), { as
 function rateSave(st) { localStorage.setItem('dp.rateAsk', JSON.stringify(st)); }
 function maybeAskForReview() {
   try {
-    if (!nativeShell()) return;                                  // only where a store rating exists
+    if (!nativeShell() || FOSS) return;                          // only where a store rating exists
     if (reviewPlugin()) return;   // build 122+: Play's own in-app sheet asks instead (maybeAskReview), same budget
     const st = rateState();
     if (st.done || st.asks >= 2) return;
@@ -4465,9 +4559,9 @@ document.addEventListener('click', (ev) => {
 /* A draft staler than storage (never loaded, another day's, another tab's) must not delete or revert
    what it never saw: each field and habit the draft has not changed since it was loaded takes the day
    as stored now. Drafts not made by loadDraft have no base and are saved as they are. */
-function draftRebase(date, d) {
+function draftRebase(date, d, onto) {
   const base = _draftBase.get(d); if (!base) return;
-  const cur = DB.entry(date) || {}, cl = v => v === undefined ? v : JSON.parse(JSON.stringify(v));
+  const cur = onto || DB.entry(date) || {}, cl = v => v === undefined ? v : JSON.parse(JSON.stringify(v));
   const same = (x, y, k) => (x[k] !== undefined) === (y[k] !== undefined) && canonJSON(x[k]) === canonJSON(y[k]);
   entryFields(base, d, cur).forEach(k => { if (same(d, base, k)) { if (cur[k] !== undefined) d[k] = cl(cur[k]); else delete d[k]; } });
   const H = e => objOf(e.habits), HA = e => objOf(e.habitsAt);
@@ -4482,6 +4576,8 @@ function draftRebase(date, d) {
 }
 function saveDraftNow(date, d) {
   draftRebase(date, d);
+  const kept = _unsaved.get(date);   // words waiting for room, and now something else of that day is saved (Home, a habit note): both stay
+  if (kept && kept !== d) { draftRebase(date, kept); _draftBase.set(d, JSON.parse(JSON.stringify(DB.entry(date) || {}))); draftRebase(date, d, kept); }
   d.updatedAt = new Date().toISOString();
   delete d.sample;   // a sample day you wrote in is yours now: "Clear sample" must not delete it
   d.tasks = tasksKept(date, DB.entry(date));
@@ -4496,7 +4592,9 @@ function saveDraftNow(date, d) {
   const existing = DB.entry(date) || {};
   [...ENTRY_AUTO, 'autoAt'].forEach(k => { if (existing[k] !== undefined) d[k] = existing[k]; else delete d[k]; });
   const wrote = DB.putEntry(date, d);
-  if (_draftBase.has(d)) _draftBase.set(d, JSON.parse(JSON.stringify(d)));
+  if (wrote === false) { if (!_draftBase.has(d)) _draftBase.set(d, JSON.parse(JSON.stringify(existing))); _unsaved.set(date, d); }   // with the stored day as its base, only what was changed is written later
+  else _unsaved.delete(date);
+  if (wrote !== false && _draftBase.has(d)) _draftBase.set(d, JSON.parse(JSON.stringify(d)));   // not stored: what was typed still counts as changed
   refreshStreak();
   if (date === todayStr()) checkStreakMilestone();   // full-screen reward at 3/5/7/10/14… days
   checkNewAwardsSoon(date);                          // tiered awards can land on any date edited
@@ -4508,7 +4606,8 @@ function saveDraftNow(date, d) {
   // The autosave dot is the quietest possible "it worked" — so it must not appear when it
   // did not. safeSet has already shown the storage-full warning.
   const dot = document.getElementById('autosave-dot');
-  if (dot && wrote !== false) { dot.textContent = 'Saved ✓'; dot.classList.add('show'); setTimeout(() => dot.classList.remove('show'), 1400); }
+  if (dot && wrote !== false) { dot.textContent = 'Saved ✓'; dot.classList.remove('bad'); dot.classList.add('show'); setTimeout(() => { if (!dot.classList.contains('bad')) dot.classList.remove('show'); }, 1400); }
+  else if (dot && date === logDate) { dot.textContent = UNSAVED_TEXT; dot.classList.add('show', 'bad'); }
   if (wrote !== false && labsNew()) nvSavedPulse();   // NEW VERSION round 3: "Saved" in the day's card
   return wrote;
 }
@@ -4529,9 +4628,10 @@ document.addEventListener('change', (ev) => {
   const bw = ev.target.closest('[data-bed], [data-wake]');
   if (bw) {
     const key = bw.dataset.bed || bw.dataset.wake;
+    const had = draft.bedTime && draft.wakeTime;
     if (bw.dataset.bed !== undefined && bw.hasAttribute('data-bed')) draft.bedTime = bw.value; else draft.wakeTime = bw.value;
     const cell = bw.closest('.bw-cell'); if (cell) cell.classList.toggle('bw-empty', !bw.value);
-    draft[key] = bedwakeHours(draft.bedTime, draft.wakeTime);
+    if (had || (draft.bedTime && draft.wakeTime)) draft[key] = bedwakeHours(draft.bedTime, draft.wakeTime);   // with the first of the two only, hours that were typed or came from a band stay
     const disp = document.querySelector(`[data-bw-dur="${key}"]`);
     if (disp) { const d = draft[key], has = d !== '' && d != null; disp.textContent = has ? (Math.floor(d) + 'h ' + Math.round((d - Math.floor(d)) * 60) + 'm') : '—'; disp.classList.toggle('bw-dur-empty', !has); }
     autosaveDraft(); return;
@@ -4716,7 +4816,7 @@ const EDIT_ATTRS = 'role="button" tabindex="0" title="Tap to edit"';
 document.addEventListener('keydown', (ev) => {
   if ((ev.key !== 'Enter' && ev.key !== ' ') || ev.repeat || ev.isComposing || !ev.target.matches || !ev.target.matches('div[role="checkbox"][tabindex]')) return;
   ev.preventDefault();
-  const t = ev.target, a = ['data-habit', 'data-check', 'data-toggle', 'data-planitem-toggle', 'data-ex-toggle'].find(x => t.hasAttribute(x)), v = a && t.getAttribute(a), o = t.getAttribute('data-opt');
+  const t = ev.target, a = ['data-habit', 'data-ob-habit', 'data-check', 'data-toggle', 'data-planitem-toggle', 'data-ex-toggle'].find(x => t.hasAttribute(x)), v = a && t.getAttribute(a), o = t.getAttribute('data-opt');
   t.click();
   if (!t.isConnected && a) { const n = [...document.querySelectorAll(`[${a}]`)].find(e => e.getAttribute(a) === v && e.getAttribute('data-opt') === o && e.getClientRects().length); if (n) n.focus({ preventScroll: true }); }
 });
@@ -5173,8 +5273,8 @@ function renderGym() {
   document.getElementById('s-gym').innerHTML = (gymView === 'day') ? gymDayHTML() : gymHomeHTML();
   bodyMapMount();   // the one body figure, in whichever view is open (see GYM ▸ MUSCLE MAP)
 }
-/* HOME — one story, top to bottom (Kishore, 2026-12-10: "the 3D body at the bottom and the plan at
-   the top are not connected; people get confused"). The plan and the body are the same thing:
+/* HOME — one story, top to bottom (2026-12-10; before, the 3D body at the bottom and the plan at
+   the top looked unconnected). The plan and the body are the same thing:
    a plan day trains some muscles, and the body shows whether they are ready.
    1. The day up next (or the one started on this date): its muscles bright on the figure, in
       their recovery colours, with the rest of the body dimmer behind them; tap a muscle for when
@@ -5413,8 +5513,7 @@ document.addEventListener('change', (ev) => {
 
 /* ============================================================
    GYM ▸ MUSCLE MAP  (a 3D figure coloured by training load and recovery)
-   Kishore saw a training app show load and recovery on a body and picked "a 3D figure you can
-   rotate". The figure is our own: body3d.js draws it (WebGL, no library, loaded the first time
+   Load and recovery shown on a 3D figure one can turn. The figure is our own: body3d.js draws it (WebGL, no library, loaded the first time
    the card shows); this block works the numbers out of the gym ticks, which are all there is:
    - which muscles: each ticked exercise's group (the plan, custom exercises, and custom groups
      whose name or emoji clearly says a muscle). A group colours all of its areas together
@@ -6057,8 +6156,8 @@ function autoCardHTML() {
     <button class="at-tog ${v ? 'on' : ''}" ${togAria(v, l)} data-auto="${k}" ${!all && k ? 'disabled' : ''}><span class="at-knob"></span></button></div>`;
   return `<details class="card au-set" ${_autoOpen ? 'open' : ''}><summary><b>Filled in by Daylog</b> <span class="hint">${all ? 'on' : 'off'}</span></summary>
     ${row('', '<b>Fill my day in by itself</b>', 'Only time you left empty. What you log always comes first', all)}
-    ${Auto.KINDS.filter(x => x.k !== 'move' || nativeShell()).map(x => row(x.k, x.l, autoStatus(x.k), x.k === 'move' ? all && !!Auto.mover() && localStorage.getItem('dp.moveOn') === '1' : Auto.on(x.k))).join('')}
-    <div class="hint" style="margin-top:8px">It is worked out on this device from what Daylog already has. Striped blocks are Daylog's; tap one to change it. They are not in your Google Sheet.</div></details>`;
+    ${Auto.KINDS.filter(x => x.k !== 'move' || nativeShell() && (!FOSS || Auto.mover())).map(x => row(x.k, x.l, autoStatus(x.k), x.k === 'move' ? all && !!Auto.mover() && localStorage.getItem('dp.moveOn') === '1' : Auto.on(x.k))).join('')}
+    <div class="hint" style="margin-top:8px">It is worked out on this device from what Daylog already has. Striped blocks are Daylog's; tap one to change it.${FOSS ? '' : ' They are not in your Google Sheet.'}</div></details>`;
 }
 /* Said once, the first time a striped block is there. */
 function autoHelloHTML() {
@@ -6494,9 +6593,14 @@ document.addEventListener('click', (ev) => {
     const id = Auto.keep(seg.id, { act }); ttSelSeg = null; renderTime(); savedToast(!!id, 'Saved as your own block'); return;
   }
   if (ev.target.id === 'seg-del') {
-    timelogForget(ttSelSeg);
-    DB.saveTimelog(DB.timelog().filter(s => s.id !== ttSelSeg));
-    ttSelSeg = null; renderTime(); refreshTimerNotif(); toast('Block deleted'); return;   // it may have been the running one
+    const id = ttSelSeg, before = DB.timelog(); timelogForget(id);
+    const wrote = DB.saveTimelog(before.filter(s => s.id !== id)), draw = () => { if (document.getElementById('s-time').classList.contains('on')) renderTime(); refreshTimerNotif(); };   // it may have been the running one
+    ttSelSeg = null; draw();
+    deletedToast(wrote, 'Block deleted', before, id, () => DB.timelog(), t => {
+      const del = timelogDels(), s = t.find(x => x.id === id); delete del[id]; safeSet('dp.timelogDel', JSON.stringify(del));
+      if (s) { s.upd = Date.now(); if (s.end == null && t.some(x => x.id !== id && x.end == null)) s.end = Date.now(); }   // newer than its deletion, for the other devices; and one timer at a time
+      return DB.saveTimelog(t);
+    }, draw); return;
   }
   if (ev.target.id === 'tt-manual-toggle') { ttShowManual = !ttShowManual; renderTime(); return; }
   if (ev.target.id === 'tt-m-save') {
@@ -6771,7 +6875,9 @@ function barChart(values, color, opts) {
   const lab = i => { const x = values[i] && values[i].x; if (!x || !/^\d{4}-\d{2}-\d{2}$/.test(x)) return ''; const d = new Date(x + 'T00:00:00'); return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
   const mid = Math.floor((n - 1) / 2);
   const axis = n > 1 ? `<div class="chart-x"><span>${lab(0)}</span>${n > 6 ? `<span>${lab(mid)}</span>` : ''}<span>${lab(n - 1)}</span></div>` : '';
-  return `<svg class="chart chart-bar" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${bars}</svg>${axis}`;
+  const num = v => String(+v.toFixed(1)), last = values[n - 1].y;
+  const say = `Bar chart${lab(0) && n > 1 ? ` from ${lab(0)} to ${lab(n - 1)}` : ''}: lowest ${num(Math.min(...ys))}, highest ${num(Math.max(...ys))}${last != null ? `, last ${num(last)}` : ''}`;
+  return `<svg class="chart chart-bar" role="img" aria-label="${escapeHtml(say)}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${bars}</svg>${axis}`;
 }
 /* Pearson correlation over [x,y] pairs → -1..1, or null if degenerate (no variance). */
 /* ---------- Pattern-mining helpers (pure, unit-tested) ---------- */
@@ -6783,7 +6889,7 @@ function dpSlope(ys, xs) { const n = ys.length; if (n < 5) return null; const X 
    Every pattern has an honest minimum-sample guard; nothing is claimed
    from thin data. Runs 100% on-device. Returns [{ico, head, sub, w}]. ---------- */
 function computePatterns() {
-  const e = DB.entries(); const dates = Object.keys(e).sort();
+  const e = DB.entriesRO(); const dates = Object.keys(e).sort();
   const out = [];
   const num = (d, k) => { const v = e[d] && e[d][k]; return v != null && v !== '' && !isNaN(+v) ? +v : null; };
   const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
@@ -6889,7 +6995,7 @@ function computePatterns() {
   // manual logging at all. Same honesty rules as the rest: real minimum samples, and we
   // never claim a direction we cannot see.
   (function healthInsights() {
-    const hs = healthStore();
+    const hs = healthRO();
     const has = (k) => Object.keys(hs).filter(d => hs[d] && hs[d][k] != null).length;
 
     // Split on the user's OWN median, never a magazine number. Somebody who averages
@@ -6993,9 +7099,9 @@ function computePatterns() {
       s => `After nights with more than <b>${fmtMin(Math.round(s.med))}</b> of deep sleep your energy averaged <b>${s.hi.toFixed(1)}</b>, against <b>${s.lo.toFixed(1)}</b> after the rest (${s.nHi}+${s.nLo} nights). Stages are your band's estimate.`);
   })();
 
-  const hsAll = healthStore(); const scrPairs = [];
+  const hsAll = healthRO(); const scrPairs = [];
   Object.keys(hsAll).forEach(d => { const sc = hsAll[d].screenMin, m = num(d, 'mood'); if (sc != null && m != null) scrPairs.push([sc, m]); });
-  // Same honesty floor as the other insights (a Reddit reader rightly flagged that 6 days
+  // Same honesty floor as the other insights (a reader rightly flagged that 6 days
   // was noise): at least 14 days with both numbers, 5 in each third, the day count shown,
   // and nothing at low confidence.
   if (scrPairs.length >= 14) { const sorted = [...scrPairs].sort((a, b) => a[0] - b[0]); const third = Math.floor(sorted.length / 3);
@@ -7804,10 +7910,10 @@ let dashRange = 7;
 let dashTab = 'overview';
 let dashMore = false;
 let _dashMoreBody = null;   // builds the "More stats" fold's cards; called only when it is open      // the Overview's "More stats" fold — in-memory, like dashTab / dashRange
+function dashTitle() { document.getElementById('screen-title').textContent = 'Stats'; document.getElementById('screen-sub').textContent = 'Your trends & analysis'; }
 function renderDash() {
-  document.getElementById('screen-title').textContent = 'Stats';
-  document.getElementById('screen-sub').textContent = 'Your trends & analysis';
-  const e = DB.entries();
+  dashTitle();
+  const e = DB.entriesRO();
   const N = dashRange;
   const days = []; for (let i = N - 1; i >= 0; i--) days.push(addDays(todayStr(), -i));
   /* Every card that follows the Range picker says so in these exact words, which are also the
@@ -7820,7 +7926,7 @@ function renderDash() {
   const avg = key => { const v = allDates.map(d=>e[d][key]).filter(x=>x!=null&&x!==''); return v.length ? (v.reduce((a,b)=>a+ +b,0)/v.length).toFixed(1) : '–'; };
 
   // ---- Health-store helpers (steps / screen time / calories / active / HR from auto-tracking) ----
-  const hstore = healthStore();
+  const hstore = healthRO();
   const hFor = d => hstore[d] || {};
   const hSeries = key => days.map(d => ({ x: d, y: hFor(d)[key] != null ? hFor(d)[key] : null }));
   const hAvgR = (ds, key) => { const v = ds.map(d => hFor(d)[key]).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
@@ -8952,7 +9058,15 @@ document.addEventListener('click', (ev) => {
       mediaDelete(blk.mid).then(ok => { if (ok) docDropBlocks(cur, z => z.id === blk.id); });
       return;
     }
-    if (d) { d.blocks = (d.blocks || []).filter(z => z.id !== bd.dataset.blkdel); d.updated = new Date().toISOString(); DB.saveDocs(ds); docRerender(); } return; }
+    if (d) {
+      const id = bd.dataset.blkdel, docId = cur, at = (d.blocks || []).findIndex(z => z.id === id);
+      d.blocks = (d.blocks || []).filter(z => z.id !== id); d.updated = new Date().toISOString(); const wrote = DB.saveDocs(ds); docRerender();
+      if (wrote === false) savedToast(wrote);
+      else if (blk && String(blk.text || '').trim()) undoToast('Removed', () => {
+        const now = DB.docs(), x = now.find(z => z.id === docId); if (!x || (x.blocks || []).some(z => z.id === id)) return;
+        x.blocks = x.blocks || []; x.blocks.splice(Math.min(at, x.blocks.length), 0, blk); x.updated = new Date().toISOString(); savedToast(DB.saveDocs(now), 'It is back'); if (docCurId() === docId) docRerender();
+      });
+    } return; }
 });
 /* typing saves live; the mic button always targets the block you touched last */
 document.addEventListener('focusin', (ev) => {
@@ -9626,7 +9740,7 @@ const CUSTOM_PAGES = [
   { id: 'acts',   ico: '⏱️', label: 'Time activities',    sub: 'one-tap stopwatch activities' },
   { id: 'deep',   ico: '🧠', label: 'Deep log',           sub: 'show it on the Log · sections & fields' },
   { id: 'gym',    ico: '💪', label: 'Gym & workouts',     sub: 'exercises, split, groups' },
-  { id: 'theme',  ico: '🎨', label: 'Style & dark mode',  sub: 'Midnight, Paper, Luxe, Aurora, Bloom · light or dark' },
+  { id: 'theme',  ico: '🎨', label: 'Style & dark mode',  sub: 'eight looks · light or dark' },
 ];
 function cfgSectionHTML(page) {
   if (page === 'theme') {
@@ -10581,14 +10695,14 @@ setInterval(() => {
    ============================================================ */
 const FS_DIR = 'site/focus/';
 const FS_SCENES = [   // mix: the scene's own sounds and their volumes (0–1); pos: which part of the photo a narrow screen keeps
-  { id: 'library',  name: 'Old library',     layer: 'dust',      mix: { fire: 0.5, rain: 0.4 } },
+  { id: 'library',  name: 'Old library',     layer: 'dust',      mix: { fire: 0.5, rain: 0.4 }, pos: '45% 50%' },
   { id: 'cafe',     name: 'Rainy café',      layer: 'rain',      mix: { cafe: 0.6, rain: 0.5 } },
-  { id: 'snow',     name: 'Snow cabin',      layer: 'snow',      mix: { wind: 0.55, fire: 0.45 } },
-  { id: 'city',     name: 'Neon city night', layer: 'neon',      mix: { rain: 0.6, brown: 0.35 } },
+  { id: 'snow',     name: 'Snow cabin',      layer: 'snow',      mix: { wind: 0.55, fire: 0.45 }, pos: '66% 50%' },
+  { id: 'city',     name: 'Rainy city night', layer: 'neon',      mix: { rain: 0.6, brown: 0.35 } },
   { id: 'space',    name: 'Starship window', layer: 'stars',     mix: { brown: 0.65 } },
-  { id: 'forest',   name: 'Forest cabin',    layer: 'fireflies', mix: { birds: 0.6, wind: 0.3 }, pos: '70% 50%' },
-  { id: 'ocean',    name: 'Ocean deck',      layer: 'sparkle',   mix: { waves: 0.7, wind: 0.2 }, pos: '50% 70%', horizon: 0.6 },
-  { id: 'mountain', name: 'Mountain hut',    layer: 'embers',    mix: { wind: 0.55, fire: 0.4 }, pos: '50% 40%' },
+  { id: 'forest',   name: 'Forest cabin',    layer: 'fireflies', mix: { birds: 0.6, wind: 0.3 }, pos: '56% 50%' },
+  { id: 'ocean',    name: 'Ocean pier',      layer: 'stars',     mix: { waves: 0.7, wind: 0.2 }, pos: '60% 60%', horizon: 0.72 },
+  { id: 'mountain', name: 'Mountain camp',   layer: 'embers',    mix: { wind: 0.55, fire: 0.4 }, pos: '40% 50%' },
   { id: 'photo',    name: 'Your photo',      layer: 'rain',      mix: { rain: 0.5 } },
 ];
 const FS_SOUNDS = [
@@ -10933,14 +11047,15 @@ const FS_FX = {
     } },
   stars: { n: 120,
     init(fx) { fx.spr.s = fsGlow('220,232,255', 16, true); },
-    make(fx, first) { const z = Math.pow(Math.random(), 2.2); return { x: first ? Math.random() * fx.W : fx.W + 4, y: Math.random() * fx.H, z, r: 0.5 + z * 1.9, ph: Math.random() * 6.28 }; },
+    make(fx, first) { const z = Math.pow(Math.random(), 2.2), h = fx.horizon; return { x: first ? Math.random() * fx.W : fx.W + 4, y: fx.H * (h == null ? Math.random() : Math.pow(Math.random(), 1.3) * h * 0.8), z, r: 0.5 + z * 1.9, ph: Math.random() * 6.28 }; },
     draw(fx, dt) {
       const x = fx.x, s = fx.spr.s; x.fillStyle = '#e8efff';
       fx.ps.forEach((p, i) => {
-        p.x -= (2 + p.z * 26) * dt; p.y += (0.5 + p.z * 4) * dt;   // the ship drifts: near stars pass faster
+        const h = fx.horizon;   // a photo with a horizon: the first stars of the evening, standing still and fainter towards it
+        if (h == null) { p.x -= (2 + p.z * 26) * dt; p.y += (0.5 + p.z * 4) * dt; }   // the ship drifts: near stars pass faster
         if (p.y > fx.H + 4) { fx.ps[i] = Object.assign(this.make(fx, true), { y: -4 }); return; }
         if (p.x < -4) { fx.ps[i] = this.make(fx); return; }
-        x.globalAlpha = (0.35 + p.z * 0.65) * (0.65 + 0.35 * Math.sin(fx.t * (0.8 + p.z * 2) + p.ph));
+        x.globalAlpha = (0.35 + p.z * 0.65) * (0.65 + 0.35 * Math.sin(fx.t * (0.8 + p.z * 2) + p.ph)) * (h == null ? 1 : Math.max(0, 1 - p.y / (fx.H * h)));
         if (p.z > 0.45 && s) { const d = p.r * 4; x.drawImage(s, p.x - d / 2, p.y - d / 2, d, d); }
         else x.fillRect(p.x, p.y, p.r, p.r);
       });
@@ -11163,7 +11278,7 @@ function fsScenesHTML(F) {
   const mine = F.scene === 'photo' && ph ? `<div class="fs-sub">Moving layer</div>
     <div class="fs-chips">${FS_LAYERS.map(([k, l]) => `<button type="button" class="fs-chip2${F.cfg.photoLayer === k ? ' on' : ''}" data-fs-layer="${k}" aria-pressed="${F.cfg.photoLayer === k}">${l}</button>`).join('')}</div>
     <div class="fs-row2"><button type="button" class="fs-pill" data-fs-photo>Change photo</button><button type="button" class="fs-link" data-fs-photo-del>Remove it</button></div>` : '';
-  return `<div class="fs-tiles">${tiles}</div>${mine}<div class="fs-note">${ph || F.scene === 'photo' ? 'Your photo stays on this phone.' : 'A scene is saved for offline use the first time it opens.'}</div>`;
+  return `<div class="fs-tiles">${tiles}</div>${mine}<div class="fs-note">${ph || F.scene === 'photo' ? 'Your photo stays on this phone.' : FOSS ? 'Who took the photos: Settings ▸ Licences.' : 'A scene is saved for offline use the first time it opens. Who took the photos: Settings ▸ Licences.'}</div>`;
 }
 function fsPanelPaint(F) {
   if (!F.panel) return;
@@ -11505,7 +11620,7 @@ function renderWaves() {
       <div class="field"><label>Auto-stop after</label>
         <div class="range-row">${mins.map(m => `<button class="range-btn ${w.minutes===m?'on':''}" data-wave-min="${m}">${m===0?'∞':m+'m'}</button>`).join('')}</div></div>
       <div class="field"><label>Volume</label>
-        <input type="range" min="1" max="50" value="${Math.round(w.vol*100)}" data-wave-vol style="width:100%"></div>
+        <input type="range" min="1" max="50" value="${Math.round(w.vol*100)}" data-wave-vol aria-label="Volume" style="width:100%"></div>
       <div class="hint">Base tone ${w.carrier} Hz. Binaural beats are a relaxation aid — if you feel any discomfort, stop.</div>
     </div>`;
 }
@@ -11527,7 +11642,6 @@ document.addEventListener('input', (ev) => {
 /* ============================================================
    SCREEN: LIFT  (low-mood support, fully offline)
    ===== Lift (low-mood support) =====
-   Kishore: "if the mood feels low we need to give them some kind of things like that".
    When today's mood is low, a warm card under the mood grid offers Lift (dismissable for the
    day, never a notification). The drawer always offers it, for any mood.
 
@@ -12188,7 +12302,10 @@ document.addEventListener('click', (ev) => {
     toast('Event added 📌'); return;
   }
   const ed = ev.target.closest('[data-ev-del]');
-  if (ed) { const wrote10 = DB.saveEvents(DB.events().filter(x => x.id !== ed.dataset.evDel)); renderCal(); setupReminders(); savedToast(wrote10, 'Event deleted'); return; }
+  if (ed) {
+    const id = ed.dataset.evDel, before = DB.events(), draw = () => { if (document.getElementById('s-cal').classList.contains('on')) renderCal(); setupReminders(); };
+    const wrote = DB.saveEvents(before.filter(x => x.id !== id)); draw(); deletedToast(wrote, 'Event deleted', before, id, () => DB.events(), l => DB.saveEvents(l), draw); return;
+  }
 });
 
 /* ---------- Settings ▸ Storage: what Daylog keeps on this phone ----------
@@ -12652,41 +12769,34 @@ function renderSettings() {
   const s = DB.settings();
   /* SYNC IS HIDDEN AGAIN (v222) — offered only to users who already connected it.
 
-     v218 turned the section on for everyone, reasoning that the Data Safety form was "a form
-     to update, not a feature to hide". That got the order backwards: this app ships its web
-     layer from a URL, so the deploy WAS the rollout, and for four days the store declaration
-     ("collects no data") contradicted a live feature. The declaration must change BEFORE the
-     offer exists, not after.
+     A feature that sends data somewhere, even to the person's own Sheet, is offered only once what
+     the store page says covers it: the pages come from a URL, so a deploy is the rollout.
 
-     Until store/PASTE-6-data-safety.txt has been entered in Play Console:
+     Until then:
        · users with s.syncUrl set keep the full card — they must always be able to see,
          sync and DISCONNECT something they already connected. Hiding their only off
          switch would be worse than the original mistake.
        · everyone else gets no offer. Their app transmits nothing, which is exactly what
          the declaration says.
-     After the form is updated, make this `true` again. dp.health stays out of the payload
+     dp.health stays out of the payload
      either way, and there is still no Daylog server — the endpoint is the user's own
      Apps Script. */
   const SHOW_SYNC = !!s.syncUrl;
-  // PIS sync was added by a different session and pushes to http://127.0.0.1:5001 — a
-  // localhost-only integration with another of the owner's apps. It is meaningless (and
-  // confusing) to public Play Store users, so it is hidden rather than deleted: the code
-  // stays intact for whoever owns it, but it is not part of the shipped product.
-  const SHOW_PIS = false;
   if (!s.ntfyTopic) { s.ntfyTopic = 'dp-' + randomToken(); DB.saveSettings(s); }   // one secret topic per user
   /* Every card is built on each render (cheap), then the page decides which to show. */
   const C = {
     feedback: `    <div class="card">
-      <h2>💬 Feedback <span class="hint">no account · goes to one person</span></h2>
+      <h2>💬 Feedback <span class="hint">${FOSS ? 'on GitHub · everybody can read it' : 'no account · goes to one person'}</span></h2>
       <div class="hint" style="margin-bottom:9px">Daylog is built by <b>one person</b>, in their
         own time, with no company and no funding behind it. There is no support team reading
         this — it comes straight to me, and it is genuinely how the app gets better. If
         something is confusing, broken, or missing, please tell me. Even one line helps.</div>
       <div class="field"><textarea id="fb-text" placeholder="What's confusing? What's missing? What would make this actually useful for you?" style="min-height:80px">${escapeHtml(localStorage.getItem('dp.fbDraft') || '')}</textarea></div>
       <div class="btn-row"><button class="btn btn-primary btn-sm" id="fb-send">Send feedback</button></div>
-      <div class="hint" style="margin-top:8px">No account and no sign-in. This opens your mail
+      <div class="hint" style="margin-top:8px">${FOSS ? `This opens a new issue at Daylog's source code on GitHub with your text in it, for you to send. It needs a GitHub account
+        and <b>everybody can read it</b>: leave out anything from your journal.` : `No account and no sign-in. This opens your mail
         app with the message ready to send — so it does need a mail app, and I will see the
-        address you send from. If you would rather stay anonymous, say so and I will not reply.</div>
+        address you send from. If you would rather stay anonymous, say so and I will not reply.`}</div>
     </div>`,
     sync: SHOW_SYNC ? `<div class="card">
       <h2>☁️ Sync &amp; login <span class="hint">${s.syncUrl ? 'connected ●' : 'not connected'}</span></h2>
@@ -12821,9 +12931,9 @@ function renderSettings() {
       </div>
       <div class="hint" style="margin-top:8px"><b>Setup:</b> ① Install <b>ntfy</b> (Play Store / App&nbsp;Store). ② In ntfy tap ➕ and subscribe to the topic <b>${escapeHtml(s.ntfyTopic || '—')}</b>. ③ Come back, tap <b>Turn ON</b>, then <b>Test push</b> — your phone should buzz. Reminders are sent up to 3 days ahead, so open this app at least every few days.</div>
     </details>`,
-    backup: `    <div class="card">
+    backup: `${damagedCardHTML()}    <div class="card">
       <h2>💾 Backup &amp; restore <span class="hint">last: ${(() => { const t = +localStorage.getItem('dp.lastBackup') || 0; if (!t) return 'never'; const d = Math.floor((Date.now() - t) / 86400000); return d === 0 ? 'today ✅' : d + 'd ago' + (d > 7 ? ' ⚠️' : ''); })()}</span></h2>
-      <div class="hint" style="margin-bottom:8px">One file with everything in it, for a new phone or after a reinstall. Keep a copy in your mail or Drive.</div>
+      <div class="hint" style="margin-bottom:8px">One file with everything in it, for a new phone or after a reinstall. Keep a copy ${FOSS ? 'outside this phone, on a computer or in your mail' : 'in your mail or Drive'}.${s.syncUrl ? ' It also holds the link to your Google Sheet, so do not pass it on.' : ''}</div>
       ${(() => { const m = mediaTotals(); return m.photos + m.voice ? `<div class="hint" style="margin-bottom:8px">Your <b>${m.photos ? m.photos + ' photo' + (m.photos === 1 ? '' : 's') : ''}${m.photos && m.voice ? ' and ' : ''}${m.voice ? m.voice + ' voice note' + (m.voice === 1 ? '' : 's') : ''}</b> (${fmtBytes(m.bytes)}) go in the backup file too, so it is bigger than it used to be. They are not sent to the Google Sheet.</div>` : ''; })()}
       <div class="btn-row">
         <button class="btn btn-primary btn-sm" id="export">⬇ Export backup</button>
@@ -12835,7 +12945,7 @@ function renderSettings() {
       ${/* Both the extension AND the mime: some Android pickers match only on extension and
        show a greyed-out list for a bare mime type, which looks like "no backups found". */''}
       <input type="file" id="import-file" accept=".json,application/json" style="display:none">
-      ${s.syncUrl ? '' : `
+      ${s.syncUrl || FOSS ? '' : `
       ${/* Reconnect for someone who skipped the onboarding restore door. Framed strictly for
              returning sync users; the sync OFFER stays withheld until the Data Safety form
              matches it (see SHOW_SYNC above). */''}
@@ -12859,19 +12969,6 @@ function renderSettings() {
         if there is any chance you will want this back.</div>
       ${wipeStageHTML()}
     </div>`,
-    pis: SHOW_PIS ? `<div class="card">
-      <h2>🧠 PIS sync <span class="hint" id="pis-status">not connected</span></h2>
-      <div class="hint" style="margin-bottom:8px">Push your Daylog days straight into your <b>Personal Intelligence System</b> (the PIS app on this computer — server running at <b>localhost:5001</b>) so its Mirror, Trends, and chat can analyze your life. On your phone, use the Google Sheet link instead.</div>
-      <div class="task-add" style="margin-top:8px">
-        <input type="text" id="pis-url" value="${escapeHtml(s.pisUrl || 'http://127.0.0.1:5001')}" placeholder="http://127.0.0.1:5001" style="flex:1" spellcheck="false" autocapitalize="off">
-        <button class="btn btn-ghost btn-sm" id="pis-save">Save</button>
-      </div>
-      <div class="btn-row" style="margin-top:8px">
-        <button class="btn btn-primary btn-sm" id="pis-push">⬆ Push my days to PIS</button>
-        <button class="btn btn-ghost btn-sm" id="pis-check">Check connection</button>
-      </div>
-      <div class="hint" id="pis-result" style="margin-top:8px"></div>
-    </div>` : ""
   };
   /* Settings used to be one long scroll of eleven unrelated cards — feedback in the middle,
      reminders below the widget switches — so nobody could tell what lived where. Now a short
@@ -12882,7 +12979,7 @@ function renderSettings() {
     widgets:   { t: 'Log screen',        sub: 'What shows on your Log tab',          html: C.widgets },
     reminders: { t: 'Reminders',         sub: 'Alarms and notifications',            html: C.alarmHealth + C.reminders + C.ntfy },
     tracking:  { t: 'Auto-tracking',     sub: 'Sleep, steps and screen time',        html: C.tracking },
-    data:      { t: 'Backup & restore',  sub: 'Keep a copy, move to a new phone',    html: C.backup + (settingsPage === 'data' ? (window.Drive ? Drive.keptHTML() : '') + csviCardHTML() : '') + C.sync + C.pis },
+    data:      { t: 'Backup & restore',  sub: 'Keep a copy, move to a new phone',    html: C.backup + (settingsPage === 'data' ? (window.Drive ? Drive.keptHTML() : '') + csviCardHTML() : '') + C.sync },
     drive:     { t: 'Google Drive',      sub: 'Your Daylog in your own Drive',       html: settingsPage === 'drive' && window.Drive ? Drive.cardHTML() : '' },
     storage:   { t: 'Storage',           sub: 'What Daylog keeps on this phone',     html: settingsPage === 'storage' ? storagePageHTML() : '' },
     ai:        { t: 'AI on this phone',  sub: 'Photos, voice and meaning',           html: settingsPage === 'ai' && window.AiFiles ? AiFiles.html() : '' },
@@ -12930,7 +13027,7 @@ function renderSettings() {
       row('id="open-invite"', 'share', 'Tell a friend', 'A card or a link · how people find Daylog') +
       (tipPlugin() ? row('id="open-tip"', 'heart', 'Support Daylog', 'An optional tip · unlocks nothing', 'set-tip') : ''))}
     ${group('Labs · still being tested', (window.Home ? Home.row() : '') + hidRowHTML() + labsRowHTML())}
-    <p class="set-about">Daylog ${APP_VERSION} · Your data stays on this phone${s.syncUrl ? ' and your Google Sheet' : window.Drive && Drive.on() ? ' and in your own Google Drive' : ''} · <a href="privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>`;
+    <p class="set-about">Daylog ${APP_VERSION} · Your data stays on this phone${s.syncUrl ? ' and your Google Sheet' : window.Drive && Drive.on() ? ' and in your own Google Drive' : ''} · <a href="privacy.html" target="_blank" rel="noopener">Privacy policy</a> · <a href="licences.html">Licences</a></p>`;
   if (settingsPage === 'storage') storageMeasure();
   if (settingsPage === 'ai' && window.AiFiles) AiFiles.start();
 }
@@ -12952,16 +13049,6 @@ document.addEventListener('click', async (ev) => {
      wrong now. It does not push either: every save already pushes the whole state. */
   if (ev.target.id === 'sync-now') { toast('Syncing…'); pullState((ok, why) => { toast(ok ? 'Synced ✅' : syncFailMsg(why), !ok); if (!!document.getElementById('sync-old') !== sheetScriptOld(DB.settings().syncUrl)) renderSettings(); }); }
   if (ev.target.id === 'resync') { toast('Pushing all…'); resyncAll(); }
-  if (ev.target.id === 'pis-save') {
-    const s2 = DB.settings();
-    s2.pisUrl = (document.getElementById('pis-url').value || '').trim();
-    DB.saveSettings(s2);
-    toast('PIS link saved');
-    renderSettings();
-    return;
-  }
-  if (ev.target.id === 'pis-check') { pisCheck(); return; }
-  if (ev.target.id === 'pis-push') { pisPush(); return; }
   if (ev.target.id === 'rem-add') {
     const time = document.getElementById('rem-new-time').value;
     const label = document.getElementById('rem-new-label').value.trim();
@@ -12982,7 +13069,10 @@ document.addEventListener('click', async (ev) => {
   const rm = ev.target.closest('[data-rem-mode]');
   if (rm) { const r = DB.reminders(); const x = r.find(z => z.id === rm.dataset.remMode); if (x) { x.mode = (x.mode || 'alarm') === 'alarm' ? 'notify' : 'alarm'; DB.saveReminders(r); renderSettings(); syncReminders(); setupReminders(); toast(x.mode === 'alarm' ? 'Full-screen alarm ⏰' : 'Just a notification 🔔'); } return; }
   const rd = ev.target.closest('[data-rem-del]');
-  if (rd) { const wrote11 = DB.saveReminders(DB.reminders().filter(z => z.id !== rd.dataset.remDel)); renderSettings(); syncReminders(); setupReminders(); savedToast(wrote11, 'Reminder deleted'); return; }
+  if (rd) {
+    const id = rd.dataset.remDel, before = DB.reminders(), draw = () => { if (document.getElementById('s-settings').classList.contains('on')) renderSettings(); syncReminders(); setupReminders(); };
+    const wrote = DB.saveReminders(before.filter(z => z.id !== id)); draw(); deletedToast(wrote, 'Reminder deleted', before, id, () => DB.reminders(), l => DB.saveReminders(l), draw); return;
+  }
   if (ev.target.id === 'rem-test') {
     unlockAudio();
     if ('Notification' in window && Notification.permission !== 'granted') Notification.requestPermission();
@@ -13032,7 +13122,7 @@ document.addEventListener('click', async (ev) => {
     const t = (document.getElementById('ntfy-topic') || {}).value || s.ntfyTopic || '';
     if (!t) { toast('Set a topic first', true); return; }
     toast('Sending test push…');
-    const ok = await ntfyPublish(t, 'Test push ✅ — ntfy works!', null);
+    const ok = await ntfyPublish(t, 'Test push ✅ — ntfy works!', null, 'notify');
     toast(ok ? 'Sent ✅ — check your phone / ntfy app' : 'Failed — check the topic & connection', !ok);
     return;
   }
@@ -13111,13 +13201,14 @@ document.addEventListener('click', async (ev) => {
     // on to the other phone. Neither may happen between here and the reload.
     _wiped = true; clearTimeout(pushTimer); _pushPending = null;
     const n = wipeEverything();
+    try { const FS = nativeShell() && fullScreenPlugin(); if (FS && FS.cancelAll) FS.cancelAll().catch(() => {}); } catch (e) {}   // a snooze that waits, too
     try { localStorage.setItem('dp.wipeAt', String(Date.now())); } catch (e) {}   // for a tab asleep in the browser's memory (pageshow)
     const p = mediaTotals();
     toast(n + ' items' + (p.photos + p.voice + p.videos ? ` and ${p.photos + p.voice + p.videos} photos, videos and voice notes` : '') + ' erased. Daylog is empty.');
     // The photo database must really go too. A flag survives the reload so a delete that was
     // blocked or slow is finished at the next start; the time limit means the reload always comes.
     try { localStorage.setItem('dp.mediaWipe', '1'); } catch (e) {}
-    const wiped = Promise.all([mediaWipe(), recWipe(), tripWipe(), window.DriveMedia && DriveMedia.wipe ? DriveMedia.wipe() : true, window.Drive ? Drive.copyForget() : true, window.Mind ? Mind.forget() : true, window.Speech ? Speech.forget() : true, foodForget()]).then(([ok, ok2]) => { if (ok && ok2) localStorage.removeItem('dp.mediaWipe'); });
+    const wiped = Promise.all([mediaWipe(), recWipe(), tripWipe(), window.DriveMedia && DriveMedia.wipe ? DriveMedia.wipe() : true, window.Drive ? Drive.copyForget() : true, window.Mind ? Mind.forget() : true, window.Speech ? Speech.forget() : true, foodForget(), asideForget()]).then(([ok, ok2]) => { if (ok && ok2) localStorage.removeItem('dp.mediaWipe'); });
     Promise.all([Promise.race([wiped, new Promise(r => setTimeout(r, 5000))]), new Promise(r => setTimeout(r, 900))])
       .then(() => location.reload());
     return;
@@ -13150,11 +13241,15 @@ document.addEventListener('change', (ev) => {
   if (ev.target.closest('[data-rem-time]') || ev.target.closest('[data-rem-label]')) syncReminders();
 });
 /* ---------- Feedback (frictionless, no sign-in) ----------
-   Goes to a tiny Apps Script endpoint (google-apps-script/Feedback.gs)
-   that appends rows to a private "Feedback" sheet. Empty URL = not yet
-   deployed; falls back to opening a GitHub issue. */
-const FEEDBACK_URL = '';   // paste the Feedback.gs web-app URL after deploying (silent collection)
-const FEEDBACK_EMAIL = 'akishorekumar2494@gmail.com';   // fallback: opens the user's mail app (no GitHub login)
+   Opens the person's own mail app with the text in it. FEEDBACK_URL is empty on purpose: nothing is
+   sent anywhere by itself (tools/check-release.mjs refuses a release that sets it and does not say so).
+   The F-Droid edition opens a new issue at the source code instead, where everybody can read along. */
+const FEEDBACK_URL = '';
+const FEEDBACK_EMAIL = 'akishorekumar2494@gmail.com';
+function makerLink(subject, body) {
+  return FOSS || !FEEDBACK_EMAIL ? 'https://github.com/kishore2494/daylog/issues/new?title=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body)
+    : 'mailto:' + FEEDBACK_EMAIL + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+}
 /* ---------- Downloadable PDF report ----------
    Builds a printable summary of ALL the user's data into #print-report and
    calls window.print(). On Android WebView / mobile the print sheet offers
@@ -13193,8 +13288,14 @@ function pdfText(doc, text, x, y, max, step, place) {
   });
   return lines.length;
 }
+/* jsPDF (360 KB) is loaded when a report is made, not at every start of the app */
+let _pdfLoad = null;
+const pdfReady = () => _pdfLoad = _pdfLoad || new Promise(r => {
+  const s = document.createElement('script'); s.src = 'libs/jspdf.min.js';
+  s.onload = () => r(!!(window.jspdf && window.jspdf.jsPDF)); s.onerror = () => { _pdfLoad = null; s.remove(); r(false); }; document.head.appendChild(s);
+});
 async function generatePdfReport() {
-  if (!(window.jspdf && window.jspdf.jsPDF)) { toast('PDF engine still loading — try once more', true); return; }
+  if (!(window.jspdf && window.jspdf.jsPDF) && !await pdfReady()) { toast('The PDF part did not load. Try once more', true); return; }
   const e = DB.entries(); const dates = contentDates(e);   // as Stats counts them: a day with only an intention or an unticked habit is not a logged day
   if (!dates.length) { toast('Log a day or two first — nothing to report yet', true); return; }
   const { jsPDF } = window.jspdf;
@@ -13341,10 +13442,8 @@ async function sendFeedback(text, contact) {
   // happens at all, and clearing first meant the user watched their feedback vanish while the app
   // said "Opening your mail app…". Same shape as every save that reported success it had not
   // earned, except this one costs someone the paragraph they just wrote.
-  const subject = encodeURIComponent('Daylog feedback (' + APP_VERSION + ')');
-  const body = encodeURIComponent(text + '\n\n— sent from Daylog ' + APP_VERSION);
-  location.href = 'mailto:' + FEEDBACK_EMAIL + '?subject=' + subject + '&body=' + body;
-  toast('Opening your mail app — your text stays here until you send it');
+  location.href = makerLink('Daylog feedback (' + APP_VERSION + ')', text + '\n\n— sent from Daylog ' + APP_VERSION);
+  toast(`Opening ${FOSS ? 'GitHub' : 'your mail app'} — your text stays here until you send it`);
 }
 
 /* ============================================================
@@ -14344,10 +14443,10 @@ function mediaWipe() {
 
 /* ============================================================
    SCREEN: RECORDINGS — long recordings you talk into (2026-11-22)
-   Kishore, 2026-11-21: "I need to journal a lot but can't type it." Talk for as long as you
+   For a long entry nobody wants to type (2026-11-21). Talk for as long as you
    like, pause, leave the app and come back, stop; keep many recordings; share one as a single
-   audio file (he gives it to Claude to write out) and paste the text back into the day.
-   RECORDER-SPEC.md (repo root of the branch) is the contract with the Android side.
+   audio file, or paste a text back into the day.
+   The Android side: LongRecorderPlugin.java and RecorderService.java.
 
    Two engines behind one screen:
    - the native `LongRecorder` plugin (Play build 123+): a foreground service keeps recording
@@ -15477,6 +15576,8 @@ const BACKUP_EXCLUDED = [
   'reviewAsk',                         // Play rating-sheet asks on this install (Google's quota is per device too)
   'lastBackup',                        // when this device last exported; restoring it misreports
   'quotaWarn',                         // storage-pressure warning state
+  'rescued',                           // sessionStorage: what rescueAside put back just before it loaded the page again
+  'oldEngine',                         // which old browser engine the "please update it" note already named here
   'sampleMeta',                        // marks which rows are seeded demo data on this install
   'autoSeen', 'moveOn',             // the time log's "Daylog fills this in" was read; this phone notices travel (Android's permission is per phone)
   'devapps', 'appsShare', 'appcatAt', // app time of your other devices (read again from your Drive), this device's yes to sharing its own, when a category last changed here
@@ -15736,6 +15837,35 @@ function backupClean(d) {
   });
   return lost;
 }
+/* What comes from outside (a backup file, the copy of another device) ends up on the screens. What people write is escaped there (escapeHtml). Ids, keys, colours,
+   icons, dates and numbers are not, in some 600 places: Daylog makes them itself, and then they never hold < > or ". From outside they could, and a prepared file
+   could have put its own HTML on a screen (1 Jan 2027, 47 kinds of fields). So here, on the way in, those three become look-alikes in everything except the fields
+   people write in. Nothing Daylog wrote itself is changed. A new field that people write in belongs into WRITTEN, or a " in it comes back as ”. */
+const WRITTEN = new Set(('name label text title note notes say place people person outcome caption quote unit options option tags tag ing cue blurb sets reps target muscles tip hint desc why body sub transcript'
+  + ' weekWins weekFocus log').split(' ')), WRITTEN_IN = { fintx: ['n'], mirror: ['a', 's', 'w'], thoughts: ['t', 'key'], appmeta: ['l'], pjnames: ['*'], actnames: ['*'], errlog: ['*'], timelog: ['t'] };
+function tameIn(d) {
+  if (!isPlain(d)) return d;
+  const soft = t => /[<>"]/.test(t) ? t.replace(/[<>"]/g, c => c === '<' ? '‹' : c === '>' ? '›' : '”') : t;
+  const nums = new Set(['workoutsDone', 'updatedAt', 'date', 'habits', 'habitsAt', 'fieldAt', 'autoAt', 'sample']);   // of a day: everything else in it is written by the person, or is shown as text
+  const list = x => Array.isArray(x) ? x : [];
+  DEFAULT_CORE_FIELDS.concat(list(d.corecfg)).forEach(f => { if (isPlain(f) && (f.type === 'num' || f.type === 'scale')) nums.add(f.key); });
+  list(DEFAULT_DEEP_SECTIONS).concat(deepCfg(), list(d.deepcfg)).forEach(sec => { if (isPlain(sec)) list(sec.scales).concat(list(sec.nums)).forEach(f => { if (isPlain(f)) nums.add(f.key); }); });
+  const value = (v, key, free) => free ? v : key === 'color' && !/^[#\w(),.%\s-]{0,40}$/.test(v) ? '' : key === 'url' ? (/^(https?:\/\/|mailto:|tel:)/i.test(v) ? v : /^\W*(javascript|vbscript|data|blob|file)\s*:/i.test(v) ? '' : soft(v)) : soft(v);
+  const walk = (v, key, free, sec, deep) => {
+    if (typeof v === 'string') return value(v, key, free);
+    if (Array.isArray(v)) { v.forEach((x, i) => { const y = walk(x, key, free && !(isPlain(x) && sec !== 'entries'), sec, deep + 1); if (y !== x) v[i] = y; }); return v; }
+    if (!isPlain(v)) return v;
+    const own = WRITTEN_IN[sec] || [], day = sec === 'entries' && deep === 1, inDay = sec === 'entries' && deep > 1;
+    Object.keys(v).forEach(k => {
+      const f = day ? !nums.has(k) : inDay ? free : (free && !isPlain(v[k]) && !Array.isArray(v[k])) || WRITTEN.has(k) || own.includes(k) || own.includes('*');
+      const k2 = k === '__proto__' ? '' : inDay && free ? k : soft(k), y = walk(v[k], k, f, sec, deep + 1);
+      if (k2 !== k) { delete v[k]; if (k2) v[k2] = y; } else if (y !== v[k]) v[k] = y;
+    });
+    return v;
+  };
+  Object.keys(d).forEach(k => { if (k[0] !== '_') { const y = walk(d[k], k, false, k, 0); if (y !== d[k]) d[k] = y; } });
+  return d;
+}
 /* A restore replaces lists whose items this phone has change stamps and delete records for.
    An item the restore brings back (deleted here, or never here) is stamped now and its delete
    record dropped: bringing things back is what a restore is often for, and otherwise the delete
@@ -15832,6 +15962,16 @@ function gymRestored(before, at0) {
   }));
   safeSet('dp.gymAt', JSON.stringify(at));
 }
+/* A link to a Google Sheet inside a backup file. Daylog loads that address as a script and sends the journal to it, so a file made by
+   somebody else could read everything here. A link other than the one already set is kept only when the person says that the Sheet is theirs;
+   one that is no Sheet script at all never is. Otherwise what was set here stays. Nothing to ask for a kept copy of this device's own data. */
+const SHEET_LINK = /^https:\/\/script\.google(usercontent)?\.com\/.+\/exec/;
+function backupLink(d, own) {
+  const s = isPlain(d.settings) ? d.settings : null, mine = DB.settings().syncUrl; if (!s || !s.syncUrl || s.syncUrl === mine || own) return;
+  const url = typeof s.syncUrl === 'string' ? s.syncUrl : '', drive = !!window.Drive && Drive.on();
+  if (!FOSS && !drive && SHEET_LINK.test(url) && confirm(`This backup is linked to a Google Sheet:\n\n${url.slice(0, 200)}\n\nDaylog would load from that Sheet and send your journal to it. Keep the link only if the Sheet is your own.\n\nOK: it is mine, keep the link.\nCancel: restore without it.`)) return;
+  s.syncUrl = mine;
+}
 /* `after(restoredAnything)` lets a caller react to the OUTCOME — onboarding uses it to skip
    itself only when a restore really happened. It fires false on a bad file, a refused
    confirm, or an all-keys-failed write, so a caller can never mistake a no-op for success. */
@@ -15845,7 +15985,7 @@ function importData(file, after, back) {
       if (!check.ok) { toast(check.reason, true); done(false); return; }
       // Restoring REPLACES what is on this device. Ask first — this is destructive, and the file picker cannot tell this
       // week's backup from last year's. What is here now is kept for 30 days (Settings ▸ Backup & restore ▸ Kept copies).
-      const lost = backupClean(d);
+      const lost = backupClean(d); tameIn(d);
       const nMedia = Array.isArray(d._media) ? d._media.length : 0;
       const have = !!window.Drive && Drive.hasData(), keeps = have ? ' A copy of what is here now is kept for 30 days, in case you want to go back.' : '';
       if (!confirm(back ? `Go back to what was here on ${back.when}?\n\nWhat you wrote since then leaves this device.${keeps}`
@@ -15855,6 +15995,8 @@ function importData(file, after, back) {
         if (!kept && !confirm('Daylog could not keep a copy of what is here now (no free space, or an old browser).\n\nGo on anyway? What it replaces is then gone for good.')) { done(false); return; }
         if (kept) Drive.copyTrim();
       }
+      backupLink(d, back);
+      _aside.splice(0).forEach(x => { try { rescueWrite(x); } catch (e) {} });   // a damaged store that waited for a decision: this is one
       // safeSet, not setItem: on a full phone a raw write throws per key and the restore
       // would still have said "Backup restored" over a half-loaded backup — the same
       // report-success-on-failure bug fixed for the SAVE paths in v223/v224, but on the
@@ -16130,7 +16272,7 @@ function showUsageDisclosure(onAccept) {
     <h2 class="h2-icon">${hicon('phone')}<span>Enable screen-time tracking?</span></h2>
     <p class="hint" style="line-height:1.6">To show your daily screen time, Daylog needs Android's <b>Usage access</b> permission. Here's exactly what that means:</p>
     ${apps ? `<div class="wn-item">📱 It reads <b>which apps you used, for how long and when</b>, and how often you unlocked the phone — never what you do inside an app.</div>
-    <div class="wn-item">🔒 It is stored <b>only on this phone</b> (and in backup files you make). It is never uploaded, shared or sold, and not sent to your Google Sheet.</div>
+    <div class="wn-item">🔒 It is stored <b>only on this phone</b> (and in backup files you make). It is never uploaded, shared or sold${FOSS ? '' : ', and not sent to your Google Sheet'}.</div>
     <div class="wn-item">📊 It's used solely to show your screen time by app and category, compare it with your mood, and fill in phone time on your Time screen.</div>`
     : `<div class="wn-item">📱 It reads <b>how long your phone was in use today</b> — nothing else.</div>
     <div class="wn-item">🔒 The number is stored <b>only on this phone</b>. It is never uploaded, shared or sold.</div>
@@ -16181,8 +16323,7 @@ function pushWidgetData() {
   } catch (e) {}
 }
 /* ---------- The widget's one-tap mood (Play build 121+) ----------
-   Kishore, 2026-11-21 (Play: daily users ≈ 16% of monthly): the widget is there to bring people
-   back each day. Tapping a face on it opens the app (the visit is the point) with that mood saved.
+   2026-11-21: the widget is there to make the daily log one tap. Tapping a face on it opens the app (the visit is the point) with that mood saved.
    The widget cannot run this code, so a tap is queued natively with the time it happened, and
    drained here at launch and whenever the app comes back, like the timer notification's buttons
    (drainTimerAction). The faces are the mood grid's own columns (MM_COLS: 1 3 5 7 9) on the
@@ -16264,9 +16405,10 @@ function autoTrackCfg() { return Object.assign({}, AUTOTRACK_DEF, DB.settings().
 function saveAutoTrack(patch) { const s = DB.settings(); s.autoTrack = Object.assign(autoTrackCfg(), patch); DB.saveSettings(s); }
 function healthStore() { try { return safeParse(localStorage.getItem('dp.health'), {}); } catch (e) { return {}; } }
 function saveHealthStore(h) { const ok = safeSet('dp.health', JSON.stringify(h)); return ok; }
-function healthFor(date) { return healthStore()[date] || null; }
+const healthRO = () => { const v = roParse('dp.health', {}); return v && typeof v === 'object' ? v : {}; };   // read-only: see roParse
+function healthFor(date) { return healthRO()[date] || null; }
 /* ---------- Band data — Play build 127 (built 2026-12-10) ----------
-   Kishore wears a screenless band whose phone app writes to Health Connect. Build 127 reads what a
+   Some bands have no screen, and their phone app writes to Health Connect. Build 127 reads what a
    band writes, as a SEPARATE Health Connect permission set, asked for only when the person turns on
    Settings ▸ Auto-tracking ▸ Band data (`autoTrack.band`, off by default): nobody who updates sees a
    bigger permission sheet. Native side (HealthConnectPlugin.java / HealthReader.kt):
@@ -16459,7 +16601,7 @@ var HC_STORE_ID = 'com.google.android.apps.healthdata';
 function hcInstallOffer() {
   const url = nativeShell() ? 'market://details?id=' + HC_STORE_ID + '&url=healthconnect%3A%2F%2Fonboarding'
     : 'https://play.google.com/store/apps/details?id=' + HC_STORE_ID;
-  undoToast('Health data comes through Health Connect. Install or update it from the Play Store.', () => { try { window.location.href = url; } catch (e) {} }, 'Install');
+  undoToast('Health data comes through Health Connect. Install or update it from ' + (FOSS ? 'your app store.' : 'the Play Store.'), () => { try { window.location.href = url; } catch (e) {} }, 'Install');
 }
 async function bandAsk() {
   const P = bandPlugin(), hc = hcPlugin(); if (!P) return;
@@ -16552,7 +16694,7 @@ function bandTrendHTML(vals, color, unit) {
 }
 /* Your usual for a band number: the median of the 28 days before [d], from 7 readings up; else null. */
 function bandUsual(d, k) {
-  const hs = healthStore(), from = addDays(d, -28);
+  const hs = healthRO(), from = addDays(d, -28);
   const v = Object.keys(hs).filter(x => x >= from && x < d).map(x => hs[x] && hs[x][k]).filter(x => typeof x === 'number' && isFinite(x));
   return v.length >= 7 ? dpMedian(v) : null;
 }
@@ -16562,20 +16704,20 @@ function bandDayHTML(d) {
   const h = healthFor(d); if (!h) return '';
   const st = at.sleep ? sleepStagesOf(h) : null, rows = [];
   const kv = (l, v) => rows.push(`<div class="hb-kv"><span>${l}</span><b>${v}</b></div>`);
-  const rd = at.band ? bandReadinessText(bandReadiness(healthStore(), d)) : null, shown = !!(rd && rd.state);   // the recovery line already holds resting HR and HRV
+  const rd = at.band ? bandReadinessText(bandReadiness(healthRO(), d)) : null, shown = !!(rd && rd.state);   // the recovery line already holds resting HR and HRV
   if (at.band) {
     if (h.rhr != null && !shown) kv(h.rhrEst ? 'Resting heart rate (from heart-rate readings)' : 'Resting heart rate', h.rhr + ' bpm');
     if (h.hrv != null && !shown) kv('HRV', Math.round(h.hrv) + ' ms');
-    if (h.spo2 != null) kv('Blood oxygen', h.spo2.toFixed(1) + ' %');
-    if (h.resp != null) kv('Breathing rate', h.resp.toFixed(1) + ' /min');
+    if (h.spo2 != null) kv('Blood oxygen', (+h.spo2).toFixed(1) + ' %');
+    if (h.resp != null) kv('Breathing rate', (+h.resp).toFixed(1) + ' /min');
     if (h.skinT != null) kv('Skin temperature', (h.skinT > 0 ? '+' : h.skinT < 0 ? '−' : '') + Math.abs(h.skinT).toFixed(2) + ' °C vs usual');
     if (h.akcal != null) kv('Active calories', Math.round(h.akcal) + ' kcal');
     if (h.vo2 != null) kv('VO₂ max (band estimate)', h.vo2.toFixed(1));
     if (h.bodyT != null) { const u = bandUsual(d, 'bodyT'), df = u == null ? null : h.bodyT - u;
-      kv('Body temperature', h.bodyT.toFixed(1) + ' °C' + (df == null ? '' : ` (${Math.abs(df) < 0.05 ? 'same as' : (df > 0 ? '+' : '−') + Math.abs(df).toFixed(1) + ' vs'} usual)`)); }
+      kv('Body temperature', (+h.bodyT).toFixed(1) + ' °C' + (df == null ? '' : ` (${Math.abs(df) < 0.05 ? 'same as' : (df > 0 ? '+' : '−') + Math.abs(df).toFixed(1) + ' vs'} usual)`)); }
     if (h.bpSys != null && h.bpDia != null) kv('Blood pressure', h.bpSys + '/' + h.bpDia + ' mmHg');
-    if (h.wt != null) kv('Weight', h.wt.toFixed(1) + ' kg');
-    if (h.fat != null) kv('Body fat', h.fat.toFixed(1) + ' %');
+    if (h.wt != null) kv('Weight', (+h.wt).toFixed(1) + ' kg');
+    if (h.fat != null) kv('Body fat', (+h.fat).toFixed(1) + ' %');
     if (h.fl != null) kv('Floors climbed', Math.round(h.fl));
   }
   return (st ? sleepStageBarHTML(st) : '') + (shown ? bandReadyLineHTML(d) : '') + rows.join('');
@@ -16602,7 +16744,7 @@ function healthSplit(hs, ents, xKey, yKey, shift) {
   return { med, hi: m(hi), lo: m(lo), nHi: hi.length, nLo: lo.length, diff, se, ok: nvBeatsNoise(diff, se) };
 }
 /* ---------- Deep insights: what your phone and body show that you cannot see (12 Dec 2026) ----------
-   Kishore: "show what people don't see themselves". Each finding joins two sources the person never
+   What one does not see by oneself. Each finding joins two sources the person never
    lines up by hand (late-night phone use and that night's sleep, the morning heart, the next day's mood),
    or watches a slow drift nobody feels (resting heart rate, temperature, sleep debt). Honesty floor as
    in Patterns: splits need DEEP_MIN days on each side and a gap bigger than twice its own noise;
@@ -16680,8 +16822,7 @@ function deepInsights(hs, apps, ents, today) {
   return out.sort((a, b) => b.w - a.w);
 }
 /* ---------- Lens (Stats ▸ Lens): look at yourself from new angles ----------
-   13 Dec 2026, Kishore: "every single data that we are collecting, we need to show as analytical
-   thing". Five charts that plain line graphs cannot show, picked from a data-viz contest (annotated
+   13 Dec 2026: everything that is collected should also be shown. Five charts that plain line graphs cannot show, picked from a data-viz contest (annotated
    heatmap, slopegraph-style change, probability curves, bubble map, ridgeline). Pure SVG strings,
    everything from this phone, compared only with yourself. */
 var LENS_MIN = 6;   // values a row or point needs before it is drawn
@@ -16852,8 +16993,7 @@ function lensRidge(days) {
     <svg class="lens-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Mood by month">${s}</svg>
     <div class="hint">A narrow peak is a steady month; a wide or double hump is a month of ups and downs.</div></div>`;
 }
-/* Everything else this app stores, one number per day each (13 Dec 2026, Kishore: Lens "was showing
-   only less things ... all the data we are collecting needs to be there"). f: how to print it,
+/* Everything else this app stores, one number per day each (13 Dec 2026). f: how to print it,
    low: lower is better, nd: no better or worse. */
 const LENS_FMT = {
   n: v => v >= 10000 ? (v / 1000).toFixed(1) + 'k' : String(Math.round(v)), n1: v => v.toFixed(1),
@@ -17186,8 +17326,8 @@ function rtHTML(ents, today) {
     <div class="hint rt-foot">Found on your phone in what you wrote. ${window.Mind && Mind.ready() ? 'Nothing sent.' : 'No AI, nothing sent.'} Tap one to see its days and what was around it. A pattern, not a cause.</div>${hidden}</div>`;
 }
 function lensHTML() {
-  const today = todayStr(), ents = DB.entries(), habits = (habitCfg() || []).filter(h => h && h.key && !h.hidden);
-  const hs = healthStore(), apps = stStore(), defs = lensExtraDefs();
+  const today = todayStr(), ents = DB.entriesRO(), habits = (habitCfg() || []).filter(h => h && h.key && !h.hidden);
+  const hs = healthRO(), apps = stStore(), defs = lensExtraDefs();
   const days = lensAddExtra(lensDays(ents, hs, apps, habits.map(h => h.key), today, 365), ents, hs, apps, lensExtStores(today, 365), defs, today, 365);
   const parts = [lensWeekHeat(days), lensShift(days, today), lensChance(days, defs), lensHabitMap(days, ents, habits), lensRidge(days), rtHTML(ents, today), window.Mind && Mind.ready() ? '<div id="mind-area"></div>' : '', lensTimeTree(today), lensScreenTree(apps, today), lensAll(days, defs, today)].filter(Boolean);
   return `<div class="lens-intro hint">New angles on everything you log, your phone counts and your band measures. Only you, against yourself.</div>
@@ -17424,7 +17564,7 @@ function fullScreenPlugin() { return (window.Capacitor && window.Capacitor.Plugi
 // Alarm-mode → the native FullScreenAlarm plugin (rings over the lock screen). Notify-mode, and
 // everything when the full-screen plugin is absent, → ordinary LocalNotifications.
 /* Nothing left to remind about — the last reminder deleted, Delete everything, a restore with
-   none. The early return in setupReminders skipped scheduleNativeAlarms, so up to 7 days of
+   none. The early return in setupReminders skipped scheduleNativeAlarms, so weeks of
    already-scheduled alarms kept ringing. checkPermissions, not requestPermissions: someone with
    no reminders must never be asked for notification permission because of them. */
 async function clearNativeReminderAlarms() {
@@ -17437,7 +17577,7 @@ async function clearNativeReminderAlarms() {
       const mine = (pending.notifications || []).filter(n => n.id < 700 && n.id !== 399);
       if (mine.length) await LN.cancel({ notifications: mine.map(n => ({ id: n.id })) });
     }
-    if (FS) await FS.schedule({ alarms: [] });
+    if (FS) await FS.schedule({ alarms: [] });   // a snooze that waits still rings
     scheduleInactivityReminder();   // drops the "Log my day" occurrences (ids 840-846) too
   } catch (e) {}
 }
@@ -17470,9 +17610,12 @@ async function scheduleNativeAlarms() {
     // the "Log my day" reminder nudgeInput picks (the first) is scheduled by nudgePlan
     // (scheduleInactivityReminder, below); a second one, e.g. synced from another phone, rings here
     const rems = DB.reminders(), logRem = rems.find(isLogReminder);
-    rems.filter(r => r.enabled && r.time && r !== logRem).forEach(r => {   // that one object, not every match
+    const ring = rems.filter(r => r.enabled && r.time && r !== logRem);   // that one object, not every match
+    // Only an open of the app plans further. With 7 days, somebody away for a week was not reminded any more; about 90 in all is quick to plan.
+    const ahead = Math.max(7, Math.min(30, Math.floor(90 / (ring.length || 1))));
+    ring.forEach(r => {
       const [h, m] = r.time.split(':').map(Number);
-      for (let d = 0; d < 7; d++) {
+      for (let d = 0; d < ahead; d++) {
         const t = new Date(); t.setDate(t.getDate() + d); t.setHours(h, m, 0, 0);
         if (t.getTime() <= now) continue;
         add(t, '⏰ ' + (r.label || 'Daylog'),
@@ -17773,7 +17916,7 @@ function freshHTML() {
       <div class="fresh-txt"><div class="fresh-t">${title}</div><div class="fresh-l">${line}</div></div>
       <button type="button" class="fresh-x" data-fresh-x="${lm.k}" aria-label="Dismiss">✕</button>
     </div>
-    ${lm.kind === 'month' && filmMonthOk(ymPrev(ymOf(todayStr()))) ? `<button type="button" class="btn btn-primary btn-sm film-go" data-film-open="${ymPrev(ymOf(todayStr()))}">${icon('playFill', 15)} Watch ${MR_MON[+ymPrev(ymOf(todayStr())).slice(5, 7) - 1]} as a film</button>` : ''}
+    ${lm.kind === 'year' && yrCardY() ? `<button type="button" class="btn btn-primary btn-sm film-go" data-yr-open="${yrCardY()}">See ${yrCardY()}</button>` : ''}${lm.kind === 'month' && filmMonthOk(ymPrev(ymOf(todayStr()))) ? `<button type="button" class="btn btn-primary btn-sm film-go" data-film-open="${ymPrev(ymOf(todayStr()))}">${icon('playFill', 15)} Watch ${MR_MON[+ymPrev(ymOf(todayStr())).slice(5, 7) - 1]} as a film</button>` : ''}
   </div>`;
 }
 
@@ -17792,9 +17935,8 @@ document.addEventListener('click', (ev) => {
 });
 
 /* ============================================================
-   "HAVE YOU TRIED…" — now and then, one screen you never open (13 Dec 2026, Kishore: "some
-   people use only Log, Time, Tasks and Plans. We need to show a pop-up that there is a Project
-   screen too, and that feature too, so they can use it").
+   "HAVE YOU TRIED…" — now and then, one screen you never open (13 Dec 2026): some
+   people use only Log, Time, Tasks and Plans and never learn that there is more.
    Rules, so it never nags: only after 5 logged days; at most one every 4 days; a screen opened in
    the last 21 days is never suggested; each screen at most once a month; one tap stops them all.
    ============================================================ */
@@ -17866,8 +18008,7 @@ document.addEventListener('click', (ev) => {
   if (t.dataset.discGo) { if (t.dataset.discGo === 'dash') dashTab = 'lens'; navigateTo(t.dataset.discGo); }
 });
 /* ============================================================
-   BRAIN GYM — short games that wake your mind (19 Dec 2026, Kishore: "brain games, practising
-   brains, like the app Matiks"). Our own three: Speed maths (60 s of mental arithmetic that gets
+   BRAIN GYM — short games that wake your mind (19 Dec 2026). Our own three: Speed maths (60 s of mental arithmetic that gets
    harder as you go), Number memory (remember a growing string of digits) and Colour clash (does
    the word match its ink?). Scores are kept per day (dp.brain), shown here as bests and a streak,
    and go into Stats ▸ Lens so you can see what a good night's sleep does to your brain.
@@ -18005,6 +18146,7 @@ document.addEventListener('click', (ev) => {
 });
 document.addEventListener('keydown', (ev) => {
   if (!_br || _br.phase !== 'play' || !isOn('brain') || ev.target.closest('input, textarea')) return;
+  if (ev.key === 'Enter' && ev.target.closest('button')) return;   // Enter on a key of the pad presses that key
   if (/^\d$/.test(ev.key)) brainKey(ev.key); else if (ev.key === 'Backspace') brainKey('del'); else if (ev.key === 'Enter') brainKey('ok');
 });
 function brainDrawerHTML(cur) {
@@ -18015,10 +18157,10 @@ function brainDrawerHTML(cur) {
       <span class="drawer-lbl"><span>Brain gym</span><span class="drawer-peek">${escapeHtml(peek)}</span></span></button>`;
 }
 /* ============================================================
-   FIRST INSIGHT + DAY-5 QUESTION (v269, Kishore 2026-11-23: "show value sooner",
-   "ask instead of track").
+   FIRST INSIGHT + DAY-5 QUESTION (v269, 2026-11-23): show something sooner, and
+   ask instead of track.
 
-   Play's numbers say most people who leave do it in the first few days, before the app has
+   Most people who leave an app do it in the first few days, here before the app has
    shown them anything about themselves, and Daylog has no analytics to ask why. So:
      - After the THIRD day logged by hand, one card shows a first pattern from their own data
        (their best mood day and what was different about it). Thin data gets a plain line,
@@ -18080,6 +18222,8 @@ function nudgeCardKind() {
   if (labsNew()) return nvCardKind();                                   // NEW VERSION: its own order
   if (freshLandmark() && !freshSeen()[freshLandmark().k]) return '';   // a landmark card owns today
   try { if (notifAskKind()) return ''; } catch (e) {}
+  const jan = todayStr().slice(5, 7) === '01';                          // in January the year comes before the film of December, which hid it for the whole first week
+  try { if (jan && yrCardY()) return 'year'; } catch (e) {}
   try { if (filmCardYM()) return 'film'; } catch (e) {}                 // last month's film, first week only
   try { if (yrCardY()) return 'year'; } catch (e) {}                   // the year in review, 1 Dec – 10 Jan
   try { if (backGap() && localStorage.getItem('dp.backSeen') !== todayStr()) return 'back'; } catch (e) {}   // after 3+ days away
@@ -18145,7 +18289,7 @@ function nudgeCardHTML() {
       <div class="fresh-t">One question, if you have a minute</div>
       <div class="ci-q">What would make Daylog worth opening every day?</div>
       <textarea class="ci-in" id="ci-in" rows="3" maxlength="1500" placeholder="Anything: a feature, a fix, a feeling…">${escapeHtml(_ciDraft)}</textarea>
-      <div class="ci-note">Nothing is sent unless you tap Send. It opens your email app with your answer, so you see it first.</div>
+      <div class="ci-note">Nothing is sent unless you tap Send. It opens ${FOSS ? 'a page on GitHub, which everybody can read,' : 'your email app'} with your answer, so you see it first.</div>
       <div class="ci-btns"><button type="button" class="btn btn-ghost btn-sm" data-ci-no>Not now</button>
         <button type="button" class="btn btn-primary btn-sm" data-ci-send>Send</button></div>
     </div>`;
@@ -18153,9 +18297,7 @@ function nudgeCardHTML() {
   return '';
 }
 function checkinMailto(text) {
-  const subject = encodeURIComponent('What would make Daylog worth opening every day (' + APP_VERSION + ')');
-  const body = encodeURIComponent(text + '\n\n— sent from Daylog ' + APP_VERSION);
-  return 'mailto:' + FEEDBACK_EMAIL + '?subject=' + subject + '&body=' + body;
+  return makerLink('What would make Daylog worth opening every day (' + APP_VERSION + ')', text + '\n\n— sent from Daylog ' + APP_VERSION);
 }
 document.addEventListener('input', (ev) => { if (ev.target && ev.target.id === 'ci-in') _ciDraft = ev.target.value; });
 document.addEventListener('click', (ev) => {
@@ -18182,11 +18324,9 @@ document.addEventListener('click', (ev) => {
 /* ============================================================
    NEW VERSION (testing) — Settings ▸ Labs ▸ "Try the new version" (built 2026-12-08)
 
-   Kishore: "build a 'new version' switch… run the current version to see how it is for real
-   humans, then build the new version and compare… the switch is only in Settings until we finish
-   testing". The aim is that people come back because Daylog helps them, so the new version earns
-   the next visit with their own data, never with pull. Each change answers something the five
-   simulated people met in the current app (~/Documents/p/daylog/docs/retention/ (outside the repo) baseline.md):
+   A switch in Settings until the testing is done. People should come back because Daylog helps them,
+   so the new version earns the next visit with their own data, never with pull. Each change answers
+   something that came up when five made-up people were played through the current app:
      1. One tap logs the day, and the Log says so. The current ring counts ten things (sleep, deep
         work, two task counts, every habit, a line), so a whole check-in read "10%" and a regular's
         usual log "30%", every day, against the app's own promise ("two taps and today is logged").
@@ -18204,7 +18344,7 @@ document.addEventListener('click', (ev) => {
      Plus honest patterns: "<weekday>s are your blind spot" no longer counts days from before the
      first log (on day 7 it told every new user they had missed 4 of 4 Mondays), the mood trend
      waits for 10 days with a mood, and no "protect / keep the streak" lines.
-   Round 2 (after measuring round 1 against the same personas, ~/Documents/p/daylog/docs/retention/ (outside the repo) compare.md): the
+   Round 2 (after playing the same made-up people through round 1): the
    3- and 5-day milestones are a toast instead of a full-screen popup (nvQuietMilestone).
    Rules: no guilt or shame, no urgency, no loss framing, no random rewards, nothing new that
    notifies. dp.labsNew = '1' is this phone only (not synced, not in backups: testing is per
@@ -18473,6 +18613,7 @@ function nvCardKind() {
   const t = todayStr(), lm = freshLandmark(), wk = nvWeekDue();
   if (lm && !freshSeen()[lm.k] && !(lm.kind === 'week' && wk)) return '';   // a landmark owns today
   try { if (notifAskKind()) return ''; } catch (e) {}
+  try { if (t.slice(5, 7) === '01' && yrCardY()) return 'year'; } catch (e) {}   // in January the year first, then the film of December
   try { if (filmCardYM()) return 'film'; } catch (e) {}
   try { if (yrCardY()) return 'year'; } catch (e) {}
   try { if (backGap() && localStorage.getItem('dp.backSeen') !== t) return 'back'; } catch (e) {}
@@ -18708,7 +18849,7 @@ document.addEventListener('click', (ev) => {
 });
 
 /* ---------- Round 3: the new look — "your day as a story" (2026-12-08) ----------
-   Kishore: "there is no change in UI/UX to attract people". Rounds 1–2 changed what the Log says;
+   Rounds 1–2 changed what the Log says;
    this round changes how the whole app looks and feels, still behind the same switch.
    - Its own look on every screen: html.nv (applyTheme) gates the CSS block "New version: the
      story look" at the end of styles.css. Bold Bricolage titles, Fraunces for your own words,
@@ -19098,7 +19239,7 @@ function letterListHTML() {
       <span class="lt-row-t"><b>${escapeHtml(letterDate(l.created))}</b> · opened ${escapeHtml(letterDate(todayStr(new Date(l.openedAt))))}</span><span class="lt-row-s">${snip(l.text) || 'A voice note or photo'}</span></button>`);
   _ltJust = null;
   return hero + sec('Ready', readyRows) + sec('Sealed', lockedRows) + sec('Drafts', draftRows) + sec('Opened', openedRows)
-    + `<div class="hint lt-foot">Letters stay on this phone and are saved in your backup file. They are not sent to your Google Sheet.</div>`;
+    + `<div class="hint lt-foot">Letters stay on this phone and are saved in your backup file.${FOSS ? '' : ' They are not sent to your Google Sheet.'}</div>`;
 }
 function letterWriteHTML(l) {
   const t = todayStr(), left = letterDays(t, l.openOn);
@@ -19708,7 +19849,7 @@ document.addEventListener('click', (ev) => {
 
 /* ============================================================
    TRIPS — record a walk, run or ride with the phone's GPS (2026-12-08)
-   Kishore chose "record trips with phone GPS" and "route shape only": the route is drawn on a
+   Trips come from the phone's GPS and are shown as the shape of the route, drawn on a
    plain canvas. No map tiles, no network call, nothing leaves the phone.
 
    Two engines behind one screen, like Recordings:
@@ -19799,7 +19940,7 @@ function tripFilterStep(st, p) {
   if (!L) { st.last = p; return true; }
   if (p.t <= L.t) return false;
   const d = tripHav(L.lat, L.lon, p.lat, p.lon), dt = (p.t - L.t) / 1000;
-  /* Standing still (13 Dec 2026, Kishore sat in bed and a trip counted 28 m at 28:15 /km): indoors
+  /* Standing still (13 Dec 2026; a phone that lay still counted 28 m): indoors
      the fixes wander 20–30 m and even the receiver's own speed reads 0.5–1 m/s. A trip starts
      still, and is still again after TRIP_STILL_MS with no step. While still, nothing counts until
      two fixes in a row are clearly away from where you stood (TRIP_ZONE_MIN, or 1.5 × accuracy);
@@ -20437,7 +20578,7 @@ function tripListHTML() {
   return sum + days.map(g => `<div class="trip-day-h">${escapeHtml(relDay(g.d) === 'Today' || relDay(g.d) === 'Yesterday' ? relDay(g.d) : prettyDate(g.d))}<span>${escapeHtml(tripDist(g.l.reduce((s, t) => s + t.dist, 0)))}</span></div>
     <div class="trip-list">${g.l.map(t => tripRowHTML(t, false)).join('')}</div>`).join('');
 }
-/* Street map under a trip (12 Dec 2026, Kishore: "show the exact map where I travelled"). Opt-in, per
+/* Street map under a trip (12 Dec 2026). Opt-in, per
    phone (dp.tripMap = '1'), because the map pictures come from OpenStreetMap's tile server, which then
    sees which area is being looked at (never the route itself: the line is drawn here, over the tiles).
    Web Mercator, a fixed 640×400 frame scaled by CSS: tiles are <img> placed in %, the route an SVG
@@ -20589,8 +20730,7 @@ document.addEventListener('click', (ev) => {
 });
 
 /* ---------- share a trip as a picture (2026-12-08) ----------
-   Kishore: "Trips can't show maps, but the route can be made into an image people can post as
-   a WhatsApp status / Instagram story, with a Daylog watermark so others know which app it is."
+   The route as an image for a status or a story, with Daylog's name on it.
    Drawn on the phone, like the share cards: the route (north up, shape kept, no map tiles), the
    trip's name and date, three or four big numbers and the Daylog mark. Three looks: Dark and
    Light are 1080×1920 stories; Sticker is a see-through 1080×1350 PNG of the route and numbers,
@@ -20984,8 +21124,7 @@ document.addEventListener('click', (ev) => {
 
 /* ============================================================
    SCREEN TIME — which apps, how long, how often, and when (2026-12-08, native build 126)
-   Kishore: "record exactly which apps people use, categorize them (social, productive, …), we need
-   the exact app AND its category; screen time must be far more analyzable and visual".
+   Which apps took the time, app by app and by category (social, productive, …).
 
    Where: ☰ Menu ▸ Screen time (a drawer row, like Trips); "Screen time by app" on the Log's Health
    card and under Stats ▸ Health ▸ Screen time; the screen-time tile on a day's page opens that day.
@@ -21469,7 +21608,7 @@ function stLabel(view, rg) {
   if (view === 'week') return rg.from === weekStart(today) ? 'This week' : shortDate(rg.from) + ' – ' + shortDate(rg.to);
   return fmtDate(new Date(rg.from + 'T12:00:00'), { month: 'long', year: rg.from.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric' });
 }
-/* Screen time lives in Stats ▸ Screen too (Kishore, 12 Dec: "inside the stats itself"): the same page,
+/* Screen time lives in Stats ▸ Screen too (12 Dec): the same page,
    drawn into #dash-st. Everything that redraws it asks stLive(), not isOn('screen'). */
 function stInDash() { return isOn('dash') && dashTab === 'screen' && !!document.getElementById('dash-st'); }
 function stLive() { return isOn('screen') || stInDash(); }
@@ -21506,7 +21645,7 @@ function stGateHTML(mode) {
   const D = window.Devices && Devices.desk();
   if (D && !stConsented()) return `<div class="st-note st-consent"><b>See which apps you use</b><span>Daylog can count <b>which app is in front on this computer, for how long and when</b>, also while this window is closed: it then starts together with your computer. Never what is in a window, what you type or which page you read. It stays on this computer (and in backup files you make).</span><button class="btn btn-primary btn-sm" data-st-consent>Count my apps</button></div>`;
   if (D) return _stErr === 'full' ? '<div class="st-note"><b>Storage is full.</b><span>The latest app data could not be saved.</span></div>' : '';
-  if (!stConsented()) return `<div class="st-note st-consent"><b>See which apps you use</b><span>Daylog can read, from Android on this phone, <b>which apps you used, for how long and when</b>, and how often you unlocked it. Never what you do inside an app. It stays on this phone (and in backup files you make): nothing is uploaded, and it is not sent to your Google Sheet. You can stop it at the bottom of this page.</span><button class="btn btn-primary btn-sm" data-st-consent>Count my apps</button></div>`;
+  if (!stConsented()) return `<div class="st-note st-consent"><b>See which apps you use</b><span>Daylog can read, from Android on this phone, <b>which apps you used, for how long and when</b>, and how often you unlocked it. Never what you do inside an app. It stays on this phone (and in backup files you make): nothing is uploaded${FOSS ? '' : ', and it is not sent to your Google Sheet'}. You can stop it at the bottom of this page.</span><button class="btn btn-primary btn-sm" data-st-consent>Count my apps</button></div>`;
   if (!at.on || !at.screentime) return `<div class="st-note"><b>Screen time is switched off.</b><span>Turn it on to count which apps you use. It is read from Android on this phone and never leaves it.</span><button class="btn btn-primary btn-sm" data-st-turnon>Turn screen time on</button></div>`;
   if (_stErr === 'access') return `<div class="st-note"><b>Daylog needs Usage access to count your apps.</b><span>One switch in Android settings. It is used only for this page and your screen time, and stays on your phone.</span><button class="btn btn-primary btn-sm" data-st-access>Allow Usage access</button></div>`;
   if (_stErr === 'full') return `<div class="st-note"><b>Phone storage is full.</b><span>The latest app data could not be saved.</span></div>`;
@@ -21616,7 +21755,7 @@ function stFootHTML() {
   const on = stMode() === 'native' && stConsented(), has = Object.keys(stStore()).length > 0;
   const btns = on || has ? `<div class="st-foot-b">${on ? '<button type="button" class="btn btn-ghost btn-sm" data-st-stop>Stop counting apps</button>' : ''}${has ? '<button type="button" class="btn btn-ghost btn-sm" data-st-wipe>Delete app data</button>' : ''}${DV ? DV.foot() : ''}</div>` : '';
   if (DV && DV.sharing()) return `<div class="st-foot">Counted on this phone from Android's own usage records. The list of apps and their times is on this phone, in the backup files you make, and in your own Google Drive for your other devices. Nowhere else.${btns}</div>`;
-  return `<div class="st-foot">Counted on this phone from Android's own usage records. The list of apps and their times stays on your phone: it is not sent to your Google Sheet or anywhere else, and is in the backup files you make.${btns}</div>`;
+  return `<div class="st-foot">Counted on this phone from Android's own usage records. The list of apps and their times stays on your phone: it is not sent ${FOSS ? '' : 'to your Google Sheet or '}anywhere${FOSS ? '' : ' else'}, and is in the backup files you make.${btns}</div>`;
 }
 /* Daylog for Windows / Mac: the same page, the computer's words. */
 function stFootDeskHTML(DV) {
@@ -21750,12 +21889,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && st
 /* ===================== end SCREEN TIME ===================== */
 
 /* ============================================================
-   CUSTOM GOALS — free, because Strava charges for them.
-
-   The research was blunt about this: Strava paywalls custom goals along with recaps and most
-   of its analysis layer, and it called three progressive paywalls of the REWARD layer
-   demotivating. "Your 'nothing paywalled' position is a genuine weapon; don't trade it." So
-   this is the whole feature, given away: any of nine measures, over a week, a month or a
+   CUSTOM GOALS — the whole feature, free: any of nine measures, over a week, a month or a
    year, as many as you like.
 
    Two evidence-backed details, both from items that survived adversarial verification:
@@ -21810,7 +21944,7 @@ function saveGoals(g) { const ok = listSave('dp.goals', g); pushState(); return 
 
 /* Shared context so nine measures do not each re-read the store. */
 function goalCtx() {
-  const e = DB.entries(), hs = healthStore(), log = DB.timelog();
+  const e = DB.entriesRO(), hs = healthRO(), log = DB.timelogRO();
   return { e, hs, log: Array.isArray(log) ? log : [],
     hkeys: habitCfg().filter(h => !h.hidden).map(h => h.key),
     num: (d, k) => { const v = e[d] && e[d][k];
@@ -22026,7 +22160,7 @@ function ymDays(ym) {
 
 /* Every month that has at least one logged day, newest first. */
 function mrMonths() {
-  const e = DB.entries(), hs = healthStore(), set = {};
+  const e = DB.entriesRO(), hs = healthRO(), set = {};
   Object.keys(e).forEach(d => { if (/^\d{4}-\d{2}-\d{2}$/.test(d)) set[ymOf(d)] = 1; });
   Object.keys(hs).forEach(d => { if (/^\d{4}-\d{2}-\d{2}$/.test(d)) set[ymOf(d)] = 1; });
   return Object.keys(set).sort().reverse();
@@ -22035,7 +22169,7 @@ function mrMonths() {
 /* All the numbers for one month, in one pass per store. `partial` is true when the month is
    still running — the deck says so rather than presenting a half month as a whole one. */
 function monthReview(ym) {
-  const e = DB.entries(), hs = healthStore(), log = DB.timelog();
+  const e = DB.entriesRO(), hs = healthRO(), log = DB.timelog();
   const total = ymDays(ym);
   const days = [];
   for (let i = 1; i <= total; i++) days.push(ym + '-' + String(i).padStart(2, '0'));
@@ -22273,7 +22407,7 @@ function yrOwnText(j) {
 function habitDays(logged, h, e) { return h.added ? logged.filter(d => d >= h.added || hVal(e[d], h.key) === H_DONE) : logged; }
 function yearReview(y) {
   y = /^\d{4}$/.test(String(y)) ? String(y) : todayStr().slice(0, 4);   // a bad year looped forever (NaN dates)
-  const e = DB.entriesRO(), hs = healthStore(), today = todayStr();
+  const e = DB.entriesRO(), hs = healthRO(), today = todayStr();
   const partial = y === today.slice(0, 4), last = partial ? today : y + '-12-31';
   const days = [];
   for (let d = y + '-01-01'; d <= last; d = addDays(d, 1)) days.push(d);
@@ -22548,7 +22682,7 @@ function thAround(on, base, src) {
   return res;
 }
 function thSources(tag) {
-  const today = todayStr(), ents = DB.entriesRO(), habits = (habitCfg() || []).filter(h => h && h.key && !h.hidden), hs = healthStore(), apps = stStore(), extra = lensExtraDefs();
+  const today = todayStr(), ents = DB.entriesRO(), habits = (habitCfg() || []).filter(h => h && h.key && !h.hidden), hs = healthRO(), apps = stStore(), extra = lensExtraDefs();
   return { today, tag, ents, habits, apps, meta: stMeta(), mem: memList(), defs: LENS_M.concat(extra),
     days: lensAddExtra(lensDays(ents, hs, apps, habits.map(h => h.key), today, 365), ents, hs, apps, lensExtStores(today, 365), extra, today, 365) };
 }
@@ -22864,7 +22998,7 @@ function vsWindow(n, off) {
 /* Reads each store ONCE and hands out window-scoped accessors. Every value comes back as
    { v, n } — the number, and how many days actually carried data — or null. */
 function vsCtx() {
-  const e = DB.entries(), hs = healthStore(), log = DB.timelog();
+  const e = DB.entriesRO(), hs = healthRO(), log = DB.timelog();
   const hkeys = habitCfg().filter(h => !h.hidden).map(h => h.key);
   const num = (d, k) => { const v = e[d] && e[d][k];
     return (v != null && v !== '' && !isNaN(+v)) ? +v : null; };
@@ -23078,7 +23212,7 @@ const AWARD_FAMILIES = [
    shipped. 'strength' is the one exception — the EMA would have to be recomputed for
    every past day, so it reports current value only and its date reads "earned earlier". */
 function awardSeries(grp, ents, health) {
-  const e = ents || DB.entries(), dates = Object.keys(e).sort();
+  const e = ents || DB.entriesRO(), dates = Object.keys(e).sort();
   const out = []; let acc = 0;
   if (grp === 'days')    { dates.forEach(d => { if (entryHasContent(e[d])) out.push([d, ++acc]); }); return out; }
   if (grp === 'journal') { dates.forEach(d => { if ((e[d].journal || '').trim()) acc++; out.push([d, acc]); }); return out; }
@@ -23118,7 +23252,7 @@ function awardSeries(grp, ents, health) {
       return out; }
   if (grp === 'focus')   { dates.forEach(d => { const raw = e[d].deepWorkHours;
       if (raw != null && raw !== '' && !isNaN(+raw)) acc += +raw; out.push([d, Math.round(acc)]); }); return out; }
-  if (grp === 'steps')   { const hs = health || healthStore();
+  if (grp === 'steps')   { const hs = health || healthRO();
       Object.keys(hs).sort().forEach(d => { const v = hs[d] && hs[d].steps;
         if (v != null && !isNaN(+v)) acc += +v; out.push([d, acc]); }); return out; }
   /* Weekly run, dated to the last day of each qualifying week so the trophy case shows a
@@ -23149,7 +23283,7 @@ function awardSeries(grp, ents, health) {
    biggest cost on the entry-save path. Same clamped window and same skip semantics as
    habitStrength(), which stays the canonical single-habit version. */
 function bestHabitStrength(ents) {
-  const e = ents || DB.entries();
+  const e = ents || DB.entriesRO();
   const keys = habitCfg().filter(h => !h.hidden).map(h => h.key);
   const dates = Object.keys(e).sort();
   if (!keys.length || !dates.length) return 0;
@@ -23174,8 +23308,8 @@ function bestHabitStrength(ents) {
    each of the seven series re-reading and re-parsing localStorage. */
 function awardList(ents) {
   const out = [];
-  const e = ents || DB.entries();
-  const hs = healthStore();
+  const e = ents || DB.entriesRO();
+  const hs = healthRO();
   const seen = awardLog();                    // the ledger: award id -> date first earned
   AWARD_FAMILIES.forEach(f => {
     const ser = f.grp === 'strength' ? [] : awardSeries(f.grp, e, hs);
@@ -23233,7 +23367,7 @@ function syncAwards(savedDate) {
      PREDATES the day just written, which also behaves correctly when the first save is a
      backfilled past date. */
   const sd = savedDate || todayStr();
-  const ents = DB.entries();                  // read the store ONCE for the whole scan
+  const ents = DB.entriesRO();                  // read the store ONCE for the whole scan
   const firstRun = !localStorage.getItem('dp.awardsInit') &&
                    Object.keys(ents).some(d => d !== sd);
   awardList(ents).filter(a => a.earned).forEach(a => {
@@ -23512,8 +23646,8 @@ function cardChrome(g, H, subtitle) {
    The link carries a Play referrer so the Console's acquisition report can say whether cards
    bring anyone in at all. It is the SAME link for everyone: nothing about the user is in it. */
 const PLAY_ID = 'io.github.kishore2494.dailypulse';
-const getLink = (source, medium) => APPLE ? AddHome.URL : playLink(source, medium);   // shared from an iPhone: a page that serves both kinds of phone
-const getWhere = () => APPLE ? 'for iPhone and Android' : 'on Google Play';
+const getLink = (source, medium) => APPLE ? AddHome.URL : FOSS ? HOME_URL : playLink(source, medium);   // shared from an iPhone: a page that serves both kinds of phone
+const getWhere = () => APPLE ? 'for iPhone and Android' : FOSS ? 'and open source' : 'on Google Play';
 function playLink(source, medium, campaign) {
   const ref = 'utm_source=' + source + '&utm_medium=' + medium + (campaign ? '&utm_campaign=' + campaign : '');
   return 'https://play.google.com/store/apps/details?id=' + PLAY_ID + '&referrer=' + encodeURIComponent(ref);
@@ -23547,7 +23681,7 @@ function cardFooter(g, H, line) {
     const S = 176, x = 84, y = H - 80 - S, tx = x + S + 30, tw = CARD_W - 84 - tx;
     cardDrawQR(g, _cardQR, x, y, S);
     g.textAlign = 'left';
-    g.fillStyle = CARD_INK; g.font = cardFont(40, 700); g.fillText(cardClip(g, 'Daylog · ' + getWhere(), tw), tx, y + 58);
+    g.fillStyle = CARD_INK; g.font = cardFont(40, 700); g.fillText(cardClip(g, 'Daylog · ' + (FOSS ? 'free ' : '') + getWhere(), tw), tx, y + 58);
     g.fillStyle = CARD_DIM; g.font = cardFont(29, 500);
     g.fillText(cardClip(g, line || 'Private life tracker · no account, no ads', tw), tx, y + 104);
     g.fillText(cardClip(g, 'Scan, or search “Daylog”', tw), tx, y + 146);
@@ -23676,10 +23810,10 @@ function drawInvite(g, H, q) {
   if (q) {
     cardDrawQR(g, q, (CARD_W - S) / 2, qy, S);
     g.textAlign = 'center'; g.fillStyle = CARD_INK; g.font = cardFont(40, 700);
-    g.fillText('Scan to get Daylog ' + getWhere(), CARD_W / 2, qy + S + 70);
+    g.fillText('Scan to get Daylog' + (FOSS ? '' : ' ' + getWhere()), CARD_W / 2, qy + S + 70);
   } else {
     g.textAlign = 'center'; g.fillStyle = CARD_INK; g.font = cardFont(52, 800);
-    g.fillText(APPLE ? 'Daylog, free ' + getWhere() : 'Search “Daylog” on Google Play', CARD_W / 2, qy + 160);
+    g.fillText(APPLE || FOSS ? 'Daylog, free ' + getWhere() : 'Search “Daylog” on Google Play', CARD_W / 2, qy + 160);
   }
   g.fillStyle = CARD_DIM; g.font = cardFont(30, 500); g.textAlign = 'center';
   g.fillText('No account · no ads · works offline', CARD_W / 2, H - 86);
@@ -24342,8 +24476,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) drai
 drainTimerAction();
 
 /* ---------- Come-back nudges + the daily log reminder (native shell, fully offline) ----------
-   Kishore, 2026-11-21, looking at Play Console (DAU ≈ 16% of MAU): "push the notification 1 day
-   after… it needs to trigger them to open it". Two leaks this closes:
+   2026-11-21. Two gaps this closes:
      - The daily "Log my day" reminder was scheduled only 7 days ahead, on each open. Someone who
        stopped opening the app heard nothing after a week, ever again.
      - The come-back nudge fired once, 2 days after the last entry, then never again.
@@ -24444,7 +24577,7 @@ function nudgePlan(o) {
   }
   if (!o.off) {
     /* Widening gaps from the last logged day. A brand-new user (one logged day or none) hears
-       back the next day, which is what Kishore asked for; after that the first nudge waits two
+       back the next day, on purpose; after that the first nudge waits two
        clear days, as before, so a daily user without a reminder is not pinged every evening. */
     const gaps = [o.logDays <= 1 ? 1 : 2, 5, 10, 20, 30];
     gaps.forEach((g, i) => {
@@ -25137,7 +25270,7 @@ function pjRenderDetail(el) {
     <div class="card">
       <h2>🔗 Links <span class="hint">${(p.links || []).length}</span></h2>
       ${(p.links || []).length ? `<div class="pj-items">${p.links.map(l => `<div class="pj-item">
-        <a class="pj-link" href="${escapeHtml(l.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(l.label || l.url)}</a>
+        <a class="pj-link" href="${escapeHtml(/^(https?:\/\/|mailto:|tel:)/i.test(l.url) ? l.url : 'https://' + l.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(l.label || l.url)}</a>
         <button class="del" data-pj-link-del="${l.id}">×</button></div>`).join('')}</div>` : ''}
       <div class="pj-add-h">Add a link</div>
       <div class="task-add"><input type="text" id="pj-link-label" placeholder="Label" style="max-width:110px">
@@ -26418,10 +26551,15 @@ function csvCell(v) {
   v = v.replace(/"/g, '""'); return /[",\n\r]/.test(v) ? `"${v}"` : v;
 }
 /* The bytes of a CSV file as text. Excel's "Unicode text" is UTF-16 with a byte order mark (FF FE, or FE FF);
-   read as UTF-8 it was rubbish. A UTF-8 mark is dropped too; with no mark it is UTF-8, as readAsText read it. */
+   read as UTF-8 it was rubbish. A UTF-8 mark is dropped too; with no mark it is UTF-8, as readAsText read it,
+   unless most letters beyond a to z come out unreadable: then it is Excel's plain "CSV" on Windows (Windows-1252). */
 function csvDecode(buf) {
-  const b = new Uint8Array(buf || new ArrayBuffer(0));
-  return new TextDecoder(b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : b[0] === 0xfe && b[1] === 0xff ? 'utf-16be' : 'utf-8').decode(b);
+  const b = new Uint8Array(buf || new ArrayBuffer(0)), as = e => new TextDecoder(e).decode(b);
+  if (b[0] === 0xff && b[1] === 0xfe) return as('utf-16le');
+  if (b[0] === 0xfe && b[1] === 0xff) return as('utf-16be');
+  let own = 0; for (let i = 0; i + 2 < b.length; i++) if (b[i] === 0xef && b[i + 1] === 0xbf && b[i + 2] === 0xbd) own++;   // a \ufffd that is really in the file
+  const t = as('utf-8'), bad = (t.match(/\ufffd/g) || []).length - own;
+  return bad > 0 && bad > ((t.match(/[^\x00-\x7f]/g) || []).length - own) / 2 ? as('windows-1252') : t;
 }
 function csvParse(text) {
   const rows = []; let row = [], cell = '', q = false, fresh = true, quoted = false;
@@ -26639,7 +26777,10 @@ document.addEventListener('click', (ev) => {
   const tx = t.closest('[data-mn-tx]');
   if (tx) { mnTxEdit = mnTxEdit === tx.dataset.mnTx ? null : tx.dataset.mnTx; renderMoney(); return; }
   const txd = t.closest('[data-mn-tx-del]');
-  if (txd) { const wrote12 = finSaveTx(finTx().filter(x => x.id !== txd.dataset.mnTxDel)); mnTxEdit = null; renderMoney(); savedToast(wrote12, 'Deleted'); return; }
+  if (txd) {
+    const id = txd.dataset.mnTxDel, before = finTx(), draw = () => { if (document.getElementById('s-money').classList.contains('on')) renderMoney(); };
+    const wrote = finSaveTx(before.filter(x => x.id !== id)); mnTxEdit = null; draw(); deletedToast(wrote, 'Record deleted', before, id, finTx, finSaveTx, draw); return;
+  }
 
   if (t.id === 'mn-imp-cancel') { mnImport = null; renderMoney(); return; }
   if (t.id === 'mn-imp-go') {
@@ -28840,7 +28981,7 @@ const UI_STYLES = [
   { id: 'bloom', name: 'Bloom', tag: 'Soft cream and coral. Round, warm and friendly.', mode: 'light', tc: { light: '#fff6ee' },
     pv: { bg: '#fff6ee', card: '#ffffff', line: '#f6dcc8', text: '#3b2a24', dim: '#7a6258', grad: 'linear-gradient(135deg,#ff8a65,#ff5f8f)', on: '#e3f7ee', onB: '#9fdcc2', font: "'Fredoka', sans-serif", r: 16,
       glow: 'radial-gradient(60% 50% at 0% 0%, rgba(255,182,150,.55), transparent 70%), radial-gradient(50% 40% at 100% 40%, rgba(200,180,255,.45), transparent 70%)' } },
-  /* v268: three more (Kishore 2026-11-23). Neutral names on purpose: each borrows a familiar mood, never a brand. */
+  /* v268: three more (2026-11-23). Neutral names on purpose: each borrows a familiar mood, never a brand. */
   { id: 'clay', name: 'Clay', tag: 'Warm ivory and terracotta. Serif titles, calm and thoughtful.', mode: 'light', tc: { light: '#f4f2ea' },
     pv: { bg: '#f4f2ea', card: '#faf9f5', line: '#e3dfd3', text: '#1f1e1c', dim: '#5b5a55', grad: '#b5532f', on: '#f6e6dc', onB: '#e5b9a3', font: "'Fraunces', Georgia, serif", r: 12, glow: 'none' } },
   { id: 'dot', name: 'Dot', tag: 'Pure black, dot-matrix numbers and one red light.', mode: 'dark', tc: { dark: '#000000' },
@@ -28890,6 +29031,17 @@ try {
     if ((DB.settings().mode || 'auto') === 'auto') { applyTheme(); const on = document.querySelector('.screen.on'); if (on) { const k = on.id.replace('s-',''); if (RENDER[k]) RENDER[k](); } }
   });
 } catch (e) {}
+/* The clock and the icons in Android's own bars (1 Jan 2027). Capacitor colours them after the phone's light or dark setting, not after ours. And on
+   Android 14 and older the bars are not over the page but over the window behind it, which is navy: with a light phone that was dark on dark.
+   --safe-area-inset-top comes from Capacitor: more than 0 only where the page really lies under the status bar. */
+function barsSync() {
+  const sb = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SystemBars; if (!sb || !sb.setStyle) return '';
+  const el = document.documentElement, over = parseFloat(el.style.getPropertyValue('--safe-area-inset-top')) > 0, splash = document.getElementById('splash');
+  const style = over && !splash && el.getAttribute('data-mode') === 'light' ? 'LIGHT' : 'DARK';   // LIGHT = a light page, so dark icons
+  try { const r = sb.setStyle({ style }); if (r && r.catch) r.catch(() => {}); } catch (e) {}
+  return style;
+}
+window.addEventListener('resize', () => { clearTimeout(barsSync._t); barsSync._t = setTimeout(barsSync, 300); });
 function applyTheme() {
   // 'auto' (the default) follows the OS. This also stops OEM skins (MIUI) from
   // dimming/force-darkening a light page while the system is in dark mode.
@@ -28914,6 +29066,7 @@ function applyTheme() {
   // Tell the WebView we handle theming ourselves — otherwise system dark mode
   // force-darkens the light theme (auto-inversion; found on MIUI/POCO).
   document.documentElement.style.colorScheme = _mode === 'light' ? 'light' : 'dark';
+  barsSync();
   const _cs = document.querySelector('meta[name="color-scheme"]'); if (_cs) _cs.setAttribute('content', _mode === 'light' ? 'light' : 'dark');
   const t = THEMES.find(x => x.id === (DB.settings().accent || 'indigo')) || THEMES[0];
   const r = document.documentElement.style;
@@ -28956,8 +29109,7 @@ function screenRise(sec) {
   kids.forEach((k, i) => { k.style.setProperty('--rise-i', Math.min(i, 6)); k.classList.add('rise'); });
   sec._enterT = setTimeout(() => kids.forEach(k => k.classList.remove('rise')), 1000);
 }
-/* One rule for every pop-up (12 Dec 2026, Kishore: "the pop-up is open, but the menu under it still
-   works ... the pop-up first needs to be closed"). While a sheet, dialog or the side menu is open, a tap
+/* One rule for every pop-up (12 Dec 2026): first the pop-up, then what lies under it. While a sheet, dialog or the side menu is open, a tap
    outside it never reaches the page or the bottom bar underneath. Taps inside it, on its own backdrop
    (which closes it), on the drawer's scrim and on a toast still work. Capture phase: it runs first. */
 const POP_SEL = '.disc-pop.on, .copy-modal.on, .sharesheet.on, .mview.on, .milestone.on, #tip-ask.on, #ml-sheet.on, .onboard.on, .alarm-overlay.on, .drawer.on, .film, [aria-modal="true"]';
@@ -28988,8 +29140,23 @@ const POP_TAB = 'button:not([disabled]), [href], input:not([disabled]):not([type
 function isTypingField(e) { return e.matches ? e.matches('textarea, select, [contenteditable]:not([contenteditable="false"]), input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="range"]):not([type="file"])') : false; }
 function popTabbables(root) { return [...root.querySelectorAll(POP_TAB)].filter(e => e.getClientRects().length && !e.closest('[hidden], [aria-hidden="true"]') && getComputedStyle(e).visibility !== 'hidden'); }
 function popHere() { try { const p = lockIsOpen() ? null : popOpenEl(); return p && !p.matches('.onboard') ? p : null; } catch (e) { return null; } }
+/* The welcome of the first start covers everything (v338): the page behind it is out of reach while it is open, and the focus goes to
+   the heading of each of its pages. Before, the first Tab went to the Log behind it and a screen reader read that one out. */
+let _welOn = false;
+function welcomeSync() {
+  const w = document.getElementById('onboard'), on = !!w && w.classList.contains('on');
+  if (!on && !_welOn) return;
+  const title = h => { if (!h) return; if (!h.matches('.pop-focus')) { h.setAttribute('tabindex', '-1'); h.classList.add('pop-focus'); } try { h.focus({ preventScroll: true }); } catch (e) {} };
+  for (const n of document.body.children) {
+    if (on ? !n._wel && !n.matches('script, style, link, #onboard, #toast, .lock, ' + POP_ROOT) : n._wel) { n._wel = on; n.inert = on; }
+  }
+  if (on !== _welOn) { _welOn = on;
+    if (on) { w.setAttribute('role', 'dialog'); w.setAttribute('aria-label', 'Welcome to Daylog'); } else if (!popHere()) title(document.getElementById('screen-title')); }
+  const a = document.activeElement;
+  if (on && (!a || a === document.body || !a.isConnected)) title(w.querySelector('h1, h2'));
+}
 function popFocusSync() {
-  _popT = 0;
+  _popT = 0; welcomeSync();
   const cur = popHere(), a = document.activeElement, lost = !a || a === document.body;
   if (cur === _popWas && !(cur && lost)) return;   // the same pop-up, unless it was drawn again under the focus
   if (cur) {
@@ -29012,6 +29179,36 @@ function popFocusSync() {
   _popWas = cur;
 }
 new MutationObserver(() => { if (!_popT) _popT = setTimeout(popFocusSync, 30); }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+/* Keyboard and screen readers (v338): a button that draws its own card again ("Mark done", "Earlier year") dropped the focus to the
+   top of the page. The same button gets it back; if it is gone, the control that took its place; on a new screen, its title.
+   Only for a press without a finger or a mouse, so nothing changes for a tap. */
+let _kfN = 0;
+function focusAgain(el, root) {   // how to find this control after a redraw: () => element or undefined
+  const ok = e => e && !e.disabled && e.getClientRects().length && !e.closest('[hidden], [aria-hidden="true"]');
+  const at = [...el.attributes].find(x => /^data-/.test(x.name)), tag = el.tagName.toLowerCase();
+  const keys = [el.id ? '#' + CSS.escape(el.id) : '', at ? `${tag}[${at.name}="${CSS.escape(at.value)}"]` : '', at ? `${tag}[${at.name}]` : ''].filter(Boolean)
+    .map(k => [k, [...root.querySelectorAll(k)].indexOf(el)]);
+  const i = [...root.querySelectorAll(POP_TAB)].indexOf(el);
+  return now => {
+    for (const [k, n] of keys) { const l = [...now.querySelectorAll(k)], f = ok(l[n]) ? l[n] : l.find(ok); if (f) return f; }
+    const l = [...now.querySelectorAll(POP_TAB)]; return i < 0 ? undefined : l.slice(i).find(ok) || l.slice(0, i).reverse().find(ok);
+  };
+}
+document.addEventListener('click', (ev) => {
+  if (!ev.isTrusted || ev.pointerType || (ev.pointerType === undefined && ev.detail)) return;
+  const el = document.activeElement; if (!el || el === document.body || isTypingField(el) || (el.closest('#onboard') && !el.matches('[data-ob-habit], input'))) return;   // a new page of the welcome starts at its heading (welcomeSync)
+  const pop = popHere(), inPop = !!pop && pop.contains(el), scr = el.closest('.screen'), my = ++_kfN;
+  const find = focusAgain(el, inPop ? pop : scr || document.body);
+  const look = () => {
+    const a = document.activeElement; if (my !== _kfN || (a && a !== document.body && a.isConnected)) return;
+    const cur = popHere(); if (inPop ? !cur : cur) return;   // a pop-up that opened or closed has its own rule (popFocusSync)
+    const on = document.querySelector('.screen.on'); let f;
+    if (!inPop && scr && on && on.id !== scr.id) { f = document.getElementById('screen-title'); if (f) { f.setAttribute('tabindex', '-1'); f.classList.add('pop-focus'); } }
+    else f = find(inPop ? cur : scr ? on || document.body : document.body);
+    if (f) try { f.focus({ preventScroll: true }); } catch (e) {}
+  };
+  [0, 120, 400].forEach(t => setTimeout(look, t));
+}, true);
 document.addEventListener('keydown', (ev) => {
   if (ev.key !== 'Tab' || ev.defaultPrevented) return;
   const cur = popHere(); if (!cur) return;
@@ -29048,7 +29245,7 @@ function show(name) {
   const entering = !!sec && (leaving || !show._once);
   if (entering) show._once = true;
   const finish = (same) => {
-    if (!same) (RENDER[name] || (()=>{}))();
+    if (same) dashTitle(); else (RENDER[name] || (()=>{}))();   // a page that is not built again (Stats) still needs its title: the top bar said the screen before
     try { homeGreetSync(name); } catch (e) {}
     if (entering && !(name === 'today' && dialOn())) screenRise(sec);
     if (sec) decorateHeaders(sec);   // swap leading header/menu emoji → clean icons app-wide
@@ -29207,7 +29404,7 @@ const ICONS = {
 // section id → icon, and default-habit key → icon (custom items keep their emoji)
 const SECTION_ICON = { mind:'lightbulb', wellbeing:'smile', health:'heart', work:'briefcase', learning:'book', finance:'wallet', digital:'phone', growth:'trending', haircare:'scissors', skincare:'droplet' };
 const HABIT_ICON = { workout:'dumbbell', meditation:'sparkle', reading:'book', healthyFood:'leaf', faceWorkout:'smile', english:'radio', reading2:'book' };
-function icon(name, size) { size = size || 20; const p = ICONS[name]; if (!p) return name || ''; return `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`; }
+function icon(name, size) { size = size || 20; const p = ICONS[name]; if (!p) return escapeHtml(name || ''); return `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`; }
 // a rich accent-tinted chip around a line icon — the "polished" header treatment
 function hicon(name) { return `<span class="hicon">${icon(name, 18)}</span>`; }
 // strip a leading emoji (+ space) from a stored title so we can show a clean icon instead
@@ -29276,7 +29473,7 @@ let obRestore = false;   // the welcome-back panel is open instead of the step
    apart honestly: a dead link is unconfigured again (a silently-swallowing endpoint is worse
    than none), and an empty sheet is reported as empty, never as a restore. */
 function syncLinkRestore(raw, onOutcome) {
-  if (!/^https:\/\/script\.google(usercontent)?\.com\/.+\/exec/.test(raw || '')) { onOutcome('bad-url', 0); return; }
+  if (!SHEET_LINK.test(raw || '')) { onOutcome('bad-url', 0); return; }
   const st = DB.settings(); st.syncUrl = raw; DB.saveSettings(st); if (window.Drive) Drive.sheetLink(raw); pullFirstSet(raw);
   pullState((ok, why) => {
     const days = ok ? contentDates().length : 0;
@@ -29367,19 +29564,19 @@ function renderOnboard() {
   if (obRestore) body = `
     <div class="ob-emoji">📦</div>
     <h1>Welcome back</h1>
-    <p class="ob-lead">Two ways to bring your data onto this phone.</p>
+    <p class="ob-lead">${FOSS ? 'Bring your data onto this phone.' : 'Two ways to bring your data onto this phone.'}</p>
     <div class="card" style="text-align:left">
       <b>From a backup file</b>
       <p class="hint" style="margin:4px 0 10px">The <code>daylog-backup-….json</code> (or older <code>daily-pulse-backup-….json</code>) you exported — Downloads, Drive, wherever you kept it.</p>
       <button class="btn btn-primary" id="ob-restore-file-btn" style="width:100%">Choose the backup file</button>
       <input type="file" id="ob-restore-file" accept=".json,application/json" style="display:none">
     </div>
-    <div class="card" style="text-align:left">
+    ${FOSS ? '' : `<div class="card" style="text-align:left">
       <b>From your sync link</b>
       <p class="hint" style="margin:4px 0 10px">Only if you set up Google Sheet sync on your old phone. Paste the same script link — it pulls everything back and keeps this phone in step.</p>
       <input type="url" id="ob-restore-url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
       <button class="btn btn-primary" id="ob-restore-pull" style="width:100%;margin-top:9px">Restore from the link</button>
-    </div>
+    </div>`}
     <button class="ob-restore-link" data-ob-restore-back>← Start fresh instead</button>`;
   /* Step 2: the checklist and the reminder on one screen. Both are already set — four habits
      ticked, the reminder ticked at 9 pm — so finishing is one tap; changing either is optional.
@@ -29397,7 +29594,7 @@ function renderOnboard() {
     <p class="ob-lead">${APPLE ? 'Your checklist is set, a reminder is one tap away. Change both any time.' : 'Your checklist is ready. Change it any time.'}</p>
     <div class="ob-sec">Your daily checklist <span>tap to drop any</span></div>
     <div class="habits ob-grid">${habitCfg().map(h => `
-      <div class="habit ${obHideH.has(h.key) ? '' : 'on'}" data-ob-habit="${h.key}">
+      <div class="habit ${obHideH.has(h.key) ? '' : 'on'}" data-ob-habit="${h.key}" role="checkbox" tabindex="0" aria-checked="${!obHideH.has(h.key)}">
         <span class="check">✓</span><span class="emoji">${h.emoji}</span><span>${escapeHtml(h.label)}</span>
       </div>`).join('')}</div>
     <p class="ob-note ob-note-tight">Add your own on the Log, or later in <b>Settings ▸ Customize</b>.</p>
@@ -29627,24 +29824,23 @@ refreshStreak();
 if (localStorage.getItem('dp.tlDirty')) syncTimelog();   // days a time-log change left un-summed when the app was killed
 // A delete-everything whose photo database did not finish going is finished first.
 if (localStorage.getItem('dp.mediaWipe') === '1' && mediaSupported()) {
-  Promise.race([Promise.all([mediaWipe(), recWipe(), window.DriveMedia && DriveMedia.wipe ? DriveMedia.wipe() : true, window.Drive ? Drive.copyForget() : true, window.Mind ? Mind.forget() : true, window.Speech ? Speech.forget() : true, foodForget()]).then(([ok, ok2]) => { if (ok && ok2) localStorage.removeItem('dp.mediaWipe'); }), new Promise(r => setTimeout(r, 5000))])
+  Promise.race([Promise.all([mediaWipe(), recWipe(), window.DriveMedia && DriveMedia.wipe ? DriveMedia.wipe() : true, window.Drive ? Drive.copyForget() : true, window.Mind ? Mind.forget() : true, window.Speech ? Speech.forget() : true, foodForget(), asideForget()]).then(([ok, ok2]) => { if (ok && ok2) localStorage.removeItem('dp.mediaWipe'); }), new Promise(r => setTimeout(r, 5000))])
     .then(() => { mediaLoad(); recBoot(); });
 } else { mediaLoad(); recBoot(); }   // recBoot: reattach to a recording that kept going while the app was closed
 // Returning from the standalone How-to guide (index.html?go=settings) lands on Settings, not home.
 const _go = new URLSearchParams(location.search).get('go');
 /* A computer opens on My day, unless you chose an opening tab yourself. */
-navigateTo((_go && RENDER[_go]) ? _go : !DB.settings().defaultTab && window.DeskDay && DeskDay.full() ? 'day' : defaultTab());
+navigateTo((_go && Object.prototype.hasOwnProperty.call(RENDER, _go)) ? _go : !DB.settings().defaultTab && window.DeskDay && DeskDay.full() ? 'day' : defaultTab());
 if (_go) history.replaceState(null, '', location.pathname);   // clean the URL so a refresh goes home
 if (needsOnboard()) { document.getElementById('onboard').classList.add('on'); renderOnboard(); }
 else localStorage.setItem('dp.onboarded', '1');   // existing users never see it
-/* Opening screen (12 Dec 2026, Kishore: "a loading page with the logo, 1–2 s, then everything is
-   loaded, so there is no issue in smoothness"). Shown from index.html before anything else paints.
+/* Opening screen (12 Dec 2026): a second with the logo, and everything after it is quick. Shown from index.html before anything else paints.
    While it is up: the streak line, then Stats and History are built in the background (their first
    open is then a swap, not a 150–750 ms build). Gone after at least 0.9 s and the warm-up, at most
    2.5 s; at once on a re-open within the same session. */
 function splashDone() {
   const sp = document.getElementById('splash'); if (!sp) return;
-  sp.classList.add('out'); setTimeout(() => sp.remove(), 360);
+  sp.classList.add('out'); setTimeout(() => { sp.remove(); barsSync(); }, 360);
 }
 (function splashRun() {
   const sp = document.getElementById('splash'); if (!sp) return;
@@ -29654,7 +29850,8 @@ function splashDone() {
   try { const n = loggedStreak(), h = new Date().getHours(), line = document.getElementById('sp-line');
     if (line) line.textContent = n > 1 ? `🔥 ${n}-day streak. Keep it going.` : (h < 5 ? 'Still up? Your day is waiting' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'); } catch (e) {}
   const t0 = performance.now();
-  const warm = [() => { if (!isOn('dash')) renderDash(); }, () => { if (!isOn('history') && typeof renderHistory === 'function') renderHistory(); }];
+  const quiet = f => { const h = ['screen-title', 'screen-sub'].map(i => document.getElementById(i)), was = h.map(x => x.textContent); f(); h.forEach((x, i) => { x.textContent = was[i]; }); };   // they put their own name into the bar
+  const warm = [() => { if (!isOn('dash')) quiet(renderDash); }, () => { if (!isOn('history') && typeof renderHistory === 'function') quiet(renderHistory); }];
   const step = () => {
     const f = warm.shift(); if (f) { try { f(); } catch (e) {} }
     if (warm.length) return setTimeout(step, 30);
@@ -29700,12 +29897,17 @@ setTimeout(() => {
     }
   } catch (_) {}
 }, 2500);
+/* Anybody can write a link: it may ring, but only with words that are yours (scheduleNtfy sends a reminder's or an event's name). */
+function alarmLabel(t) {
+  t = String(t || ''); const own = [...DB.reminders().map(r => r.label), ...DB.events().map(x => x.label)].filter(Boolean).map(String);
+  return own.includes(t) || own.includes(t.replace(/^📌 /, '')) ? t : 'Reminder';
+}
 // Opened by tapping an ntfy push (?alarm=<label>) → go straight into the loud full-screen alarm.
 (function () {
   try {
     const p = new URLSearchParams(location.search);
     if (p.has('alarm')) {
-      const label = p.get('alarm') || 'Reminder';
+      const label = alarmLabel(p.get('alarm'));
       history.replaceState(null, '', location.pathname);   // clean URL so a refresh won't re-fire
       unlockAudio();
       setTimeout(() => fireAlarm(label, '', false), 400);
@@ -29717,10 +29919,21 @@ setTimeout(() => {
 hbInit();
 pullState((ok, why) => { if (why === 'full') toast(syncFailMsg(why), true); });   // multi-device: pull latest from your Sheet on open
 if (window.Drive) Drive.start();   // …or from Google Drive (drive.js)
+lockShield();
 if (window.Speech) Speech.start(); // Recordings ▸ Write down what I say (speech.js); does nothing while it is off
 if (window.Mind) Mind.start();     // Settings ▸ AI on this phone ▸ Understands what you write (mind.js); does nothing while it is off
+if (_rescued) setTimeout(() => undoToast('🩹 ' + rescuedToast(_rescued), () => { navigateTo('settings'); settingsPage = 'data'; renderSettings(); window.scrollTo(0, 0); }, 'Show'), 1800);
+/* Android shows this app with "Android System WebView". Where that never got an update some things look wrong: said once per version. */
+function oldEngineNote() {
+  if (!window.CSS || !CSS.supports || CSS.supports('color', 'color-mix(in srgb, red, blue)')) return '';
+  const v = (/(?:Chrome|Firefox|Version)\/(\d+)/.exec(navigator.userAgent) || [])[1] || '?';
+  if (localStorage.getItem('dp.oldEngine') === v) return '';
+  safeSet('dp.oldEngine', v);
+  return nativeShell() ? 'Some things may look wrong here: this phone’s “Android System WebView” is old (version ' + v + '). Please update it' : 'Some things may look wrong here: this browser is old (version ' + v + '). Please update it';
+}
+setTimeout(() => { const t = oldEngineNote(); if (t) undoToast(t, () => {}, 'OK'); }, 9000);
 setTimeout(discMaybe, 6000);   // "Have you tried…": after the logo screen and the first look at the day
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && !FOSS) {   // F-Droid: the pages are in the app, a new version comes as an app update
   // If a service worker already controls this page, auto-reload once when a new
   // version takes over — so app updates appear immediately, no manual refresh.
   if (navigator.serviceWorker.controller) {

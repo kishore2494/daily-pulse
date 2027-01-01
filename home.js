@@ -1,5 +1,4 @@
-/* Home (Settings ▸ Labs, off): the page Daylog opens on, on a phone. Kishore, 1 Jan 2027: "can we have some kind of home page, in there we have the
-   log page button and meals etc.". A page of buttons alone would put one more tap before everything, so the things done every day are done right here:
+/* Home (Settings ▸ Labs, off): the page Daylog opens on, on a phone (1 Jan 2027). A page of buttons alone would put one more tap before everything, so the things done every day are done right here:
      one tap for the mood · the checklist to tick · write or talk · and a tile for each other part, with today's number on it
    It takes the place of the Log in the bottom bar; the Log is the first button on it. Nothing new is stored: the switch is dp.home, on this phone only.
    A computer has My day (deskday.js) for this. The Dial design has its own first page. */
@@ -48,9 +47,9 @@
       ${habits(en)}${tiles(en)}<button type="button" class="hm-all" data-hm-menu>All of Daylog</button>`;
     pick = false;
   }
-  function row() { return `<button class="set-row set-labs" id="set-home" ${togAria(wanted(), 'Home page')}><span class="set-ico">${icon('layers', 21)}</span><span class="set-txt"><span class="set-lbl">Home page</span><span class="set-sub">${dialOn() ? 'The Dial design has its own first page' : (wanted() ? 'On · ' : '') + 'Daylog opens on one page: mood, checklist, and a tile for every part with today’s number.'}</span></span><span class="at-tog ${wanted() ? 'on' : ''}" aria-hidden="true"><span class="at-knob"></span></span></button>`; }
+  function row() { return `<button class="set-row set-labs" id="set-home" ${togAria(wanted(), 'Home page')}><span class="set-ico">${icon('layers', 21)}</span><span class="set-txt"><span class="set-lbl">Home page</span><span class="set-sub">${dialOn() ? 'The Dial design has its own first page' : window.Desk && Desk.on() ? (wanted() ? 'On, for a small window · ' : '') + 'A computer opens on My day' : (wanted() ? 'On · ' : '') + 'Daylog opens on one page: mood, checklist, and a tile for every part with today’s number.'}</span></span><span class="at-tog ${wanted() ? 'on' : ''}" aria-hidden="true"><span class="at-knob"></span></span></button>`; }
   document.addEventListener('click', ev => {
-    const t = ev.target.closest && ev.target.closest('[data-hm-mood],[data-hm-pick],[data-hm-habit],[data-hm-go],[data-hm-day],[data-hm-talk],[data-hm-photo],[data-hm-menu],#set-home'); if (!t) return; const x = t.dataset, again = s => { const f = document.querySelector('#s-home ' + s); if (f) f.focus({ preventScroll: true }); };
+    const t = ev.target.closest && ev.target.closest('[data-hm-mood],[data-hm-pick],[data-hm-habit],[data-hm-go],[data-hm-day],[data-hm-talk],[data-hm-photo],[data-hm-menu],#set-home'); if (!t) return; const x = t.dataset, again = s => { const f = document.querySelector('#s-home ' + s); if (f) f.focus({ preventScroll: true }); return !!f; };
     if (t.id === 'set-home') { buzz(12); if (wanted()) localStorage.removeItem('dp.home'); else safeSet('dp.home', '1'); renderSettings(); renderNav(); toast(wanted() ? 'On. The first button in the bar is Home now.' : 'Off. Daylog opens on the Log again.'); return; }
     if ('hmPick' in x) { pick = true; render(); again('.ob-mood.on') || again('.ob-mood'); }
     else if (x.hmMood) { const first = !(DB.entry(todayStr()) || {}).mood; buzz(12); edit(en => { en.mood = +x.hmMood; }); refreshStreak(); render(); again('[data-hm-pick]'); if (first) toast('Today is logged'); }

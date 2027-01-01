@@ -14,7 +14,7 @@
   'use strict';
   const CACHE = 'daylog-speech-1', DBN = 'daylog-speech', DAY = 864e5, API = 10;   // API: the version of the files this engine reads
   const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-  const BASE = new URL((local && localStorage.getItem('dp.speechBase')) || '../daylog-models/', document.baseURI).href;
+  const BASE = new URL((local && localStorage.getItem('dp.speechBase')) || (window.DAYLOG_EDITION === 'foss' ? 'https://kishore2494.github.io/daylog-models/' : '../daylog-models/'), document.baseURI).href;
   const ENGINE = { 'speech-engine.wasm': [896028, '3383f6a8a8f9b9bcd1fd4bff054faedfde9b1d2b35ea752282dd8ce88c5fc096'], 'speech-engine-relaxed.wasm': [892276, 'cd593217c822fa1d5ccfdebbe3ef3070dc9c9082e736b4b5d619bb514b38ecd5'] };   // bytes, sha256: tools/speech-engine.mjs writes them
   const L = { en: ['English', 'en-ru-uk'], hi: ['Hindi + English', 'hi-mr-ur'], ta: ['Tamil + English', 'ta-te-kn-ml'], te: ['Telugu + English', 'ta-te-kn-ml'], ml: ['Malayalam + English', 'ta-te-kn-ml'], kn: ['Kannada + English', 'ta-te-kn-ml'],
     bn: ['Bengali', 'gu-bn-pa-si-or-as'], mr: ['Marathi', 'hi-mr-ur'], gu: ['Gujarati', 'gu-bn-pa-si-or-as'], pa: ['Punjabi', 'gu-bn-pa-si-or-as'], ur: ['Urdu', 'hi-mr-ur'], or: ['Odia', 'gu-bn-pa-si-or-as'], as: ['Assamese', 'gu-bn-pa-si-or-as'], si: ['Sinhala', 'gu-bn-pa-si-or-as'],
@@ -32,9 +32,9 @@
   const packsOf = a => [...new Set(a.map(c => L[c][1]))], have = () => S().files || {}, ready = () => { const h = have(); return on() && !S().off && !!h.engine && !!h.vad && packsOf(langs()).every(p => h[p]) && (langs().length < 2 || !!h.lid); };
   /* The switch is offered only when the language files are really there: the small list on Daylog's own site says so. Asked when the Recordings screen opens or Talk asks what to do, at most every three hours. */
   let nat = null;   // { files: { name: key } } when the Android app can do the hearing
-  let looking = null; const open = () => on() || !!S().open;
+  let looking = null; const open = () => on() || FOSS || !!S().open;   // the F-Droid edition asks nobody before a tap on Download, so it offers it always
   function look() {
-    if (looking) return looking; if (!navigator.onLine || Date.now() - (S().looked || 0) < 3 * 36e5) return Promise.resolve();
+    if (looking) return looking; if (FOSS || !navigator.onLine || Date.now() - (S().looked || 0) < 3 * 36e5) return Promise.resolve();
     return looking = (async () => { try { const r = await fetch(BASE + 'speech.json', { cache: 'no-cache' }), j = r.ok ? await r.json() : null, was = open(); put({ looked: Date.now(), open: j && !j.off && j.api === API ? 1 : null }); if (open() !== was) redraw(); } catch (e) {} looking = null; })();
   }
   const offer = async () => can() && (open() || (await Promise.race([look(), nap(2500)]), open()));   // the Talk button on the Log
