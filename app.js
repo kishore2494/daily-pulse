@@ -5,7 +5,7 @@
 
 'use strict';
 
-const APP_VERSION = 'v339';   // shown in More ▸ About so you can confirm the build on each device
+const APP_VERSION = 'v340';   // shown in More ▸ About so you can confirm the build on each device
 /* The edition from F-Droid: its pages are inside the app and nothing of Google's is in it, so nothing here may offer it (Google Play, Drive,
    Sheet). The build of that edition puts the flag into its index.html and leaves drive.js and drive-media.js out. Everywhere else: false. */
 const FOSS = window.DAYLOG_EDITION === 'foss', HOME_URL = 'https://kishore2494.github.io/daily-pulse/landing.html';
@@ -2599,8 +2599,10 @@ function renderDeepSections() {
    Testers get silent web updates; this makes improvements visible so they keep
    giving feedback. Bump WHATS_NEW.v to re-show with new items. */
 const WHATS_NEW = {
-  v: 'w77',
+  v: 'w78',
   items: [
+    '🗣️ <b>Speak Tamil, read Tanglish</b> — your recordings can now be written in English letters: நான் ஆபீஸ் போனேன் becomes naan office ponen. Also for Hindi, Telugu, Kannada, Malayalam and four more. Pick it under Settings ▸ AI on this phone ▸ <b>Write it in</b>. What you said in your own letters stays with the recording, one tap away, and older texts can be changed too.',
+    '⏰ <b>Alarms you can rely on</b> — in the Android app: an alarm stops when you leave it, still rings in the morning if the phone restarted at night, and beeps if its sound is missing. With App lock on, the list of recent apps no longer shows your diary. Needs the latest update from Google Play.',
     '🧭 <b>Compass</b> — new in the ☰ menu. Ten short questions about where you want to go: what bothers you, how it would be if it were good, why that matters, what gets in the way and what you do then. Say the answers or write them. After that a line from your own days climbs only on the days it happened.',
     '🔓 <b>Daylog is open source</b> — the whole app can be read by anyone, so you do not have to take our word for what happens to your diary. The code is at github.com/kishore2494/daylog, and every borrowed part is named in Settings ▸ Licences.',
     '🛡️ <b>Safer restore</b> — a backup file can only bring back your days now. If it also holds a link to a Sheet, Daylog shows you the address and asks first, and hidden code in a file from someone else cannot run. And should the saved data itself ever be damaged, Daylog brings back every day it can still read and keeps the original.',
@@ -14110,7 +14112,7 @@ function voiceRowHTML(r, canDelete) {
       <div class="vmid"><div class="vbar"><span></span></div>
         <div class="vmeta"><span class="vtime">${fmtClipLen(r.dur)}</span><span>${escapeHtml(mediaWhen(r.ts))}</span></div></div>
       ${canDelete ? `<button class="vdel" data-mdel="${r.id}" aria-label="Delete voice note">${icon('trash', 17)}</button>` : ''}
-    </div>${window.Speech ? Speech.rowHTML(r) : ''}${r.transcript ? `<div class="rec-tr v-tr"><span>${escapeHtml(r.transcript)}</span></div>` : ''}`;
+    </div>${window.Speech ? Speech.rowHTML(r) : ''}${r.transcript ? `<div class="rec-tr v-tr"><span>${escapeHtml(r.transcript)}</span></div>${window.WriteIn ? WriteIn.formHTML(r, true) : ''}` : ''}`;
 }
 function refreshMediaSlots() {
   histDayRefresh();
@@ -15387,7 +15389,7 @@ function recItemHTML(r) {
           <button class="rec-act danger" data-rec-del="${r.id}">${icon('trash', 16)} Delete</button>
         </div>` : ''}
       ${window.Speech ? Speech.rowHTML(r) : ''}
-      ${trEd || (r.transcript ? `<div class="rec-tr"><span>${escapeHtml(r.transcript)}</span></div>` : '')}
+      ${trEd || (r.transcript ? `<div class="rec-tr"><span>${escapeHtml(r.transcript)}</span></div>${open && window.WriteIn ? WriteIn.formHTML(r) : ''}` : '')}
     </div>`;
 }
 function recListHTML() {
@@ -15586,6 +15588,7 @@ const BACKUP_EXCLUDED = [
   'devapps', 'appsShare', 'appcatAt', // app time of your other devices (read again from your Drive), this device's yes to sharing its own, when a category last changed here
   'drive', 'driveTok', 'driveClient', 'labsDrive', 'driveWas', 'copies', 'sheetHas', 'linkWas',   // Google Drive sync: this device's connection and its one-hour pass (never in a file)
   'food',                              // Photo to calories (food.js): which file this device has
+  'english',                           // Write it in English (english.js): which files this device has
   'speech',                            // Write down what I say (speech.js): the switch, languages, queue and which files this device has
   'mind',                              // Understand meaning: which model file this device has (never in a file: the numbers are rebuilt here)
   'hidden',                            // Hidden patterns (Labs): on/off, what was shown and guessed on this device; the findings are worked out again from the entries
